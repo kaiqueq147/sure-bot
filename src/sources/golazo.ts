@@ -62,6 +62,24 @@ export function americanToDecimal(us: number): number | null {
   return Math.round(dec * 1000) / 1000;
 }
 
+/**
+ * Liga de eSports da 4casters -> modalidade. Hoje a casa só lista "CS2"; os outros nomes cobrem
+ * as ligas que ela venha a abrir (LOL, DOTA2, VALORANT...), para não serem descartadas.
+ */
+const ESPORTS_LEAGUES: Array<[RegExp, Game]> = [
+  [/^(CS|COUNTER)/, 'cs2'],
+  [/^(LOL|LEAGUE OF LEGENDS)/, 'lol'],
+  [/^DOTA/, 'dota2'],
+  [/^(VAL|VALORANT)/, 'valorant'],
+  [/^(R6|RAINBOW)/, 'r6'],
+  [/^(OW|OVERWATCH)/, 'overwatch'],
+  [/^(RL|ROCKET)/, 'rl'],
+  [/^(COD|CALL OF DUTY)/, 'cod'],
+  [/^(SC2|STARCRAFT)/, 'sc2'],
+  [/^(MLBB|MOBILE LEGENDS)/, 'mlbb'],
+];
+const esportsGame = (league: string): Game | null => ESPORTS_LEAGUES.find(([re]) => re.test(league))?.[1] ?? null;
+
 /** Esporte/liga da 4casters -> modalidade do painel (null = não usado). */
 export function golazoGame(sport: string, league: string): Game | null {
   const l = league.toUpperCase();
@@ -79,7 +97,7 @@ export function golazoGame(sport: string, league: string): Game | null {
     case 'fighting':
       return l.includes('BOX') ? 'boxing' : 'mma';
     case 'esports':
-      return l.startsWith('CS') ? 'cs2' : null;
+      return esportsGame(l);
     default:
       return null;
   }

@@ -15,6 +15,10 @@ test('modalidade pela liga', () => {
   assert.equal(golazoGame('fighting', 'BOXING'), 'boxing');
   assert.equal(golazoGame('fighting', 'UFCMMA'), 'mma');
   assert.equal(golazoGame('esports', 'CS2'), 'cs2');
+  assert.equal(golazoGame('esports', 'LOL'), 'lol');
+  assert.equal(golazoGame('esports', 'DOTA2'), 'dota2');
+  assert.equal(golazoGame('esports', 'VALORANT'), 'valorant');
+  assert.equal(golazoGame('esports', 'FIFA'), null);
   assert.equal(golazoGame('football', 'NFL'), 'american_football');
   assert.equal(golazoGame('hockey', 'NHL'), null);
 });
