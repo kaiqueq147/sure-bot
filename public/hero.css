@@ -1219,8 +1219,9 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
 .promo-tag { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .promo-card .event, .promo-market { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .promo-card .sub { min-height: 1.4em; }
-.promo-pick { min-height: 74px; }
-.promo-selection { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* Caixa da seleção com altura fixa (até 3 linhas de texto), igual em todos os cards */
+.promo-pick { height: 82px; min-height: 0; box-sizing: border-box; flex: none; }
+.promo-selection { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.35; }
 .promo-foot { margin-top: auto; }
 .promo-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .promo-limit { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 600; color: var(--money-soft, #9fe6c3); }
@@ -1240,17 +1241,35 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
 .feed .quote-card .boost-tag:not([hidden]) { min-height: 42px; box-sizing: border-box; align-items: center; }
 /* Caixas das casas com altura fixa (cabem casa + seleção + odd + uma linha de aviso), sem esticar:
    tudo na mesma posição em todos os cards. A sobra do card fica abaixo, empurrando "Detalhes" para o pé. */
-.feed .quote-card > .bet-lines { flex: none; grid-auto-rows: 116px; align-content: start; }
-.feed .quote-card > .bet-lines > tbody { height: 116px; box-sizing: border-box; overflow: hidden; justify-content: flex-start; }
+.feed .quote-card > .bet-lines { flex: none; grid-auto-rows: 120px; align-content: start; }
+.feed .quote-card > .bet-lines > tbody { height: 120px; box-sizing: border-box; overflow: hidden; justify-content: flex-start; }
 .feed .quote-card > .bet-lines .selection { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .feed .quote-card > .bet-lines tbody tr:first-child > th { min-width: 0; }
 .feed .quote-card > .bet-lines .line-status td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* "Dado velho" e "Liquidez insuficiente" na mesma linha (separados por ·), para caber na altura fixa */
+.feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) { display: inline; }
+.feed .quote-card > .bet-lines .line-status td > .odds-age:not(.stale) { display: none; }
+.feed .quote-card > .bet-lines .line-status td > .odds-age.stale ~ .liq:not([hidden])::before { content: " · "; color: var(--muted); }
 .feed .quote-card > .card-detail { flex: none; margin-top: auto; }
+/* 1X2 (três casas lado a lado): coluna estreita, odd e valor em linhas separadas; altura fixa maior,
+   igual em todos os cards de três casas. */
+.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { grid-auto-rows: 132px; }
+.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) > tbody { height: 132px; }
 .feed .quote-card > footer { margin-top: 0; }
 /* Celular (uma coluna): não há vizinho para desalinhar; cada card fica com a altura do conteúdo. */
 @media (max-width: 760px) {
   .feed { grid-auto-rows: auto; }
   .feed .quote-card > .bet-lines { flex: none; grid-auto-rows: auto; }
+  /* 1X2 no celular: as três casas empilham em largura cheia; odd e valor voltam à mesma linha */
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { grid-auto-rows: 120px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) > tbody { height: 120px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) tbody tr:first-child > td { flex: 0 1 auto; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) tbody tr:first-child > td:last-child { margin-left: auto; text-align: right; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { gap: 10px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) tbody { padding: 10px 12px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) .selection { font-size: 14px; margin-bottom: 8px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) .odds { font-size: 18px; padding: 4px 10px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) .stake { font-size: 15px; }
 }
 
 /* Popup de "Detalhes" (dialog modal dentro do card: não mexe no tamanho dele) */

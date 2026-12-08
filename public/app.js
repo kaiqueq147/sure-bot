@@ -1049,6 +1049,7 @@ function renderCalc(entry) {
       const low = stake > leg.maxStake;
       liq.hidden = !low;
       $('.liq-text', liq).textContent = low ? `Liquidez insuficiente: ${fmtMoney(leg.maxStake)}` : '';
+      liq.title = low ? `Liquidez insuficiente: o livro aceita até ${fmtMoney(leg.maxStake)}` : '';
       $('.audit-liquidity', audit).textContent = `Liquidez no livro: ${fmtMoney(leg.maxStake)}`;
     } else {
       liq.hidden = true;
