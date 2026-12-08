@@ -116,6 +116,21 @@
         <span class="count" id="sports-count">0</span>
       </button>
     </nav>
+    <nav class="universe phase live-only" id="phase" aria-label="Momento do jogo">
+      <button type="button" class="uni" data-phase="pre">
+        <i class="ui uni-icon" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>
+        <span class="uni-text"><strong>Pré-jogo</strong></span>
+        <span class="count" id="pre-count">0</span>
+      </button>
+      <button type="button" class="uni" data-phase="live">
+        <i class="ui uni-icon" style="--icon: url(/icons/ui/radio.svg)"></i>
+        <span class="uni-text"><strong>Ao vivo</strong></span>
+        <span class="count" id="live-count">0</span>
+      </button>
+      <button type="button" class="uni" data-phase="all">
+        <span class="uni-text"><strong>Todos</strong></span>
+      </button>
+    </nav>
         <details class="sport-picker" id="sport-picker">
           <summary>Modalidade <span id="picked-sport">Todas</span></summary>
           <nav class="chips" id="game-chips" aria-label="Filtrar por modalidade"></nav>
@@ -316,7 +331,7 @@
     <template id="card-tpl">
       <article class="card quote-card">
         <header class="quote-heading">
-          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
+          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="live-badge" hidden><i></i>Ao vivo</span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
           <h2 class="event"></h2>
           <div class="quote-rate"><small>Lucro teórico</small><strong class="profit-pct"></strong><span class="card-gain" title="Lucro com a banca atual"></span></div>
           <p class="sub"></p>

@@ -104,6 +104,8 @@ const state = {
   /** Teto para a maior odd entre as casas na aba EV (0 = sem limite) */
   maxTopOdds: Number(localStorage.getItem('maxTopOdds') ?? 0),
   onlyPrematch: false,
+  /** Aba Arbitragem: pre (pré-jogo) | live (ao vivo) | all */
+  phase: ['pre', 'live', 'all'].includes(localStorage.getItem('phase')) ? localStorage.getItem('phase') : 'pre',
   sound: localStorage.getItem('sound') === '1',
   /** Idade das odds das pernas: chave do quote → [visto em, preço mudou em] */
   ages: {},
@@ -123,6 +125,10 @@ const isBoostOpp = (opp) => !!opp.boost;
 const inArbTab = (opp) => isBoostOpp(opp) === (state.tab === 'boost');
 /** O item pertence à categoria escolhida (eSports ou esportes)? */
 const inCategory = (game) => isSport(game) === (state.universe === 'sports');
+/** Jogo já começou (mesmo critério do motor de EV: horário de início no passado). */
+const isLiveOpp = (opp, now = Date.now()) => !!opp.startTime && opp.startTime <= now;
+/** Pré-jogo × ao vivo: só na aba Arbitragem (as aumentadas aparecem todas juntas). */
+const inPhase = (opp) => state.tab !== 'arb' || state.phase === 'all' || isLiveOpp(opp) === (state.phase === 'live');
 /** Na aba Aumentadas não há eSports x Esportes: todas as aumentadas aparecem juntas. */
 const inArbCategory = (game) => state.tab === 'boost' || inCategory(game);
 
@@ -1309,7 +1315,8 @@ function setTab(tab) {
   document.body.dataset.subtab = tab;
   document.body.dataset.universe = state.universe;
   $('#panel-title').textContent = { arb: 'Arbitragens', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico' }[tab];
-  for (const b of document.querySelectorAll('.uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
+  for (const b of document.querySelectorAll('#universe .uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
+  for (const b of document.querySelectorAll('#phase .uni')) b.setAttribute('aria-pressed', String(b.dataset.phase === state.phase));
   $('#tab-arb').hidden = v !== 'arb';
   $('#tab-ev').hidden = v !== 'ev';
   $('#tab-hist').hidden = v !== 'hist';
@@ -1393,7 +1400,10 @@ function passesFilter(opp, matchGame = true) {
 }
 
 function applyFilter(entry) {
-  entry.el.hidden = !(inArbTab(entry.opp) && inArbCategory(entry.opp.game) && passesFilter(entry.opp) && matchesSearch(entry.opp));
+  entry.live = isLiveOpp(entry.opp);
+  $('.live-badge', entry.el).hidden = !entry.live;
+  entry.el.classList.toggle('is-live', entry.live);
+  entry.el.hidden = !(inArbTab(entry.opp) && inArbCategory(entry.opp.game) && inPhase(entry.opp) && passesFilter(entry.opp) && matchesSearch(entry.opp));
 }
 
 /** Contadores e estados vazios: um por quadro (chegam dezenas de mensagens por segundo). */
@@ -1409,11 +1419,20 @@ function updateEmpty() {
 
 function renderCounts() {
   const n = { arb: [0, 0], boost: [0, 0], ev: [0, 0] }; // [eSports, esportes]
+  const phases = { pre: 0, live: 0 }; // arbitragens da categoria atual por momento do jogo
+  const now = Date.now();
   let arbShown = 0;
   for (const e of state.opps.values()) {
     if (!e.el.hidden) arbShown++;
-    if (!e.closed && passesFilter(e.opp, inArbCategory(e.opp.game)) && matchesSearch(e.opp)) n[isBoostOpp(e.opp) ? 'boost' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
+    if (e.closed || !passesFilter(e.opp, inArbCategory(e.opp.game)) || !matchesSearch(e.opp)) continue;
+    const boost = isBoostOpp(e.opp);
+    if (!boost && inCategory(e.opp.game)) phases[isLiveOpp(e.opp, now) ? 'live' : 'pre']++;
+    // Na Arbitragem, os contadores de categoria seguem o momento escolhido (pré-jogo/ao vivo).
+    if (!boost && state.phase !== 'all' && isLiveOpp(e.opp, now) !== (state.phase === 'live')) continue;
+    n[boost ? 'boost' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
   }
+  $('#pre-count').textContent = phases.pre;
+  $('#live-count').textContent = phases.live;
   let evShown = 0;
   for (const e of state.ev.values()) {
     if (!e.el.hidden) evShown++;
@@ -2038,6 +2057,13 @@ function initControls() {
     localStorage.setItem('universe', state.universe);
     setTab(state.tab === 'hist' ? 'arb' : state.tab);
   });
+  $('#phase').addEventListener('click', (e) => {
+    const btn = e.target.closest('.uni');
+    if (!btn || btn.dataset.phase === state.phase) return;
+    state.phase = btn.dataset.phase;
+    localStorage.setItem('phase', state.phase);
+    setTab(state.tab);
+  });
   for (const more of document.querySelectorAll('.more')) {
     more.addEventListener('click', () => {
       state.limit[more.dataset.kind] += PAGE;
@@ -2114,6 +2140,18 @@ function initControls() {
     const now = Date.now();
     // Só os cards na tela: fora da página ou de outra aba ficam como estão.
     const onScreen = (e) => !e.el.hidden && !e.beyond && !e.dirty;
+    // Jogo que começou agora passa de "Pré-jogo" para "Ao vivo".
+    let started = false;
+    for (const entry of state.opps.values()) {
+      if (entry.live === false && isLiveOpp(entry.opp, now)) {
+        applyFilter(entry);
+        started = true;
+      }
+    }
+    if (started) {
+      updateEmpty();
+      scheduleSort();
+    }
     for (const entry of state.opps.values()) {
       if (!onScreen(entry)) continue;
       const secs = Math.round((now - entry.opp.firstSeen) / 1000);
