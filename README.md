@@ -211,7 +211,7 @@ O painel exige login (cookie de sessão `HttpOnly`, assinado com HMAC; senhas co
 
 ## Deploy (Railway)
 
-O repositório já tem `Dockerfile` (Node 22, Chromium do Playwright e Xvfb) e `railway.toml` (build por Dockerfile, healthcheck em `/health`, reinício em falha).
+O repositório já tem `Dockerfile` (Node 22, Chromium do Playwright e Xvfb) e `.railway/railway.ts` (infra como código: build por Dockerfile, volume em `/data`, uma réplica, healthcheck em `/health`, reinício em falha). Mudou algo nele? `railway config plan` e `railway config apply`.
 
 1. Crie o serviço a partir do repositório. Não envie o `.env`: copie as variáveis no painel do serviço (**Variables**).
 2. **Monte um volume** (ex.: em `/data`). O disco do container é efêmero. Com o volume, `RAILWAY_VOLUME_MOUNT_PATH` aponta para ele e o servidor guarda ali `auth.db` (usuários), `sure-bot.db` (histórico) e o perfil do navegador. Sem volume, os usuários somem a cada deploy.
