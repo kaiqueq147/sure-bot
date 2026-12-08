@@ -272,9 +272,11 @@ function toLogin() {
 
 async function loadMe() {
   const res = await fetch('/api/me', { headers: { accept: 'application/json' } }).catch(() => null);
-  // 404: servidor com login desligado (AUTH_ENABLED=false) — sem menu de conta.
+  // 404: servidor com login desligado (AUTH_ENABLED=false) — sem menu de conta, tudo liberado.
+  if (res?.status === 404) document.body.dataset.role = 'admin';
   if (!res?.ok) return;
   const me = await res.json();
+  document.body.dataset.role = me.role;
   $('#user-name').textContent = me.name || me.email;
   $('#admin-link').hidden = me.role !== 'admin';
   $('#account-link').hidden = me.role !== 'admin';
@@ -374,6 +376,8 @@ function handle(msg) {
 // ------------------------------------------------------------------ status
 
 function renderSources(sources, pairs) {
+  // Status das fontes: só administradores recebem.
+  if (!sources) return;
   const box = $('#status');
   box.querySelectorAll('.pill.src').forEach((p) => p.remove());
   for (const s of sources) {

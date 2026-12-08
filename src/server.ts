@@ -44,6 +44,19 @@ export interface ClientState {
    * para essas chaves; `null` = cliente antigo que nunca mandou `watch` (recebe tudo).
    */
   watch: Set<string> | null;
+  /** Administrador (ou login desligado): recebe o estado das fontes e a saúde das casas */
+  admin: boolean;
+}
+
+/** Campos das mensagens do WebSocket que só administradores recebem (status das fontes). */
+export const ADMIN_FIELDS = ['sources', 'health'] as const;
+
+/** Tira da mensagem os campos de administrador. */
+export function forClient<T>(msg: T, admin: boolean): T {
+  if (admin || !msg || typeof msg !== 'object') return msg;
+  const copy = { ...(msg as Record<string, unknown>) };
+  for (const k of ADMIN_FIELDS) delete copy[k];
+  return copy as T;
 }
 
 /** Teto de chaves por `watch`: o painel só renderiza algumas dezenas de cards por aba. */
@@ -140,9 +153,10 @@ export function startServer(opts: ServerOptions) {
 
   const clients = new Map<WebSocket, ClientState>();
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     alive.add(ws);
-    clients.set(ws, { watch: null });
+    const admin = opts.auth ? opts.auth.userOf(req)?.role === 'admin' : true;
+    clients.set(ws, { watch: null, admin });
     ws.on('pong', () => alive.add(ws));
     ws.on('close', () => clients.delete(ws));
     ws.on('message', (raw) => {
@@ -156,7 +170,7 @@ export function startServer(opts: ServerOptions) {
         // mensagem malformada: ignora
       }
     });
-    ws.send(JSON.stringify(opts.snapshot()));
+    ws.send(JSON.stringify(forClient(opts.snapshot(), admin)));
   });
 
   // Derruba clientes que não respondem ao ping (aba fechada sem FIN, rede caiu etc.).
@@ -205,7 +219,7 @@ export function startServer(opts: ServerOptions) {
     },
     /** Mensagem montada por cliente (ex.: idades só das chaves que ele está vendo). */
     broadcastEach(build: (client: ClientState) => unknown) {
-      for (const [ws, client] of clients) if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(build(client)));
+      for (const [ws, client] of clients) if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(forClient(build(client), client.admin)));
     },
     async close() {
       clearInterval(heartbeat);

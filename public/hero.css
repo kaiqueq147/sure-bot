@@ -1346,3 +1346,6 @@ body:not([data-subtab='arb']) #phase { display: none !important; }
   #phase .uni { gap: 6px; }
   #phase .uni[data-phase='all'] { flex: 0 0 auto; }
 }
+
+/* Fontes (status e saúde das casas): só administradores */
+body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !important; }

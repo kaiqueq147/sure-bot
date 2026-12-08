@@ -30,7 +30,7 @@ const MIN_PASSWORD = 8;
 /** Páginas e arquivos abertos sem login (a tela de login e o que ela usa). */
 const PUBLIC = [/^\/login(\.html)?$/, /^\/login\.(css|js)$/, /^\/hero-sures\.png$/, /^\/icons\//, /^\/favicon/, /^\/health$/, /^\/auth\/(login|logout)$/];
 /** Só administradores */
-const ADMIN_ONLY = [/^\/admin(\.html)?$/, /^\/admin\.(css|js)$/, /^\/api\/admin\//];
+const ADMIN_ONLY = [/^\/admin(\.html)?$/, /^\/admin\.(css|js)$/, /^\/api\/admin\//, /^\/api\/(sources|health|pairs|quotes)$/];
 
 export type PublicUser = Pick<User, 'id' | 'email' | 'name' | 'role'>;
 const publicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, name: u.name, role: u.role });

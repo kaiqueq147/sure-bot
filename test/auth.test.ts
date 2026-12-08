@@ -201,3 +201,50 @@ test('servidor: protege o último admin, a própria conta e pedidos de outra ori
     assert.equal((await post(`${base}/auth/login`, { email: 'chefe@exemplo.com', password: 'senha-do-admin' })).status, 401);
   });
 });
+
+test('servidor: status das fontes só para administradores (API e WebSocket)', async () => {
+  const { WebSocket } = await import('ws');
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  writeFileSync(path.join(pub, 'index.html'), '<!doctype html>');
+  const auth = await AuthService.create(OPTS);
+  const server = startServer({
+    port: 0,
+    host: '127.0.0.1',
+    publicDir: pub,
+    auth,
+    api: { sources: () => [{ book: 'stake' }], health: () => [], ping: () => ({ pong: true }) },
+    snapshot: () => ({ type: 'snapshot', opportunities: [], sources: [{ book: 'stake' }], health: [{ book: 'stake' }] }),
+  });
+  await server.listening;
+  const base = `http://127.0.0.1:${server.port()}`;
+  try {
+    const adminCookie = await loginCookie(base, 'chefe@exemplo.com', 'senha-do-admin');
+    await post(`${base}/api/admin/users`, { email: 'ana', password: 'senha-da-ana', role: 'user' }, adminCookie);
+    const userCookie = await loginCookie(base, 'ana', 'senha-da-ana');
+
+    assert.equal((await fetch(`${base}/api/sources`, { headers: { cookie: userCookie } })).status, 403);
+    assert.equal((await fetch(`${base}/api/health`, { headers: { cookie: userCookie } })).status, 403);
+    assert.equal((await fetch(`${base}/api/ping`, { headers: { cookie: userCookie } })).status, 200);
+    assert.equal((await fetch(`${base}/api/sources`, { headers: { cookie: adminCookie } })).status, 200);
+
+    const firstMessage = (cookie: string) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port()}/ws`, { headers: { cookie } });
+        ws.once('message', (d) => {
+          resolve(JSON.parse(String(d)));
+          ws.close();
+        });
+        ws.once('error', reject);
+      });
+    const forUser = await firstMessage(userCookie);
+    assert.equal(forUser.type, 'snapshot');
+    assert.deepEqual(forUser.opportunities, []);
+    assert.equal('sources' in forUser, false);
+    assert.equal('health' in forUser, false);
+    const forAdmin = await firstMessage(adminCookie);
+    assert.deepEqual(forAdmin.sources, [{ book: 'stake' }]);
+  } finally {
+    await server.close();
+    auth.close();
+  }
+});
