@@ -1,10 +1,9 @@
-import { lookup } from "node:dns/promises";
-import { readFileSync } from "node:fs";
 import type { OddsStore } from "../core/OddsStore.js";
 import { backoffDelay, createLogger, sleep } from "../core/logger.js";
 import { Ewma } from "../core/Health.js";
 import { describeHttpError } from "./httpError.js";
 import { NetStats } from "./netStats.js";
+import type { StakePageTransport } from "./stakeBrowser.js";
 import { hotEvents } from "../core/hotEvents.js";
 import {
   derivedQuoteFields,
@@ -22,12 +21,6 @@ import type {
   Source,
   SourceStatus,
 } from "../types.js";
-
-/**
- * Stake GraphQL com bypass de TLS fingerprint.
- * STAKE_USE_TLS_CLIENT=true → usa node-curl-impersonate (Chrome handshake real).
- * Continua suportando FlareSolverr e Playwright como fallback.
- */
 
 export interface StakeOutcome {
   name: string;
@@ -84,15 +77,7 @@ export interface StakeOptions {
   lang: string;
   sports: string[];
   intervalMs: number;
-  cookie: string;
-  cookieFile: string;
   accessToken: string;
-  userAgent: string;
-  flareSolverrUrl: string;
-  usePlaywright: boolean;
-  /** Usa node-curl-impersonate (TLS fingerprint de Chrome) */
-  useTlsClient: boolean;
-  /** Esportes tradicionais (slugs da Stake); vazio desliga. Ciclo próprio, só com o cliente TLS. */
   tradSports?: string[];
   /** Cadência do ao vivo dos esportes tradicionais */
   tradLiveIntervalMs?: number;
@@ -102,6 +87,8 @@ export interface StakeOptions {
   tradPrematchMax?: number;
   /** Só pré-jogo que começa dentro desta janela (horas) */
   tradHorizonH?: number;
+  /** Consultas pela aba da Stake no navegador (passa pelo anti-bot); sem ele, fetch direto */
+  transport?: StakePageTransport;
 }
 
 export const STAKE_SPORTS: Record<string, Game> = {
@@ -143,9 +130,7 @@ const TRAD_GROUPS: Record<string, string[]> = {
 /** A API recusa `limit` acima de 50 (numberLessEqual). */
 const TRAD_PAGE = 50;
 
-const FIXTURE_LIMIT = 50;
-/** Quanto tempo reutilizar o IP resolvido antes de consultar o DNS de novo. */
-const DNS_TTL_MS = 5 * 60_000;
+interface ScheduledFixture { sport: number; slug: string; start: number }
 /**
  * Pré-jogo muda pouco e pesa ~2/3 da resposta: a cada volta buscamos só o ao
  * vivo e a lista completa (ao vivo + pré-jogo) apenas a cada UPCOMING_EVERY_MS.
@@ -173,10 +158,10 @@ const MARKETS = `markets { id status specifiers outcomes { active name odds } }`
 const FIXTURE_FIELDS = `id slug status
   data { ... on SportFixtureDataMatch { startTime competitors { name } } }
   tournament { name slug category { slug } }
-  main: groups(groups: ["winner", "handicap", "total"], status: [active, suspended, deactivated]) {
+  main: groups(groups: ["main", "winner", "handicap", "total", "threeway"], status: [active]) {
     name templates(includeEmpty: false) { extId ${MARKETS} }
   }
-  maps: groups(groups: ["maps"], status: [active, suspended, deactivated]) {
+  maps: groups(groups: ["maps"], status: [active]) {
     name templates(includeEmpty: false) { extId ${MARKETS} }
   }`;
 
@@ -356,53 +341,6 @@ export function marketKeySupported(spec: MarketSpec): boolean {
 
 export class StakeBlockedError extends Error {}
 
-export interface CfSession {
-  cookie: string;
-  cfClearance?: string;
-  userAgent: string;
-  expiresAt: number;
-}
-
-interface FlareSolverrResponse {
-  status: string;
-  message?: string;
-  solution?: {
-    status: number;
-    userAgent: string;
-    cookies: Array<{ name: string; value: string }>;
-  };
-}
-
-export const CF_SESSION_TTL_MS = 12 * 60_000;
-
-export async function solveCloudflare(
-  flareSolverrUrl: string,
-  siteUrl: string,
-): Promise<CfSession> {
-  const res = await fetch(flareSolverrUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      cmd: "request.get",
-      url: siteUrl,
-      maxTimeout: 60_000,
-    }),
-    signal: AbortSignal.timeout(75_000),
-  });
-  if (!res.ok) throw new Error(`FlareSolverr HTTP ${res.status}`);
-  const body = (await res.json()) as FlareSolverrResponse;
-  const sol = body.solution;
-  if (body.status !== "ok" || !sol)
-    throw new Error(`FlareSolverr: ${body.message ?? body.status}`);
-  if (!sol.cookies.length) throw new Error("FlareSolverr não devolveu cookies");
-  return {
-    cookie: sol.cookies.map((c) => `${c.name}=${c.value}`).join("; "),
-    cfClearance: sol.cookies.find((c) => c.name === "cf_clearance")?.value,
-    userAgent: sol.userAgent,
-    expiresAt: Date.now() + CF_SESSION_TTL_MS,
-  };
-}
-
 type TwoWayOdds = { a: number | null; b: number | null; suspended: boolean };
 
 const specifiers = (s: string): Record<string, string> =>
@@ -518,29 +456,22 @@ export class StakeSource implements Source {
   private readonly fixtureKeys = new Map<string, Set<string>>();
   private readonly latency = new Ewma();
   private readonly net = new NetStats();
-  private cookie: string;
-  private cf?: CfSession;
-  private cfPending?: Promise<CfSession>;
+  private pausedUntil = 0;
   private lastOkAt?: number;
   private state: SourceStatus["state"] = "idle";
   private detail?: string;
   private readonly log = createLogger("stake");
 
-  private browser?: import("playwright").BrowserContext;
-  private page?: import("playwright").Page;
-  private http?: import("cuimp").CuimpHttp;
-  private resolved?: { host: string; ip: string; at: number };
   /** true quando a requisição atual inclui o pré-jogo. */
   private full = true;
   private lastFullAt = 0;
+  private agenda: ScheduledFixture[] = [];
+  private discoverAt = 0;
 
   constructor(
     private readonly store: OddsStore,
     private readonly opts: StakeOptions,
-  ) {
-    this.cookie = opts.cookie;
-    this.reloadCookie();
-  }
+  ) {}
 
   start(): void {
     this.stopped = false;
@@ -552,7 +483,7 @@ export class StakeSource implements Source {
 
   stop(): void {
     this.stopped = true;
-    this.browser?.close().catch(() => {});
+
   }
 
   status(): SourceStatus {
@@ -567,260 +498,57 @@ export class StakeSource implements Source {
     };
   }
 
-  private reloadCookie(): boolean {
-    if (!this.opts.cookieFile) return false;
-    try {
-      const next = readFileSync(this.opts.cookieFile, "utf8").trim();
-      if (!next || next === this.cookie) return false;
-      this.cookie = next;
-      return true;
-    } catch (err) {
-      this.log.warn(`não consegui ler ${this.opts.cookieFile}`, err);
-      return false;
-    }
-  }
-
-  private async cfSession(force = false): Promise<CfSession> {
-    if (!force && this.cf && Date.now() < this.cf.expiresAt) return this.cf;
-    this.cfPending ??= solveCloudflare(
-      this.opts.flareSolverrUrl,
-      this.opts.siteUrl,
-    )
-      .then((s) => {
-        this.cf = s;
-        this.log.info(
-          `sessão Cloudflare renovada via FlareSolverr${s.cfClearance ? "" : " (sem cf_clearance)"}`,
-        );
-        return s;
-      })
-      .finally(() => (this.cfPending = undefined));
-    return this.cfPending;
-  }
-
-  private async ensurePlaywright(): Promise<import("playwright").Page> {
-    if (this.page && !this.page.isClosed()) return this.page;
-    const { chromium } = await import("playwright");
-    this.browser = await chromium.launchPersistentContext(
-      "./stake-pw-profile",
-      {
-        headless: true,
-        viewport: { width: 1280, height: 800 },
-      },
-    );
-    this.page = await this.browser.newPage();
-    await this.page.goto(this.opts.siteUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-    await this.page.waitForTimeout(3000);
-    this.log.info("Playwright context pronto");
-    return this.page;
-  }
-
-  /**
-   * O resolvedor interno do curl-impersonate (c-ares) leva ~2s no Windows, tanto
-   * no registro A quanto na busca do registro HTTPS para ECH. Resolvemos com o
-   * DNS do sistema (cacheado) e desligamos ECH: ~2,4s → ~0,2s por requisição.
-   */
-  private async curlNetArgs(): Promise<string[]> {
-    const args = ["--ech", "false"];
-    const url = new URL(this.opts.apiUrl);
-    const port = url.port || (url.protocol === "http:" ? "80" : "443");
-    const r = this.resolved;
-    if (!r || r.host !== url.hostname || Date.now() - r.at > DNS_TTL_MS) {
-      try {
-        const { address } = await lookup(url.hostname, { family: 4 });
-        this.resolved = { host: url.hostname, ip: address, at: Date.now() };
-      } catch (err) {
-        this.log.warn(`DNS de ${url.hostname} falhou`, err);
-        if (!r) return args;
-      }
-    }
-    return [...args, "--resolve", `${url.hostname}:${port}:${this.resolved!.ip}`];
-  }
-
-  private async fetchWithTlsClient(
-    body: import("cuimp").CuimpRequestConfig["data"] = {
-      query: buildStakeQuery(this.opts.sports, this.full),
-      variables: { limit: FIXTURE_LIMIT },
-      operationName: "StakeEsports",
-    },
-  ): Promise<StakeResponse> {
-    if (!this.http) {
-      const { createCuimpHttp } = await import("cuimp");
-      this.http = createCuimpHttp({
-        descriptor: { browser: "chrome", version: "latest" },
-      });
-    }
-    const cookie = this.cf?.cookie || this.cookie;
-
-    const res = await this.http.post(
-      this.opts.apiUrl,
-      body,
-      {
-        extraCurlArgs: await this.curlNetArgs(),
-        timeout: 15_000,
-        headers: {
-          "content-type": "application/json",
-          origin: this.opts.siteUrl,
-          referer: `${this.opts.siteUrl}/sports/esports`,
-          "x-language": this.opts.lang,
-          ...(cookie ? { cookie } : {}),
-          ...(this.opts.accessToken
-            ? { "x-access-token": this.opts.accessToken }
-            : {}),
-        },
-      },
-    );
-
-    this.net.record(res.status);
-    const html = typeof res.data === "string";
-    if (res.status === 403 || res.status === 503 || html) {
-      const body = res.rawBody?.toString("utf8") ?? "";
-      throw new StakeBlockedError(
-        `bloqueado no cliente TLS: ${describeHttpError(res.status, new Headers(res.headers), body)}`,
-      );
-    }
-    return res.data as StakeResponse;
-  }
-
-  private async fetchOnce(): Promise<StakeResponse> {
-    if (this.opts.useTlsClient) return this.fetchWithTlsClient();
-
-    if (this.opts.usePlaywright) {
-      const page = await this.ensurePlaywright();
-      const result = await page.evaluate(
-        async ({ apiUrl, query, variables, lang }) => {
-          const res = await fetch(apiUrl, {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-language": lang },
-            body: JSON.stringify({
-              query,
-              variables,
-              operationName: "StakeEsports",
-            }),
-          });
-          const text = await res.text();
-          return { status: res.status, body: text };
-        },
-        {
-          apiUrl: this.opts.apiUrl,
-          query: buildStakeQuery(this.opts.sports, this.full),
-          variables: { limit: FIXTURE_LIMIT },
-          lang: this.opts.lang,
-        },
-      );
-      this.net.record(result.status);
-      if (result.status === 403 || result.status === 503) {
-        throw new StakeBlockedError(
-          `Cloudflare bloqueou (HTTP ${result.status})`,
-        );
-      }
-      try {
-        return JSON.parse(result.body) as StakeResponse;
-      } catch {
-        throw new StakeBlockedError("Resposta não é JSON (provável challenge)");
-      }
-    }
-
-    if (!this.opts.flareSolverrUrl) {
-      // fetch puro (legado)
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-        accept: "application/json",
-        "user-agent": this.opts.userAgent,
-        origin: this.opts.siteUrl,
-        referer: `${this.opts.siteUrl}/sports/esports`,
-        "x-language": this.opts.lang,
-      };
-      if (this.cookie)
-        headers.cookie = this.cookie.includes("=")
-          ? this.cookie
-          : `cf_clearance=${this.cookie}`;
-      if (this.opts.accessToken)
-        headers["x-access-token"] = this.opts.accessToken;
-      const res = await fetch(this.opts.apiUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          query: buildStakeQuery(this.opts.sports, this.full),
-          variables: { limit: FIXTURE_LIMIT },
-          operationName: "StakeEsports",
-        }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      const json = (res.headers.get("content-type") ?? "").includes("json");
-      this.net.record(res.status);
-      if (res.status === 403 || res.status === 503 || !json) {
-        const body = await res.text().catch(() => "");
-        throw new StakeBlockedError(describeHttpError(res.status, res.headers, body));
-      }
-      return (await res.json()) as StakeResponse;
-    }
-
-    const s = await this.cfSession();
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-      accept: "application/json",
-      "user-agent": s.userAgent,
-      origin: this.opts.siteUrl,
-      referer: `${this.opts.siteUrl}/sports/esports`,
-      "x-language": this.opts.lang,
-      cookie: s.cookie,
-    };
-    if (this.opts.accessToken)
-      headers["x-access-token"] = this.opts.accessToken;
+  private async request<T = StakeResponse>(body: { query: string; operationName: string }): Promise<T> {
+    if (Date.now() < this.pausedUntil) throw new StakeBlockedError(this.detail);
+    if (this.opts.transport) return this.requestViaPage<T>(body);
     const res = await fetch(this.opts.apiUrl, {
       method: "POST",
-      headers,
-      body: JSON.stringify({
-        query: buildStakeQuery(this.opts.sports, this.full),
-        variables: { limit: FIXTURE_LIMIT },
-        operationName: "StakeEsports",
-      }),
-      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        "x-language": this.opts.lang,
+        ...(this.opts.accessToken ? { "x-access-token": this.opts.accessToken } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
     });
-    const json = (res.headers.get("content-type") ?? "").includes("json");
     this.net.record(res.status);
-    if (res.status === 403 || res.status === 503 || !json) {
-      const body = await res.text().catch(() => "");
-      throw new StakeBlockedError(describeHttpError(res.status, res.headers, body));
-    }
-    return (await res.json()) as StakeResponse;
-  }
-
-  private async fetch(): Promise<StakeResponse> {
-    try {
-      return await this.fetchOnce();
-    } catch (err) {
-      if (!(err instanceof StakeBlockedError)) throw err;
-
-      if (this.opts.useTlsClient && this.opts.flareSolverrUrl) {
-        this.log.info("403 no TLS client: renovando sessão FlareSolverr");
-        await this.cfSession(true);
-      } else if (this.opts.usePlaywright && this.page) {
-        this.log.info("403 no Playwright: recarregando página");
-        await this.page
-          .reload({ waitUntil: "domcontentloaded" })
-          .catch(() => {});
-        await this.page.waitForTimeout(2000);
-      } else if (this.opts.flareSolverrUrl) {
-        this.log.info("403: renovando sessão no FlareSolverr");
-        await this.cfSession(true);
-      } else if (this.reloadCookie()) {
-        this.log.info("cookie atualizado, repetindo após o 403");
-        await sleep(MIN_INTERVAL_MS);
-      } else {
-        throw err;
+    if (!res.ok || res.headers.get("cf-mitigated") === "challenge") {
+      const message = describeHttpError(res.status, res.headers, await res.text());
+      if ([401, 403, 429].includes(res.status) || res.headers.get("cf-mitigated") === "challenge") {
+        const retry = res.headers.get("retry-after");
+        const until = retry && /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry ?? "");
+        this.pausedUntil = Math.max(this.pausedUntil, Date.now() + 30 * 60_000, Number.isFinite(until) ? until : 0);
+        this.detail = `${message} · consultas pausadas até ${new Date(this.pausedUntil).toLocaleTimeString("pt-BR")}`;
+        this.state = "error";
+        this.store.setAvailable("stake", false);
+        throw new StakeBlockedError(this.detail);
       }
-      return this.fetchOnce();
+      throw new Error(message);
     }
+    const data = await res.json() as T;
+    if (Date.now() < this.pausedUntil) throw new StakeBlockedError(this.detail);
+    return data;
   }
 
-  /**
-   * Laço rápido só dos eventos quentes. Usa só o cliente TLS (os outros caminhos abrem navegador
-   * ou FlareSolverr) e para enquanto o feed principal não estiver conectado.
-   */
+  /** Mesma consulta, feita pela aba da Stake no navegador. Numa recusa recarrega a aba e pausa 1 min. */
+  private async requestViaPage<T>(body: { query: string; operationName: string }): Promise<T> {
+    const t = this.opts.transport!;
+    const r = await t.post(body);
+    if (r.status) this.net.record(r.status);
+    if (r.status === 403 || r.status === 429) {
+      const retry = Number(r.retryAfter);
+      this.pausedUntil = Math.max(this.pausedUntil, Date.now() + (retry > 0 ? retry * 1000 : 60_000));
+      this.detail = `Stake recusou a consulta pelo navegador (HTTP ${r.status}) · pausa até ${new Date(this.pausedUntil).toLocaleTimeString("pt-BR")}`;
+      this.state = "degraded";
+      void t.reset();
+      throw new StakeBlockedError(this.detail);
+    }
+    if (r.status !== 200) throw new Error(r.status ? `HTTP ${r.status}` : r.text);
+    return JSON.parse(r.text) as T;
+  }
+
   private async hotLoop(): Promise<void> {
     let failures = 0;
     while (!this.stopped) {
@@ -829,12 +557,12 @@ export class StakeSource implements Source {
         .idsFor("stake")
         .filter((id) => this.fixtures.has(id))
         .slice(0, HOT_MAX);
-      if (!ids.length || !this.opts.useTlsClient || this.state !== "connected") {
+      if (!ids.length || this.state !== "connected") {
         await sleep(HOT_INTERVAL_MS);
         continue;
       }
       try {
-        const body = await this.fetchWithTlsClient({ query: buildHotQuery(ids), operationName: "StakeHot" });
+        const body = await this.request({ query: buildHotQuery(ids), operationName: "StakeHot" });
         const data = (body.data ?? {}) as unknown as Record<string, StakeFixture | null>;
         ids.forEach((id, i) => {
           const fx = data[`h${i}`];
@@ -857,7 +585,7 @@ export class StakeSource implements Source {
    * Esportes tradicionais num ciclo próprio e mais lento que o dos eSports: o ao vivo de todos os
    * esportes numa requisição a cada `tradLiveIntervalMs`; o pré-jogo paginado a cada
    * `tradPrematchIntervalMs`, até `tradPrematchMax` jogos por esporte dentro de `tradHorizonH`.
-   * Só com o cliente TLS e com o feed principal conectado (bloqueado, não insiste).
+   * Aguarda o feed principal conectar antes de consultar.
    */
   private async tradLoop(): Promise<void> {
     const sports = (this.opts.tradSports ?? []).filter((s) => s in STAKE_TRAD_SPORTS);
@@ -867,7 +595,7 @@ export class StakeSource implements Source {
     let failures = 0;
     while (!this.stopped) {
       const startedAt = Date.now();
-      if (!this.opts.useTlsClient || this.state !== "connected") {
+      if (this.state !== "connected") {
         await sleep(liveMs);
         continue;
       }
@@ -890,7 +618,7 @@ export class StakeSource implements Source {
   }
 
   private async fetchSports(sports: string[], type: "live" | "upcoming", offset: number): Promise<StakeResponse> {
-    const body = await this.fetchWithTlsClient({
+    const body = await this.request({
       query: buildStakeSportsQuery(sports, type, offset),
       operationName: "StakeSports",
     });
@@ -959,6 +687,59 @@ export class StakeSource implements Source {
     }
   }
 
+  private async rows<T>(operationName: string, fields: string[]): Promise<(T | null)[]> {
+    const rows: (T | null)[] = [];
+    for (let i = 0; i < fields.length; i += 8) {
+      if (this.stopped) throw new Error("fonte encerrada");
+      const batch = fields.slice(i, i + 8);
+      const query = `query ${operationName} { ${batch.map((field, j) => `r${j}: ${field}`).join("\n")} }`;
+      const result = await this.request<{ data?: Record<string, T | null>; errors?: { message: string }[] }>({ query, operationName });
+      if (!result.data || result.errors?.length) throw new Error(result.errors?.[0]?.message ?? "resposta sem data");
+      for (let j = 0; j < batch.length; j++) rows.push(result.data[`r${j}`] ?? null);
+    }
+    return rows;
+  }
+
+  private async readAgenda(): Promise<ScheduledFixture[]> {
+    const slug = (value: string) => JSON.stringify(value);
+    const sports = await this.rows<{ categoryList: { slug: string; tournamentList: { slug: string; fixtureCount: number }[] }[] }>(
+      "SportTournaments", this.opts.sports.map(s => `slugSport(sport: ${slug(s)}) { categoryList { slug tournamentList { slug fixtureCount } } }`),
+    );
+    const tournaments = sports.flatMap((s, i) => (s?.categoryList ?? []).flatMap(c =>
+      c.tournamentList.filter(t => t.fixtureCount > 0).map(t => ({ sport: i, category: c.slug, slug: t.slug }))));
+    const rows = await this.rows<{ fixtureList: StakeFixture[] }>("TournamentFixtures", tournaments.map(t =>
+      `slugTournament(sport: ${slug(this.opts.sports[t.sport])}, category: ${slug(t.category)}, tournament: ${slug(t.slug)}) {
+        fixtureList(type: active, limit: 30) { slug data { ... on SportFixtureDataMatch { startTime } } } }`));
+    const agenda = new Map<string, ScheduledFixture>();
+    const now = Date.now();
+    rows.forEach((row, i) => {
+      for (const fx of row?.fixtureList ?? []) {
+        const start = Date.parse(fx.data?.startTime ?? "");
+        if (fx.slug && start >= now - 10 * 3_600_000 && start <= now + 24 * 3_600_000)
+          agenda.set(fx.slug, { sport: tournaments[i].sport, slug: fx.slug, start });
+      }
+    });
+    return [...agenda.values()];
+  }
+
+  private async readFixtures(): Promise<StakeResponse> {
+    const now = Date.now();
+    if (now >= this.discoverAt) {
+      this.agenda = await this.readAgenda();
+      this.discoverAt = Date.now() + 120_000;
+    }
+    const entries = this.agenda.filter(e => this.full || e.start <= now);
+    const rows = await this.rows<StakeFixture>("FixtureOdds", entries.map(e =>
+      `slugFixture(fixture: ${JSON.stringify(e.slug)}) { ${FIXTURE_FIELDS} }`));
+    const data: Record<string, StakeSport> = {};
+    this.opts.sports.forEach((slug, i) => { data[`s${i}`] = { slug, live: [], up: [] }; });
+    rows.forEach((fx, i) => {
+      const e = entries[i];
+      if (fx) data[`s${e.sport}`][e.start <= now ? "live" : "up"]!.push(fx);
+    });
+    return { data };
+  }
+
   private async loop(): Promise<void> {
     const intervalMs = Math.max(MIN_INTERVAL_MS, this.opts.intervalMs);
     let failures = 0;
@@ -966,7 +747,7 @@ export class StakeSource implements Source {
       const startedAt = Date.now();
       this.full = startedAt - this.lastFullAt >= UPCOMING_EVERY_MS;
       try {
-        const body = await this.fetch();
+        const body = await this.readFixtures();
         this.latency.add(Date.now() - startedAt);
         if (!body.data)
           throw new Error(body.errors?.[0]?.message ?? "resposta sem data");
@@ -996,14 +777,11 @@ export class StakeSource implements Source {
         this.log.warn(`feed falhou (${failures}x)`, err);
         if (blocked || failures >= 3) {
           this.state = "error";
-          this.detail =
-            blocked && !this.opts.useTlsClient
-              ? `${(err as Error).message} — tente STAKE_USE_TLS_CLIENT=true`
-              : (err as Error).message;
+          this.detail = (err as Error).message;
           this.store.setAvailable("stake", false);
         }
         await sleep(
-          backoffDelay(failures - 1, intervalMs, blocked ? 60_000 : 30_000),
+          blocked ? Math.min(2_147_483_647, Math.max(intervalMs, this.pausedUntil - Date.now())) : backoffDelay(failures - 1, intervalMs, 30_000),
         );
       }
     }

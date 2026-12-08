@@ -3,7 +3,12 @@ const BOOKS = {
   thunderpick: { label: 'Thunderpick', color: '#a855f7' },
   duel: { label: 'Duel', color: '#f97316' },
   cloudbet: { label: 'Cloudbet', color: '#10b981' },
+  golazo: { label: 'Golazo', color: '#16a34a' },
   stake: { label: 'Stake', color: '#1475e1' },
+  stake_boost: { label: 'Stake (aumentadas)', color: '#f5b400' },
+  play99: { label: '99play', color: '#e11d74' },
+  br365: { label: 'BR365', color: '#0ea5a4' },
+  fut365: { label: 'fut365', color: '#84cc16' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 const BOOK_LABEL = Object.fromEntries(Object.entries(BOOKS).map(([k, v]) => [k, v.label]));
@@ -27,11 +32,13 @@ const GAMES = {
   baseball: { label: 'Beisebol', color: '#ef4444' },
   tennis: { label: 'Tênis', color: '#c6d93a' },
   american_football: { label: 'Futebol americano', color: '#b45309' },
+  boxing: { label: 'Boxe', color: '#e11d48' },
+  mma: { label: 'MMA', color: '#dc2626' },
 };
 const gameMeta = (g) => GAMES[g] ?? GAMES.other;
 
 /** Esportes tradicionais (aba "Esportes"); o resto é eSports. Igual a SPORT_GAMES do servidor. */
-const SPORT_GAMES = new Set(['soccer', 'basketball', 'baseball', 'tennis', 'american_football']);
+const SPORT_GAMES = new Set(['soccer', 'basketball', 'baseball', 'tennis', 'american_football', 'boxing', 'mma']);
 const isSport = (g) => SPORT_GAMES.has(g);
 
 function gameBadge(el, game) {
@@ -49,6 +56,11 @@ const CLOSED_TTL_MS = 12_000;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmtMoney = (v) => `$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Casas que operam em reais: o valor da aposta aparece em R$ (convertido da banca em dólar). */
+const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL' };
+const fmtBRL = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Valor (em dólar, como a banca) na moeda da casa. */
+const fmtBookMoney = (book, usd) => (BOOK_CURRENCY[book] === 'BRL' ? fmtBRL(usd * state.usdBrl) : fmtMoney(usd));
 const fmtOdds = (v) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 const uiIcon = (name) => `url(/icons/ui/${name}.svg)`;
 const fmtAge = (ms) => {
@@ -56,12 +68,26 @@ const fmtAge = (ms) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}min` : `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 };
 const STATE_ICON = { confirmed: 'circle-check', pending: 'loader', closed: 'circle-x' };
+const FILTER_FIELDS = {
+  arb: { minProfit: ['min-profit', 0], onlyConfirmed: ['only-confirmed', false] },
+  ev: {
+    minEv: ['min-ev', 0],
+    minDiff: ['min-diff', 0.3],
+    maxBaseOdds: ['max-base-odds', 4],
+    maxTopOdds: ['max-top-odds', 0],
+    onlyPrematch: ['only-prematch', false],
+  },
+};
+const searchable = (value) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 const state = {
+  /** Cotação do dólar (vem do servidor); usada para mostrar em R$ as apostas das casas brasileiras */
+  usdBrl: 5.6,
   opps: new Map(), // id -> { opp, el, closed }
   bankroll: Number(localStorage.getItem('bankroll')) || 1000,
   minProfit: Number(localStorage.getItem('minProfit')) || 0,
   game: 'all',
+  search: [],
   onlyConfirmed: false,
   /** Categoria: esports ou sports (esportes tradicionais); cada uma tem as mesmas abas */
   universe: savedUniverse(),
@@ -88,9 +114,17 @@ const state = {
 };
 
 /** O que a tela mostra agora: arb | ev | hist. */
-const view = () => state.tab;
+const view = () => (state.tab === 'boost' ? 'arb' : state.tab);
+/** Abas fora do fluxo de cards de arbitragem/EV (sem ordenação, limite de página e filtros do topo). */
+const isPanelTab = (v) => v === 'hist' || v === 'promo';
+/** Sure com odd aumentada (vai para a aba "Aumentadas", não para "Arbitragem"). */
+const isBoostOpp = (opp) => !!opp.boost;
+/** A aba atual de arbitragem mostra este sure? (Arbitragem = normais; Aumentadas = com boost) */
+const inArbTab = (opp) => isBoostOpp(opp) === (state.tab === 'boost');
 /** O item pertence à categoria escolhida (eSports ou esportes)? */
 const inCategory = (game) => isSport(game) === (state.universe === 'sports');
+/** Na aba Aumentadas não há eSports x Esportes: todas as aumentadas aparecem juntas. */
+const inArbCategory = (game) => state.tab === 'boost' || inCategory(game);
 
 /** Versões antigas guardavam a aba "sports" + sportsView; migra para categoria + aba. */
 function savedUniverse() {
@@ -101,7 +135,7 @@ function savedUniverse() {
 function savedTab() {
   const t = localStorage.getItem('tab');
   if (t === 'sports') return localStorage.getItem('sportsView') === 'ev' ? 'ev' : 'arb';
-  return t === 'ev' || t === 'hist' ? t : 'arb';
+  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' ? t : 'arb';
 }
 /** Cards por "página" de cada lista. */
 const PAGE = 60;
@@ -189,24 +223,62 @@ function maxBankroll(opp) {
 function planCapped(opp, bankroll) {
   let used = bankroll;
   let plan = planArb(opp, used);
-  const limited = new Set();
+  /** rótulo -> texto do limite (casa com limite do usuário ou aumentada com aposta máxima) */
+  const limited = new Map();
   // Com livro (Polymarket) a odd depende da stake: algumas voltas para convergir.
   for (let i = 0; i < 4; i++) {
     let f = 1;
     opp.legs.forEach((leg, j) => {
-      const cap = state.bookCaps[leg.book];
+      // Limite digitado na moeda da casa (99play e br365 em R$); o cálculo é em dólar, como a banca.
+      const rawCap = state.bookCaps[leg.book];
+      const userCap = rawCap && BOOK_CURRENCY[leg.book] === 'BRL' ? rawCap / state.usdBrl : rawCap;
+      const cap = Math.min(userCap || Infinity, leg.stakeCap || Infinity);
       const stake = plan.stakes[j];
-      if (cap && stake > cap + 0.005) {
+      if (cap < Infinity && stake > cap + 0.005) {
         f = Math.min(f, cap / stake);
-        limited.add(leg.book);
+        const boost = leg.stakeCap && leg.stakeCap <= (userCap || Infinity);
+        limited.set(boost ? 'boost' : leg.book, boost
+          ? `aposta máxima da aumentada (${fmtMoney(leg.stakeCap)})`
+          : `máximo da ${BOOK_LABEL[leg.book] ?? leg.book} (${fmtBookMoney(leg.book, userCap)})`);
       }
     });
     if (f >= 1) break;
     used *= f;
     plan = planArb(opp, used);
   }
-  return { ...plan, bankroll: used, capped: used < bankroll - 0.005, limited: [...limited] };
+  return { ...plan, bankroll: used, capped: used < bankroll - 0.005, limited: [...limited.values()] };
 }
+
+// ------------------------------------------------------------------ sessão
+
+/** Sessão expirada ou encerrada pelo admin: volta para o login. */
+function toLogin() {
+  location.replace(`/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
+}
+{
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const res = await nativeFetch(...args);
+    if (res.status === 401) toLogin();
+    return res;
+  };
+}
+
+async function loadMe() {
+  const res = await fetch('/api/me', { headers: { accept: 'application/json' } }).catch(() => null);
+  // 404: servidor com login desligado (AUTH_ENABLED=false) — sem menu de conta.
+  if (!res?.ok) return;
+  const me = await res.json();
+  $('#user-name').textContent = me.name || me.email;
+  $('#admin-link').hidden = me.role !== 'admin';
+  $('#account-link').hidden = me.role !== 'admin';
+  $('#user-menu').hidden = false;
+}
+$('#logout-btn')?.addEventListener('click', async () => {
+  await fetch('/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
+  location.replace('/login');
+});
+loadMe();
 
 // ------------------------------------------------------------------ websocket
 
@@ -221,10 +293,12 @@ function connect() {
   ws.onopen = () => {
     retry = 0;
     lastWatch = null;
-    setConn('ok', 'Dashboard ao vivo');
+    setConn('ok', 'Painel conectado');
   };
   ws.onmessage = (ev) => handle(JSON.parse(ev.data));
   ws.onclose = () => {
+    // O WebSocket não mostra o status HTTP: se a sessão caiu, /api/me responde 401 e o fetch leva ao login.
+    if (retry > 0) fetch('/api/me', { headers: { accept: 'application/json' } }).catch(() => {});
     const delay = Math.min(15_000, 500 * 2 ** retry++);
     setConn('bad', `Desconectado, reconectando em ${Math.round(delay / 1000)}s`);
     // Sem conexão as odds exibidas podem estar velhas: marca tudo como encerrado até o próximo snapshot.
@@ -251,8 +325,13 @@ function handle(msg) {
       renderEv(msg.ev ?? [], { silent: true });
       renderSources(msg.sources, msg.pairs);
       renderHealth(msg.health);
+      setPromos(msg.promos ?? []);
+      setFx(msg.fx);
       break;
     }
+    case 'promos':
+      setPromos(msg.promos);
+      break;
     case 'ev':
       renderEv(msg.items);
       break;
@@ -278,6 +357,7 @@ function handle(msg) {
       break;
     case 'sources':
       if (msg.ages) state.ages = msg.ages;
+      setFx(msg.fx);
       renderSources(msg.sources, msg.pairs);
       renderHealth(msg.health);
       break;
@@ -297,10 +377,14 @@ function renderSources(sources, pairs) {
     pill.title = s.detail ?? '';
     pill.style.setProperty('--book', BOOKS[s.book]?.color ?? '#64748b');
     pill.innerHTML = '<i></i>';
-    pill.append(`${BOOK_LABEL[s.book] ?? s.book} · ${s.quotes} mercados`);
+    const waitingForQuota = s.state === 'degraded' && /\bHTTP 429\b/.test(s.detail ?? '');
+    const count = `${s.quotes} ${s.quotes === 1 ? 'mercado' : 'mercados'}`;
+    pill.append(`${BOOK_LABEL[s.book] ?? s.book} · ${waitingForQuota ? 'aguardando cota da API' : count}`);
+    if (waitingForQuota) pill.title = `${count} recebidos. Nova tentativa automática após a pausa da API. ${s.detail}`;
     box.append(pill);
   }
-  $('#meta').textContent = `${pairs ?? 0} eventos pareados · ${[...state.opps.values()].filter((e) => !e.closed).length} oportunidades`;
+  $('#pair-total').textContent = pairs ?? 0;
+  $('#online-total').textContent = `${sources.filter(s => s.state === 'connected').length} / ${sources.length}`;
 }
 
 const STATE_LABEL = {
@@ -369,20 +453,27 @@ function renderHealth(list) {
 // ------------------------------------------------------------------ histórico (relatório)
 
 let reportTimer;
+let reportRequest;
 async function loadReport() {
   clearTimeout(reportTimer);
-  if (state.tab !== 'hist') return;
-  reportTimer = setTimeout(loadReport, 60_000);
+  reportRequest?.abort();
+  if (state.tab !== 'hist' || document.hidden) return;
+  const request = new AbortController();
+  reportRequest = request;
+  $('#hist-status').hidden = false;
   const hours = $('#hist-period').value;
   let data;
   try {
-    const res = await fetch(`/api/report?hours=${hours}`);
+    const res = await fetch(`/api/report?hours=${hours}`, { signal: request.signal });
     const text = await res.text();
     data = text ? JSON.parse(text) : { error: `servidor respondeu vazio (HTTP ${res.status})` };
     if (!res.ok && !data.error) data = { error: data.error ?? `HTTP ${res.status}` };
   } catch (err) {
     data = { error: `falha ao buscar o relatório: ${err}` };
   }
+  if (request.signal.aborted) return;
+  $('#hist-status').hidden = true;
+  reportTimer = setTimeout(loadReport, 60_000);
   $('#hist-empty').hidden = !data.error;
   $('#hist-body').hidden = !!data.error;
   if (data.error) return void ($('#hist-error').textContent = data.error);
@@ -390,6 +481,25 @@ async function loadReport() {
 }
 
 const fmtWhen = (t) => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+/** Oferta vencida: o prazo (`endsAt`) já passou. Sem prazo informado = válida. */
+const offerExpired = (endsAt, now = Date.now()) => !!endsAt && endsAt <= now;
+/** Tempo restante curto: "2d 3h", "4h 05min", "12min", "45s". */
+function fmtLeft(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}min`;
+  if (m) return `${m}min`;
+  return `${s}s`;
+}
+/** Validade da oferta para exibir: "válida até 07/12 18:30 · expira em 2h 05min". */
+function fmtValidity(endsAt, now = Date.now()) {
+  if (!endsAt) return 'validade não informada';
+  if (offerExpired(endsAt, now)) return 'expirada';
+  return `válida até ${fmtWhen(endsAt)} · expira em ${fmtLeft(endsAt - now)}`;
+}
+/** Menos de 15 minutos de validade: destaca o aviso. */
+const offerEnding = (endsAt, now = Date.now()) => !!endsAt && endsAt - now < 15 * 60_000;
 
 function groupTable(el, groups, labelOf, valueLabel = 'Lucro médio') {
   const head = document.createElement('tr');
@@ -536,6 +646,22 @@ function renderMarketTag(el, item) {
   const derived = item.market && item.market.type !== 'winner';
   tag.classList.toggle('derived', !!derived);
   $('.market-text', tag).textContent = item.marketLabel ?? 'Vencedor da partida';
+  const boostTag = $('.boost-tag', el);
+  if (!boostTag) return;
+  const b = item.boost;
+  boostTag.hidden = !b;
+  el.classList.toggle('is-boost', !!b);
+  if (!b) return;
+  const parts = [b.kind === 'fixed' ? `Aumentada para ${fmtOdds(b.boostedOdds)}` : `Aumentada +${b.value}%`];
+  if (b.maxStake != null) parts.push(`aposta máx. ${fmtMoney(b.maxStake)}`);
+  if (b.welcome) parts.push(b.welcomeSince ? `boas-vindas (contas desde ${fmtWhen(b.welcomeSince)})` : 'boas-vindas');
+  if (b.betsLimit && b.betsUsed != null) parts.push(`restam ${Math.max(0, b.betsLimit - b.betsUsed)} de ${b.betsLimit} apostas`);
+  else if (b.betsUsed != null) parts.push(`${b.betsUsed} apostas feitas`);
+  parts.push(fmtValidity(b.endsAt));
+  if (b.claimed) parts.push('já usada');
+  $('.boost-text', boostTag).textContent = parts.join(' · ');
+  boostTag.classList.toggle('claimed', !!b.claimed);
+  boostTag.title = `${b.name}${b.termsUrl ? ` · regras: ${b.termsUrl}` : ''}`;
 }
 
 // ------------------------------------------------------------------ ordenação
@@ -647,14 +773,54 @@ function renderSortOptions() {
   select.value = state.sort[view()];
 }
 
+/**
+ * Abre a página de cada casa da operação. O navegador só libera UMA aba nova por clique (as
+ * demais são bloqueadas como pop-up): as que forem bloqueadas ficam pendentes e o botão vira
+ * "Abrir próxima: <casa>", abrindo uma por clique. Liberando pop-ups para o site, abre todas de uma vez.
+ */
+function openLegs(id, el) {
+  const entry = state.opps.get(id);
+  if (!entry) return;
+  const all = [];
+  for (const l of entry.opp.legs) if (!all.some((x) => x.url === l.url)) all.push({ url: l.url, book: l.book });
+  const queue = el._pendingOpen?.length ? el._pendingOpen : all;
+  const left = [];
+  for (const item of queue) {
+    // Sem 'noopener' para saber se a aba abriu (com ele, window.open sempre devolve null).
+    const w = left.length ? null : window.open(item.url, '_blank');
+    if (w) w.opener = null;
+    else left.push(item);
+  }
+  el._pendingOpen = left;
+  clearTimeout(el._pendingTimer);
+  if (left.length) el._pendingTimer = setTimeout(() => { el._pendingOpen = []; renderOpenBoth(el, entry.opp); }, 60_000);
+  renderOpenBoth(el, entry.opp);
+}
+
+/** Texto do botão de abrir: pendências de abertura têm prioridade. */
+function renderOpenBoth(el, opp) {
+  const btn = $('.open-both', el);
+  const pending = el._pendingOpen ?? [];
+  if (pending.length) {
+    $('.open-both-text', el).textContent = `Abrir próxima: ${BOOK_LABEL[pending[0].book] ?? pending[0].book}`;
+    btn.title = 'O navegador bloqueou a outra aba como pop-up. Clique para abrir, ou permita pop-ups para este site (ícone na barra de endereço) e todas abrem juntas.';
+    btn.classList.add('pending');
+    return;
+  }
+  const urls = new Set(opp.legs.map((l) => l.url)).size;
+  $('.open-both-text', el).textContent = urls === 1 ? 'Abrir partida' : 'Abrir nas casas';
+  btn.title = '';
+  btn.classList.remove('pending');
+}
+
 function createCard(id) {
   const el = $('#card-tpl').content.firstElementChild.cloneNode(true);
+  for (let i = 0; i < 3; i++) {
+    $('.bet-lines', el).append($('#leg-tpl').content.firstElementChild.cloneNode(true));
+    $('.quote-audit', el).append($('#audit-tpl').content.firstElementChild.cloneNode(true));
+  }
   el.dataset.id = id;
-  $('.open-both', el).addEventListener('click', () => {
-    const entry = state.opps.get(id);
-    // Navegadores podem bloquear a segunda aba como pop-up; os botões individuais servem de alternativa.
-    for (const url of new Set(entry.opp.legs.map((l) => l.url))) window.open(url, '_blank', 'noopener');
-  });
+  $('.open-both', el).addEventListener('click', () => openLegs(id, el));
   $('.take', el).addEventListener('click', () => takeOpportunity(id));
   $('.wrong-pair', el).addEventListener('click', () => {
     const { opp } = state.opps.get(id);
@@ -682,7 +848,7 @@ function renderTake(el, id) {
   el.classList.toggle('taken', done);
   const btn = $('.take', el);
   btn.disabled = done;
-  $('.take-text', btn).textContent = done ? 'Feita' : 'Fiz esta';
+  $('.take-text', btn).textContent = done ? 'Registrada' : 'Marcar como feita';
 }
 
 async function takeOpportunity(id) {
@@ -731,6 +897,14 @@ async function takeOpportunity(id) {
   }
 }
 
+function renderEventName(el, item) {
+  const suffix = ` - ${item.league}`;
+  $('.event', el).textContent = item.league && item.eventName.endsWith(suffix)
+    ? item.eventName.slice(0, -suffix.length) : item.eventName;
+  // O título fica numa linha só (cards do mesmo tamanho): o nome inteiro aparece no title.
+  $('.event', el).title = item.eventName;
+}
+
 function renderCard(entry, prev) {
   const { opp, el } = entry;
   entry.dirty = false;
@@ -749,47 +923,45 @@ function renderCard(entry, prev) {
   $('.state-text', st).textContent = entry.closed
     ? CLOSED_REASON[entry.reason] ?? 'Encerrada'
     : opp.status === 'confirmed' ? 'Confirmada' : 'Validando…';
-  $('.profit-pct', el).textContent = `+${opp.profitPct.toFixed(2)}%`;
-  $('.event', el).textContent = opp.eventName;
+  $('.profit-pct', el).textContent = pct(opp.profitPct, 2);
+  renderEventName(el, opp);
   const parts = [];
   if (opp.league) parts.push(opp.league);
   if (opp.startTime) parts.push(new Date(opp.startTime).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
-  parts.push(`match ${(opp.matchScore * 100).toFixed(0)}%`);
+  if (opp.matchScore < 0.9) parts.push(`Pareamento ${Math.round(opp.matchScore * 100)}%`);
+  $('.match-confidence', el).textContent = `Correspondência entre os eventos: ${Math.round(opp.matchScore * 100)}%`;
   $('.sub', el).textContent = parts.join(' · ');
 
-  let oddsChanged = false;
-  // 1X2 do futebol: 3 pernas (time A, empate, time B).
-  $('.legs', el).classList.toggle('three', opp.legs.length === 3);
-  el.querySelectorAll('.leg').forEach((box, i) => (box.hidden = i >= opp.legs.length));
-  const urls = new Set(opp.legs.map((l) => l.url)).size;
-  $('.open-both-text', el).textContent = urls === 2 ? 'Abrir as duas casas' : `Abrir as ${urls} apostas`;
+  const rows = $('.bet-lines', el).tBodies;
+  const audit = $('.quote-audit', el).children;
+  for (let i = 0; i < rows.length; i++) rows[i].hidden = audit[i].hidden = i >= opp.legs.length;
+  renderOpenBoth(el, opp);
   opp.legs.forEach((leg, i) => {
-    const box = el.querySelector(`.leg[data-i="${i}"]`);
-    box.className = `leg ${leg.book}${leg.side === 'D' ? ' draw' : ''}`;
+    const box = rows[i];
     box.style.setProperty('--book', BOOKS[leg.book]?.color ?? '#3b82f6');
-    $('.book', box).textContent = BOOK_LABEL[leg.book] ?? leg.book;
-    const oddsBox = $('.odds-box', box);
+    // Lay: compra do "Não" da seleção na Polymarket (ganha com qualquer outro resultado).
+    $('.book', box).textContent = `${BOOK_LABEL[leg.book] ?? leg.book}${leg.lay ? ' · lay (Não)' : ''}`;
+    box.classList.toggle('lay', !!leg.lay);
+    const oddsBox = $('.quote-price', box);
     $('.odds', box).textContent = fmtOdds(leg.odds);
-    $('.prob', box).textContent = `${(100 / leg.odds).toFixed(1).replace('.', ',').replace(/,0$/, '')}¢`;
+    const base = $('.base-odds', box);
+    base.hidden = !leg.baseOdds;
+    base.textContent = leg.baseOdds ? fmtOdds(leg.baseOdds) : '';
+    box.classList.toggle('boosted', !!leg.baseOdds);
+    $('.prob', audit[i]).textContent = `Probabilidade implícita ${fmtPct(1 / leg.odds)}`;
     const before = prev?.legs[i]?.odds;
     if (before && before !== leg.odds) {
-      oddsChanged = true;
       const dir = leg.odds > before ? 'up' : 'down';
       oddsBox.classList.remove('up', 'down');
       oddsBox.classList.add(dir);
       $('.trend', box).style.setProperty('--icon', uiIcon(`arrow-${dir}`));
     }
     $('.selection', box).textContent = leg.selection || (leg.side === 'D' ? 'Empate' : '');
-    const link = $('.open', box);
+    const link = $('.book-link', box);
     link.href = leg.url;
-    $('.open-text', link).textContent = `Abrir ${BOOK_LABEL[leg.book] ?? leg.book}`;
+    link.setAttribute('aria-label', `Abrir ${leg.selection} em ${BOOK_LABEL[leg.book] ?? leg.book}`);
+    $('.audit-name', audit[i]).textContent = `${leg.selection} · ${BOOK_LABEL[leg.book] ?? leg.book}`;
   });
-
-  if (oddsChanged) {
-    el.classList.remove('flash');
-    void el.offsetWidth;
-    el.classList.add('flash');
-  }
 
   const warnings = $('.warnings', el);
   warnings.replaceChildren(
@@ -798,10 +970,13 @@ function renderCard(entry, prev) {
       const icon = document.createElement('i');
       icon.className = 'ui';
       icon.style.setProperty('--icon', uiIcon('triangle-alert'));
-      li.append(icon, w);
+      const text = document.createElement('span');
+      text.textContent = w;
+      li.append(icon, text);
       return li;
     }),
   );
+  warnings.title = opp.warnings.length === 1 ? opp.warnings[0] : '';
 
   // Par de eventos de casas diferentes; SIM+NÃO da própria Polymarket não tem par para desfazer.
   const [ea, eb] = opp.pairEvents ?? [];
@@ -815,18 +990,25 @@ function renderCard(entry, prev) {
 
 /** Dado sem atualização da casa há mais que isso: a odd pode já ter mudado lá. */
 const ODDS_STALE_MS = 10_000;
+/** Odds da casa numa aumentada: pré-jogo, consultadas a cada 90s (Stake) ou 3 min (99play, br365) pelo navegador. */
+const BOOST_STALE_MS = 8 * 60_000;
+/** Casas consultadas em rodízio (um esporte por vez): o dado chega a cada ~15s, não a cada segundo. */
+const BOOK_STALE_MS = { golazo: 40_000 };
 
 function renderLegAges(entry, now = Date.now()) {
   entry.opp.legs.forEach((leg, i) => {
-    const box = entry.el.querySelector(`.leg[data-i="${i}"]`);
+    const box = $('.bet-lines', entry.el).tBodies[i];
     const [seenAt, changedAt] = state.ages[leg.key] ?? [leg.updatedAt, leg.changedAt ?? leg.updatedAt];
     const seen = now - seenAt;
-    const stale = !entry.closed && seen > ODDS_STALE_MS;
+    const staleMs = entry.opp.boost && leg.book === entry.opp.boost.book ? BOOST_STALE_MS : (BOOK_STALE_MS[leg.book] ?? ODDS_STALE_MS);
+    const stale = !entry.closed && seen > staleMs;
     // Odd parada com o jogo ao vivo enquanto a outra casa se mexe (marcado pelo motor).
     const frozen = !entry.closed && leg.frozenMs != null;
     const age = $('.odds-age', box);
     age.classList.toggle('stale', stale || frozen);
     age.title = `Último dado da casa há ${fmtAge(seen)} · odd igual há ${fmtAge(now - changedAt)}`;
+    if ($('.card-detail', entry.el).open)
+      $('.audit-age', $('.quote-audit', entry.el).children[i]).textContent = age.title;
     $('.odds-age-text', age).textContent = frozen
       ? `Odd parada há ${fmtAge(now - changedAt)}: pode estar congelada`
       : stale
@@ -843,28 +1025,31 @@ function renderCalc(entry) {
   const capNote = $('.cap-note', el);
   capNote.hidden = !plan.capped;
   if (plan.capped) {
-    const who = plan.limited.map((b) => `${BOOK_LABEL[b] ?? b} (${fmtMoney(state.bookCaps[b])})`).join(' e ');
-    $('.cap-text', capNote).textContent = `Limitado pelo máximo da ${who}: banca usada ${fmtMoney(bankroll)} de ${fmtMoney(state.bankroll)}`;
+    $('.cap-text', capNote).textContent = `Limitado pela ${plan.limited.join(' e ')}: banca usada ${fmtMoney(bankroll)} de ${fmtMoney(state.bankroll)}`;
   }
   plan.stakes.forEach((stake, i) => {
-    const box = el.querySelector(`.leg[data-i="${i}"]`);
+    const box = $('.bet-lines', el).tBodies[i];
+    const audit = $('.quote-audit', el).children[i];
     const leg = opp.legs[i];
     const exec = plan.odds[i];
-    $('.stake', box).textContent = fmtMoney(stake);
-    $('.leg-return', box).textContent = fmtMoney(stake * exec);
+    const stakeEl = $('.stake', box);
+    stakeEl.textContent = fmtBookMoney(leg.book, stake);
+    // Casa em reais: o equivalente em dólar (moeda da banca) fica na dica.
+    stakeEl.title = BOOK_CURRENCY[leg.book] === 'BRL' ? `≈ ${fmtMoney(stake)} · dólar a ${fmtBRL(state.usdBrl)}` : '';
+    $('.leg-return', audit).textContent = fmtBookMoney(leg.book, stake * exec);
     const eff = [];
     if (Math.abs(leg.effectiveOdds - leg.odds) > 0.0005) eff.push(`Líquida de taxa: ${fmtOdds(leg.effectiveOdds)}`);
     if (leg.depth?.length && Math.abs(exec - leg.effectiveOdds) > 0.0005) eff.push(`Com a banca: ${fmtOdds(exec)}`);
-    $('.eff', box).textContent = eff.join(' · ');
+    $('.eff', audit).textContent = eff.join(' · ');
     const liq = $('.liq', box);
     if (leg.maxStake != null) {
       const low = stake > leg.maxStake;
-      liq.className = `liq${low ? ' low' : ''}`;
-      $('.liq-text', liq).textContent = low
-        ? `Liquidez insuficiente: ${fmtMoney(leg.maxStake)} no livro`
-        : `Liquidez no livro: ${fmtMoney(leg.maxStake)}`;
+      liq.hidden = !low;
+      $('.liq-text', liq).textContent = low ? `Liquidez insuficiente: ${fmtMoney(leg.maxStake)}` : '';
+      $('.audit-liquidity', audit).textContent = `Liquidez no livro: ${fmtMoney(leg.maxStake)}`;
     } else {
-      liq.className = 'liq empty';
+      liq.hidden = true;
+      $('.audit-liquidity', audit).textContent = '';
       $('.liq-text', liq).textContent = '';
     }
   });
@@ -872,6 +1057,9 @@ function renderCalc(entry) {
   const gain = $('.gain-value', el);
   gain.textContent = `${plan.profit >= 0 ? '+' : '−'}${fmtMoney(Math.abs(plan.profit))}`;
   gain.classList.toggle('negative', plan.profit < 0);
+  const cardGain = $('.card-gain', el);
+  cardGain.textContent = `${gain.textContent} de lucro`;
+  cardGain.classList.toggle('negative', plan.profit < 0);
 
   const max = maxBankroll(opp);
   const note = $('.exec-note', el);
@@ -913,7 +1101,6 @@ function removeCard(id, entry) {
 // ------------------------------------------------------------------ EV+
 
 const pct = (v, digits = 1) => `${v >= 0 ? '+' : ''}${v.toFixed(digits).replace('.', ',')}%`;
-const cents = (odds) => `${(100 / odds).toFixed(1).replace('.', ',').replace(/,0$/, '')}¢`;
 
 /** Lista completa (snapshot): remove o que sumiu e atualiza o resto. */
 function renderEv(items, { silent = false } = {}) {
@@ -941,7 +1128,7 @@ function upsertEv(bet, { silent = false } = {}) {
   }
   entry.bet = bet;
   entry.dirty = true;
-  entry.el.hidden = !(inCategory(bet.game) && passesEvFilter(bet));
+  entry.el.hidden = !(inCategory(bet.game) && passesEvFilter(bet) && matchesSearch(bet));
   scheduleSort();
   if (isNew) scheduleHistory();
   if (isNew && !silent && passesEvFilter(bet) && shouldAlert(bet.id)) alertEv(bet);
@@ -956,7 +1143,7 @@ function renderEvAges(entry, now = Date.now()) {
     if (!tr) continue;
     const [seenAt, changedAt] = state.ages[b.key] ?? [b.updatedAt, b.updatedAt];
     const seen = now - seenAt;
-    const stale = seen > ODDS_STALE_MS;
+    const stale = seen > (BOOK_STALE_MS[b.book] ?? ODDS_STALE_MS);
     const age = $('.row-age', tr);
     age.classList.toggle('stale', stale);
     age.textContent = stale ? `Dado velho: há ${fmtAge(seen)}` : `dado há ${fmtAge(seen)} · odd há ${fmtAge(now - changedAt)}`;
@@ -984,7 +1171,7 @@ function renderEvCard(entry, prev) {
   $('.when-text', when).textContent = bet.live ? 'Ao vivo' : 'Pré-jogo';
 
   $('.ev-pct', el).textContent = pct(bet.evPct);
-  $('.event', el).textContent = bet.eventName;
+  renderEventName(el, bet);
   const parts = [];
   if (bet.league) parts.push(bet.league);
   if (bet.startTime) parts.push(new Date(bet.startTime).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
@@ -997,7 +1184,7 @@ function renderEvCard(entry, prev) {
   bestBox.style.setProperty('--book', BOOKS[best.book]?.color);
   $('.odds-label', bestBox).textContent = BOOK_LABEL[best.book];
   $('.odds', bestBox).textContent = fmtOdds(best.odds);
-  $('.prob', bestBox).textContent = cents(best.odds);
+  $('.prob', bestBox).textContent = `${fmtPct(1 / best.odds)} implícitos`;
   const before = prev?.books.find((b) => b.book === best.book)?.odds;
   bestBox.classList.remove('up', 'down');
   if (before && before !== best.odds) bestBox.classList.add(best.odds > before ? 'up' : 'down');
@@ -1028,7 +1215,7 @@ function renderEvCard(entry, prev) {
       // Pisca a linha de qualquer casa cuja odd mudou desde a última versão, não só a melhor.
       const was = prev?.books.find((p) => p.key === b.key)?.odds;
       if (was && was !== b.odds) cells[1].classList.add(b.odds > was ? 'flash-up' : 'flash-down');
-      cells[2].textContent = cents(b.odds);
+      cells[2].textContent = fmtPct(1 / b.odds);
       if (b.maxStake != null) cells[1].title = `Liquidez no melhor preço: ${fmtMoney(b.maxStake)}`;
       cells[3].textContent = `${b.overroundPct.toFixed(1).replace('.', ',')}%`;
       if (!b.inConsensus) cells[3].title = 'Margem alta: fora do cálculo da odd justa';
@@ -1057,7 +1244,7 @@ function renderEvCard(entry, prev) {
     }),
   );
 
-  $('.fair-odds', el).textContent = `${fmtOdds(bet.fairOdds)} · ${cents(bet.fairOdds)}`;
+  $('.fair-odds', el).textContent = fmtOdds(bet.fairOdds);
   $('.disparity', el).textContent = `+${fmtOdds(bet.oddsDiff)} (${pct(bet.disparityPct)})`;
   $('.ev-money', el).textContent = `+${fmtMoney(bet.evPct)}`;
 
@@ -1066,6 +1253,7 @@ function renderEvCard(entry, prev) {
   // O servidor só reenvia a aposta quando ela muda: os segundos de odd parada correm aqui.
   const frozenMs = bet.books.find((b) => b.frozenMs != null)?.frozenMs;
   entry.frozenSince = frozenMs == null ? null : Date.now() - frozenMs;
+  $('.warnings', el).title = bet.warnings.length === 1 ? bet.warnings[0] : '';
   $('.warnings', el).replaceChildren(
     ...bet.warnings.map((w) => {
       const li = document.createElement('li');
@@ -1082,18 +1270,18 @@ function renderEvCard(entry, prev) {
 
   const link = $('.open-best', el);
   link.href = best.url;
-  $('span', link).textContent = `Apostar na ${BOOK_LABEL[best.book]}`;
+  $('span', link).textContent = `Abrir ${BOOK_LABEL[best.book]}`;
   $('.age-text', el).textContent = '';
-  el.hidden = !(inCategory(bet.game) && passesEvFilter(bet));
+  el.hidden = !(inCategory(bet.game) && passesEvFilter(bet) && matchesSearch(bet));
 }
 
-function passesEvFilter(bet) {
+function passesEvFilter(bet, matchGame = true) {
   return (
     bet.evPct >= state.minEv &&
     bet.oddsDiff >= state.minDiff - 1e-9 &&
     (!state.maxBaseOdds || Math.min(...bet.books.map((b) => b.odds)) <= state.maxBaseOdds + 1e-9) &&
     (!state.maxTopOdds || Math.max(...bet.books.map((b) => b.odds)) <= state.maxTopOdds + 1e-9) &&
-    (state.game === 'all' || bet.game === state.game) &&
+    (!matchGame || state.game === 'all' || bet.game === state.game) &&
     (!state.onlyPrematch || !bet.live)
   );
 }
@@ -1114,17 +1302,26 @@ function setTab(tab) {
   localStorage.setItem('tab', tab);
   const v = view();
   document.body.dataset.tab = v;
+  document.body.dataset.subtab = tab;
   document.body.dataset.universe = state.universe;
+  $('#panel-title').textContent = { arb: 'Arbitragens', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico' }[tab];
   for (const b of document.querySelectorAll('.uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
   $('#tab-arb').hidden = v !== 'arb';
   $('#tab-ev').hidden = v !== 'ev';
   $('#tab-hist').hidden = v !== 'hist';
-  for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === tab);
+  $('#tab-promo').hidden = v !== 'promo';
+  for (const b of document.querySelectorAll('.tab')) {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+  }
   // Chip de modalidade da outra categoria não existe aqui.
-  if (state.game !== 'all' && !inCategory(state.game)) state.game = 'all';
+  if (state.game !== 'all' && !inArbCategory(state.game)) state.game = 'all';
   state.limit = { arb: PAGE, ev: PAGE };
   chipsSig = '';
   if (tab === 'hist') return void loadReport();
+  if (tab === 'promo') return void renderPromos();
+  reportRequest?.abort();
+  clearTimeout(reportTimer);
   renderSortOptions();
   refreshAll();
   scheduleHistory();
@@ -1137,22 +1334,26 @@ function renderChips() {
   const counts = {};
   if (view() === 'ev') {
     for (const e of state.ev.values())
-      if (inCategory(e.bet.game) && passesEvFilter({ ...e.bet, game: state.game === 'all' ? e.bet.game : state.game }))
+      if (inCategory(e.bet.game) && passesEvFilter(e.bet, false) && matchesSearch(e.bet))
         counts[e.bet.game] = (counts[e.bet.game] ?? 0) + 1;
   } else {
-    for (const e of state.opps.values()) if (!e.closed && inCategory(e.opp.game)) counts[e.opp.game] = (counts[e.opp.game] ?? 0) + 1;
+    for (const e of state.opps.values()) if (!e.closed && inArbTab(e.opp) && inArbCategory(e.opp.game) && passesFilter(e.opp, false) && matchesSearch(e.opp))
+      counts[e.opp.game] = (counts[e.opp.game] ?? 0) + 1;
   }
   const sig = `${state.game}|${JSON.stringify(counts)}`;
   if (sig === chipsSig) return;
   chipsSig = sig;
   const box = $('#game-chips');
-  const chips = [['all', { label: 'Todas', color: '#e6ebf5' }], ...Object.entries(GAMES).filter(([g]) => inCategory(g))];
+  $('#picked-sport').textContent = GAMES[state.game]?.label ?? 'Todas';
+  const focusedGame = box.contains(document.activeElement) ? document.activeElement.dataset.game : null;
+  const chips = [['all', { label: 'Todas', color: '#e6ebf5' }], ...Object.entries(GAMES).filter(([g]) => (view() === 'ev' ? inCategory(g) : inArbCategory(g)))];
   box.replaceChildren(
     ...chips.map(([id, meta]) => {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = `chip${state.game === id ? ' active' : ''}${id !== 'all' && !counts[id] ? ' idle' : ''}`;
       chip.dataset.game = id;
+      chip.setAttribute('aria-pressed', String(state.game === id));
       chip.style.setProperty('--g', meta.color);
       if (id !== 'all') {
         chip.style.setProperty('--icon', `url(/icons/${id}.svg)`);
@@ -1169,18 +1370,26 @@ function renderChips() {
       return chip;
     }),
   );
+  if (focusedGame) box.querySelector(`[data-game="${CSS.escape(focusedGame)}"]`)?.focus({ preventScroll: true });
 }
 
-function passesFilter(opp) {
+function matchesSearch(item) {
+  if (!state.search.length) return true;
+  const text = searchable([item.eventName, item.teamA, item.teamB, item.league].filter(Boolean).join(' '));
+  return state.search.every(term => text.includes(term));
+}
+
+function passesFilter(opp, matchGame = true) {
   return (
+    !offerExpired(opp.boost?.endsAt) &&
     opp.profitPct >= state.minProfit &&
-    (state.game === 'all' || opp.game === state.game) &&
+    (!matchGame || state.game === 'all' || opp.game === state.game) &&
     (!state.onlyConfirmed || opp.status === 'confirmed')
   );
 }
 
 function applyFilter(entry) {
-  entry.el.hidden = !(inCategory(entry.opp.game) && passesFilter(entry.opp));
+  entry.el.hidden = !(inArbTab(entry.opp) && inArbCategory(entry.opp.game) && passesFilter(entry.opp) && matchesSearch(entry.opp));
 }
 
 /** Contadores e estados vazios: um por quadro (chegam dezenas de mensagens por segundo). */
@@ -1195,24 +1404,51 @@ function updateEmpty() {
 }
 
 function renderCounts() {
-  const n = { arb: [0, 0], ev: [0, 0] }; // [eSports, esportes]
+  const n = { arb: [0, 0], boost: [0, 0], ev: [0, 0] }; // [eSports, esportes]
   let arbShown = 0;
   for (const e of state.opps.values()) {
     if (!e.el.hidden) arbShown++;
-    if (!e.closed && passesFilter(e.opp)) n.arb[isSport(e.opp.game) ? 1 : 0]++;
+    if (!e.closed && passesFilter(e.opp, inArbCategory(e.opp.game)) && matchesSearch(e.opp)) n[isBoostOpp(e.opp) ? 'boost' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
   }
   let evShown = 0;
   for (const e of state.ev.values()) {
     if (!e.el.hidden) evShown++;
-    if (passesEvFilter(e.bet)) n.ev[isSport(e.bet.game) ? 1 : 0]++;
+    if (passesEvFilter(e.bet, inCategory(e.bet.game)) && matchesSearch(e.bet)) n.ev[isSport(e.bet.game) ? 1 : 0]++;
   }
   $('#empty').hidden = arbShown > 0;
   $('#ev-empty').hidden = evShown > 0;
   const u = state.universe === 'sports' ? 1 : 0;
   $('#arb-count').textContent = n.arb[u];
   $('#ev-count').textContent = n.ev[u];
-  $('#esports-count').textContent = n.arb[0] + n.ev[0];
-  $('#sports-count').textContent = n.arb[1] + n.ev[1];
+  const nBoost = n.boost[0] + n.boost[1];
+  $('#boost-count').textContent = nBoost;
+  const nPromo = goodPromos().length;
+  $('#promo-count').textContent = nPromo;
+  refreshPromosIfChanged();
+  for (const el of document.querySelectorAll('.tab-rail-count')) {
+    const k = el.dataset.for;
+    if (k === 'arb') el.textContent = n.arb[u];
+    else if (k === 'boost') el.textContent = nBoost;
+    else if (k === 'promo') el.textContent = nPromo;
+    else if (k === 'ev') el.textContent = n.ev[u];
+  }
+  const kind = view();
+  if (!isPanelTab(kind)) {
+    const nk = state.tab === 'boost' ? n.boost : n[kind];
+    $('#esports-count').textContent = nk[0];
+    $('#sports-count').textContent = nk[1];
+    const count = state.tab === 'boost' ? nBoost : nk[u];
+    $('#result-count').textContent = `${count} ${count === 1 ? 'resultado' : 'resultados'}`;
+    const changed = Object.entries(FILTER_FIELDS[kind]).filter(([key, [, initial]]) => state[key] !== initial).length;
+    $('#filter-count').textContent = changed;
+    $('#filter-count').hidden = changed === 0;
+    const empty = kind === 'arb' ? $('#empty') : $('#ev-empty');
+    const filtered = changed > 0 || state.game !== 'all' || state.search.length > 0;
+    $('p', empty).textContent = filtered ? 'Nenhum resultado para os filtros atuais' :
+      state.tab === 'boost' ? 'Nenhum sure com aumentada no momento' : kind === 'arb' ? 'Nenhuma arbitragem no momento' : 'Nenhuma aposta de valor no momento';
+    $('small', empty).hidden = filtered;
+    $('.reset-filters', empty).hidden = !filtered;
+  }
   renderChips();
 }
 
@@ -1223,7 +1459,7 @@ function refreshAll() {
     entry.dirty = true;
   }
   for (const entry of state.ev.values()) {
-    entry.el.hidden = !(inCategory(entry.bet.game) && passesEvFilter(entry.bet));
+    entry.el.hidden = !(inCategory(entry.bet.game) && passesEvFilter(entry.bet) && matchesSearch(entry.bet));
     entry.dirty = true;
   }
   scheduleSort();
@@ -1235,6 +1471,8 @@ function refreshAll() {
 const history = new Map(); // chave do quote -> [[t, oddA, oddB], ...]
 const HISTORY_POLL_MS = 15_000;
 let historyTimer;
+let historyLoading = false;
+const historyFetched = new Map();
 
 function scheduleHistory(delay = 400) {
   clearTimeout(historyTimer);
@@ -1244,22 +1482,36 @@ function scheduleHistory(delay = 400) {
 async function refreshHistory() {
   clearTimeout(historyTimer);
   historyTimer = setTimeout(refreshHistory, HISTORY_POLL_MS);
-  if (document.hidden || state.tab === 'hist' || document.body.classList.contains('compact')) return;
+  if (document.hidden || state.tab === 'hist') return;
   const entries = view() === 'ev' ? [...state.ev.values()] : [...state.opps.values()];
-  const visible = entries.filter((e) => !e.el.hidden && !e.beyond && !e.dirty);
+  const visible = entries.filter((e) => !e.el.hidden && !e.beyond && !e.dirty && e.el.querySelector('.card-detail').open);
   const keys = new Set();
   for (const e of visible) {
     for (const x of e.opp ? e.opp.legs : e.bet.books) if (x.key) keys.add(x.key);
   }
-  if (!keys.size) return;
-  const list = [...keys];
+  if (historyLoading) return;
+  for (const key of historyFetched.keys()) {
+    if (!keys.has(key)) {
+      historyFetched.delete(key);
+      history.delete(key);
+    }
+  }
+  const list = [...keys].filter(key => Date.now() - (historyFetched.get(key) ?? 0) >= HISTORY_POLL_MS);
+  historyLoading = true;
   try {
     for (let i = 0; i < list.length; i += 100) {
       const res = await fetch(`/api/history?keys=${encodeURIComponent(list.slice(i, i + 100).join(','))}`);
-      for (const [k, v] of Object.entries(await res.json())) history.set(k, v);
+      if (!res.ok) return;
+      for (const [k, v] of Object.entries(await res.json())) {
+        history.set(k, v);
+        historyFetched.set(k, Date.now());
+      }
     }
   } catch {
     return;
+  } finally {
+    historyLoading = false;
+    if (list.length) scheduleHistory(HISTORY_POLL_MS);
   }
   for (const e of visible) (e.opp ? drawArbChart : drawEvChart)(e);
 }
@@ -1315,6 +1567,8 @@ const fmtPct = (v) => `${(v * 100).toFixed(1).replace('.', ',')}%`;
 
 function drawArbChart(entry) {
   const { opp, el } = entry;
+  // O histórico guarda só as odds de back: a margem de uma operação com lay sairia errada.
+  if (opp.legs.some((l) => l.lay)) return chartEmpty(el, 'histórico indisponível para operações com lay');
   const series = opp.legs.map((l) => history.get(l.key) ?? []);
   const now = Date.now();
   const times = [...new Set(series.flat().map((s) => s[0]))].sort((x, y) => x - y);
@@ -1356,12 +1610,229 @@ function drawEvChart(entry) {
   $('.chart-legend', el).textContent = `${fmtOdds(Math.min(...vals))} – ${fmtOdds(Math.max(...vals))} · desde ${fmtAge(now - t0)}`;
 }
 
+// ------------------------------------------------------------------ câmbio
+
+function setFx(fx) {
+  const rate = Number(fx?.usdBrl);
+  if (!(rate > 1) || Math.abs(rate - state.usdBrl) < 0.0005) return;
+  state.usdBrl = rate;
+  // Só os cards com perna em reais mudam.
+  for (const e of state.opps.values()) if (e.opp.legs.some((l) => BOOK_CURRENCY[l.book])) e.dirty = true;
+  scheduleSort();
+}
+
+// ------------------------------------------------------------------ promoções
+
+state.promos = [];
+state.promoBook = 'all';
+state.promoKind = 'all';
+state.promoSureOnly = false;
+state.promoSearch = '';
+/** Só mostra aumentadas que sobem a odd pelo menos isso (%); Super Odds não têm odd normal e sempre entram. */
+state.promoMinBoost = Number(localStorage.getItem('promoMinBoost') ?? 10) || 0;
+
+function setPromos(list) {
+  state.promos = list;
+  if (state.tab === 'promo') renderPromos();
+  updateEmpty();
+}
+
+const norm = (s) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Aumentadas que fecham sure agora (casa + promoção): ficam só na aba Aumentadas. */
+function sureKeys() {
+  const keys = new Set();
+  for (const e of state.opps.values()) if (!e.closed && e.opp.boost) keys.add(`${e.opp.boost.book}:${e.opp.boost.promoId}`);
+  return keys;
+}
+const promoKey = (p) => `${p.book}:${p.id.split(':')[1]}`;
+
+/** Promoções boas que NÃO fecham sure: aumento acima do mínimo (ou Super Odds). */
+function goodPromos(sures = sureKeys()) {
+  const now = Date.now();
+  return state.promos.filter((p) => !offerExpired(p.endsAt, now) && !sures.has(promoKey(p)) && (p.kind === 'special' || (p.boostPct ?? 0) >= state.promoMinBoost));
+}
+
+let promoSig = '';
+/** Chamado a cada atualização: re-renderiza só se a lista visível mudou (um sure abriu/fechou). */
+function refreshPromosIfChanged() {
+  if (state.tab !== 'promo') return;
+  const sig = goodPromos().map((p) => `${p.id}|${p.odds}`).join(',');
+  if (sig !== promoSig) renderPromos();
+}
+
+function renderPromos() {
+  const good = goodPromos();
+  promoSig = good.map((p) => `${p.id}|${p.odds}`).join(',');
+  const q = norm(state.promoSearch);
+  const list = good.filter((p) =>
+    (state.promoBook === 'all' || p.book === state.promoBook) &&
+    (state.promoKind === 'all' || p.kind === state.promoKind) &&
+    (!state.promoSureOnly || p.coverable) &&
+    (!q || norm(`${p.eventName} ${p.league ?? ''} ${p.market} ${p.selection}`).includes(q)));
+  $('#promo-empty').hidden = list.length > 0;
+  $('p', $('#promo-empty')).textContent = state.promos.length ? 'Nenhuma promoção para os filtros atuais' : 'Nenhuma promoção no momento';
+  $('#result-count').textContent = `${list.length} ${list.length === 1 ? 'promoção' : 'promoções'}`;
+  const feed = $('#promo-feed');
+  feed.replaceChildren(...list.map((p) => promoCard(p)));
+}
+
+function promoCard(p) {
+  const el = $('#promo-tpl').content.firstElementChild.cloneNode(true);
+  const book = BOOKS[p.book] ?? { label: p.book, color: '#8a96ad' };
+  $('.promo-book', el).style.setProperty('--b', book.color);
+  $('.promo-book-name', el).textContent = book.label;
+  const game = $('.game', el);
+  if (p.game) gameBadge(game, p.game);
+  else {
+    game.hidden = !p.sport;
+    $('.glabel', game).textContent = p.sport ?? '';
+  }
+  el.style.setProperty('--g', p.game ? gameMeta(p.game).color : '#8a96ad');
+  const tags = [];
+  if (p.kind === 'special') tags.push(['special', 'Super Odds']);
+  if (p.welcome) tags.push(['welcome', p.welcomeSince ? `Boas-vindas · contas desde ${fmtWhen(p.welcomeSince)}` : 'Boas-vindas']);
+  if (p.claimed) tags.push(['claimed', 'Já usada']);
+  if (p.kind === 'boost') tags.push(p.coverable ? ['cover', 'Sem sure agora'] : ['nocover', 'Sem cobertura']);
+  $('.promo-tags', el).replaceChildren(...tags.map(([cls, text]) => {
+    const t = document.createElement('span');
+    t.className = `promo-tag ${cls}`;
+    t.textContent = text;
+    if (cls === 'cover') t.title = 'Mercado completo: vira sure (aba Aumentadas) se as odds das outras casas melhorarem';
+    if (cls === 'nocover') t.title = 'O bot ainda não lê esse mercado em outras casas (props, totais de time, especiais)';
+    return t;
+  }));
+  $('.event', el).textContent = p.eventName;
+  $('.event', el).title = p.eventName;
+  const sub = [];
+  if (p.league) sub.push(p.league);
+  if (p.startTime) sub.push(fmtWhen(p.startTime));
+  $('.sub', el).textContent = sub.join(' · ');
+  $('.promo-market', el).textContent = p.market;
+  $('.promo-market', el).title = p.market;
+  $('.promo-selection', el).textContent = p.selection;
+  $('.promo-selection', el).title = p.selection;
+  // Quanto passa: sempre à vista. Sem o limite informado pela casa, diz que não dá para saber.
+  const limit = $('.promo-limit', el);
+  const known = p.maxStake != null;
+  limit.classList.toggle('unknown', !known);
+  $('.promo-limit-text', el).textContent = known
+    ? `Passa até ${promoMoney(p, p.maxStake)}${p.maxPayout ? ` · retorno máx. ${promoMoney(p, p.maxPayout)}` : ''}`
+    : 'Passa até: a casa não divulga';
+  limit.title = known
+    ? 'Aposta máxima informada pela própria promoção'
+    : `A ${book.label} só mostra a aposta máxima no bilhete, com a conta logada. Confira lá antes de apostar ou de cobrir.`;
+  const base = $('.promo-base', el);
+  base.hidden = !p.baseOdds;
+  if (p.baseOdds) base.textContent = fmtOdds(p.baseOdds);
+  $('.promo-boosted', el).textContent = fmtOdds(p.odds);
+  const meta = [];
+  if (p.boostPct != null) meta.push(`+${p.boostPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% na odd`);
+  if (p.betsLimit && p.betsUsed != null) meta.push(`restam ${Math.max(0, p.betsLimit - p.betsUsed)} de ${p.betsLimit} apostas`);
+  else if (p.betsUsed != null) meta.push(`${p.betsUsed} apostas feitas`);
+  $('.promo-meta', el).textContent = meta.join(' · ');
+  el.dataset.endsAt = p.endsAt ?? '';
+  renderValidity(el);
+  $('.promo-open', el).href = p.url;
+  return el;
+}
+
+/**
+ * "Detalhes" abre num popup em vez de esticar o card. O popup é um <dialog> modal dentro do próprio
+ * card: o conteúdo continua dentro do card (as atualizações ao vivo o encontram) e o <details> fica
+ * aberto enquanto o popup está na tela (o histórico só é buscado para cards abertos).
+ */
+function openDetailPopup(details) {
+  const card = details.closest('.card');
+  if (!card) return;
+  let dlg = card.querySelector(':scope > dialog.detail-pop');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.className = 'detail-pop';
+    const box = document.createElement('div');
+    box.className = 'detail-pop-box';
+    const head = document.createElement('header');
+    head.className = 'detail-pop-head';
+    const title = document.createElement('div');
+    title.className = 'detail-pop-title';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'detail-pop-close';
+    close.setAttribute('aria-label', 'Fechar');
+    close.innerHTML = `<i class="ui" style="--icon: ${uiIcon('circle-x')}"></i>`;
+    head.append(title, close);
+    const body = document.createElement('div');
+    body.className = 'detail-pop-body';
+    body.append(...[...details.children].filter((c) => c.tagName !== 'SUMMARY'));
+    box.append(head, body);
+    dlg.append(box);
+    card.append(dlg);
+    close.addEventListener('click', () => dlg.close());
+    // Clique fora da caixa (no fundo escurecido) fecha.
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener('close', () => { details.open = false; });
+  }
+  const event = card.querySelector('.event')?.textContent ?? '';
+  const pct = card.querySelector('.profit-pct, .ev-pct')?.textContent ?? '';
+  $('.detail-pop-title', dlg).innerHTML = '';
+  const t = document.createElement('strong');
+  t.textContent = event || 'Detalhes';
+  const sub = document.createElement('span');
+  sub.textContent = [card.querySelector('.sub')?.textContent, pct].filter(Boolean).join(' · ');
+  $('.detail-pop-title', dlg).append(t, sub);
+  if (!dlg.open) dlg.showModal();
+}
+
+/** Valor na moeda da promoção (Stake em dólar; casas brasileiras em reais). */
+function promoMoney(p, v) {
+  return p.currency === 'BRL' ? fmtBRL(v) : fmtMoney(v);
+}
+
+/** Atualiza a validade de um card de promoção; devolve false se a oferta já venceu. */
+function renderValidity(el, now = Date.now()) {
+  const endsAt = Number(el.dataset.endsAt) || undefined;
+  const v = $('.promo-validity', el);
+  v.textContent = fmtValidity(endsAt, now);
+  v.classList.toggle('ending', offerEnding(endsAt, now));
+  v.classList.toggle('unknown', !endsAt);
+  return !offerExpired(endsAt, now);
+}
+
+function bindPromoControls() {
+  for (const [id, key] of [['#promo-book', 'promoBook'], ['#promo-kind', 'promoKind']]) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-value]');
+      if (!b) return;
+      state[key] = b.dataset.value;
+      for (const x of $(id).querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+      renderPromos();
+    });
+  }
+  $('#promo-sure').addEventListener('change', (e) => {
+    state.promoSureOnly = e.target.checked;
+    renderPromos();
+  });
+  const min = $('#promo-min');
+  min.value = state.promoMinBoost;
+  min.addEventListener('input', () => {
+    state.promoMinBoost = Math.max(0, Number(min.value) || 0);
+    try { localStorage.setItem('promoMinBoost', String(state.promoMinBoost)); } catch {}
+    renderPromos();
+    updateEmpty();
+  });
+  $('#promo-search').addEventListener('input', (e) => {
+    state.promoSearch = e.target.value;
+    renderPromos();
+  });
+}
+bindPromoControls();
+
 // ------------------------------------------------------------------ alertas
 
 function alertUser(opp) {
   if (state.sound) beep();
   if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    new Notification(`+${opp.profitPct.toFixed(2)}% · ${opp.eventName}`, {
+    new Notification(`${opp.boost ? "⚡ Aumentada " : ""}+${opp.profitPct.toFixed(2)}% · ${opp.eventName}`, {
       body: opp.legs.map((l) => `${BOOK_LABEL[l.book]}: ${l.selection} @ ${l.odds.toFixed(2)}`).join('\n'),
       tag: opp.id,
     });
@@ -1438,12 +1909,12 @@ function renderBlocked(items) {
 }
 
 function renderCaps() {
-  const books = Object.keys(BOOKS).filter((b) => b !== 'simulator');
+  const books = Object.keys(BOOKS).filter((b) => b !== 'simulator' && b !== 'stake_boost');
   const count = () => ($('#caps-count').textContent = Object.keys(state.bookCaps).length || '');
   $('#caps-grid').replaceChildren(
     ...books.flatMap((book) => {
       const label = document.createElement('label');
-      label.textContent = BOOK_LABEL[book];
+      label.textContent = BOOK_CURRENCY[book] === 'BRL' ? `${BOOK_LABEL[book]} (R$)` : BOOK_LABEL[book];
       label.htmlFor = `cap-${book}`;
       const input = document.createElement('input');
       input.type = 'number';
@@ -1468,6 +1939,67 @@ function renderCaps() {
 
 function initControls() {
   renderCaps();
+  const picker = $('#sport-picker');
+  // Modalidade e Limite por casa são popovers: fecham ao clicar fora.
+  document.addEventListener('click', (e) => {
+    for (const pop of [picker, $('#caps')]) if (pop.open && !pop.contains(e.target)) pop.open = false;
+  });
+  const moreFilters = $('#more-filters');
+  const showMore = (on) => {
+    $('.market-panel').classList.toggle('show-more', on);
+    moreFilters.setAttribute('aria-expanded', String(on));
+    $('span', moreFilters).textContent = on ? 'Menos filtros' : 'Mais filtros';
+    localStorage.setItem('moreFilters', on ? '1' : '0');
+  };
+  showMore(localStorage.getItem('moreFilters') === '1');
+  moreFilters.addEventListener('click', () => showMore(moreFilters.getAttribute('aria-expanded') !== 'true'));
+  // "Detalhes" de card: abre direto no popup. Sem isso o <details> abre primeiro (um quadro com o
+  // conteúdo dentro do card, que estica e pisca) e só depois o conteúdo vai para o popup.
+  document.addEventListener('click', e => {
+    const summary = e.target.closest?.('.card > .card-detail > summary');
+    if (!summary) return;
+    e.preventDefault();
+    const details = summary.parentElement;
+    openDetailPopup(details);
+    details.open = true;
+    scheduleHistory(0);
+  }, true);
+  const matchSearch = $('#match-search');
+  matchSearch.addEventListener('input', () => {
+    state.search = searchable(matchSearch.value).trim().split(/\s+/).filter(Boolean);
+    refreshAll();
+  });
+  for (const fields of Object.values(FILTER_FIELDS)) {
+    for (const [key, [id, initial]] of Object.entries(fields)) {
+      const control = document.getElementById(id);
+      const checkbox = typeof initial === 'boolean';
+      if (checkbox) control.checked = state[key];
+      else control.value = state[key];
+      control.addEventListener(checkbox ? 'change' : 'input', () => {
+        state[key] = checkbox ? control.checked : Math.max(0, Number(control.value) || 0);
+        if (!checkbox) localStorage.setItem(key, String(state[key]));
+        refreshAll();
+      });
+    }
+  }
+  for (const button of document.querySelectorAll('.reset-filters')) {
+    button.addEventListener('click', () => {
+      for (const [key, [id, initial]] of Object.entries(FILTER_FIELDS[view()])) {
+        state[key] = initial;
+        const control = document.getElementById(id);
+        if (typeof initial === 'boolean') control.checked = initial;
+        else {
+          control.value = initial;
+          localStorage.removeItem(key);
+        }
+      }
+      state.search = [];
+      state.game = 'all';
+      matchSearch.value = '';
+      matchSearch.focus();
+      refreshAll();
+    });
+  }
   const bankroll = $('#bankroll');
   bankroll.value = state.bankroll;
   bankroll.addEventListener('input', () => {
@@ -1476,67 +2008,25 @@ function initControls() {
     refreshAll();
   });
 
-  const minProfit = $('#min-profit');
-  minProfit.value = state.minProfit;
-  minProfit.addEventListener('input', () => {
-    state.minProfit = Number(minProfit.value) || 0;
-    localStorage.setItem('minProfit', String(state.minProfit));
-    refreshAll();
-  });
-
   $('#game-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('.chip');
     if (!chip) return;
     state.game = chip.dataset.game === state.game ? 'all' : chip.dataset.game;
     renderChips();
+    picker.open = false;
+    picker.querySelector('summary').focus({ preventScroll: true });
     refreshAll();
   });
   renderChips();
-  $('#only-confirmed').addEventListener('change', (e) => {
-    state.onlyConfirmed = e.target.checked;
-    refreshAll();
-  });
-
-  const minEv = $('#min-ev');
-  minEv.value = state.minEv;
-  minEv.addEventListener('input', () => {
-    state.minEv = Number(minEv.value) || 0;
-    localStorage.setItem('minEv', String(state.minEv));
-    chipsSig = '';
-    refreshAll();
-  });
-  const minDiff = $('#min-diff');
-  minDiff.value = state.minDiff;
-  minDiff.addEventListener('input', () => {
-    state.minDiff = Number(minDiff.value) || 0;
-    localStorage.setItem('minDiff', String(state.minDiff));
-    chipsSig = '';
-    refreshAll();
-  });
-  const maxBaseOdds = $('#max-base-odds');
-  maxBaseOdds.value = state.maxBaseOdds;
-  maxBaseOdds.addEventListener('input', () => {
-    state.maxBaseOdds = Number(maxBaseOdds.value) || 0;
-    localStorage.setItem('maxBaseOdds', String(state.maxBaseOdds));
-    chipsSig = '';
-    refreshAll();
-  });
-  const maxTopOdds = $('#max-top-odds');
-  maxTopOdds.value = state.maxTopOdds;
-  maxTopOdds.addEventListener('input', () => {
-    state.maxTopOdds = Number(maxTopOdds.value) || 0;
-    localStorage.setItem('maxTopOdds', String(state.maxTopOdds));
-    chipsSig = '';
-    refreshAll();
-  });
-  $('#only-prematch').addEventListener('change', (e) => {
-    state.onlyPrematch = e.target.checked;
-    refreshAll();
-  });
-  $('#tabs').addEventListener('click', (e) => {
-    const tab = e.target.closest('.tab');
-    if (tab) setTab(tab.dataset.tab);
-  });
+  for (const container of [$('#tabs'), $('#tab-rail')]) {
+    container?.addEventListener('click', (e) => {
+      const tab = e.target.closest('.tab');
+      if (tab && tab.dataset.tab !== state.tab) {
+        setTab(tab.dataset.tab);
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    });
+  }
   $('#universe').addEventListener('click', (e) => {
     const uni = e.target.closest('.uni');
     if (!uni || uni.dataset.universe === state.universe) return;
@@ -1560,7 +2050,7 @@ function initControls() {
     const btn = $('#clear-db');
     btn.disabled = true;
     try {
-      const res = await fetch('/api/clear', { method: 'POST' });
+      const res = await fetch('/api/clear', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
       clearLocalTaken();
@@ -1574,6 +2064,7 @@ function initControls() {
     const panel = $('#health-panel');
     panel.hidden = !panel.hidden;
     $('#health-btn').setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
   });
   $('#sort').addEventListener('change', (e) => {
     const kind = view();
@@ -1609,7 +2100,13 @@ function initControls() {
     $('span', notifyBtn).textContent = perm === 'granted' ? 'Notificações ativas' : 'Notificações bloqueadas';
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (state.tab === 'hist') loadReport();
+    else if (!document.hidden) scheduleHistory(0);
+  });
+
   setInterval(() => {
+    if (document.hidden || state.tab === 'hist') return;
     const now = Date.now();
     // Só os cards na tela: fora da página ou de outra aba ficam como estão.
     const onScreen = (e) => !e.el.hidden && !e.beyond && !e.dirty;
@@ -1618,6 +2115,16 @@ function initControls() {
       const secs = Math.round((now - entry.opp.firstSeen) / 1000);
       $('.age-text', entry.el).textContent = `aberta há ${secs}s`;
       renderLegAges(entry, now);
+    }
+    // Promoções: contagem regressiva; ao vencer, a oferta sai da lista.
+    if (state.tab === 'promo') {
+      let expired = false;
+      for (const el of $('#promo-feed').children) expired = !renderValidity(el, now) || expired;
+      if (expired) renderPromos();
+    }
+    // Aumentadas: a que venceu some na hora (o servidor confirma em seguida).
+    for (const entry of state.opps.values()) {
+      if (!entry.el.hidden && offerExpired(entry.opp.boost?.endsAt, now)) applyFilter(entry);
     }
     for (const entry of state.ev.values()) {
       if (!onScreen(entry)) continue;

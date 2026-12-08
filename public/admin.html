@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Admin · Hero Sures</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" />
+    <link rel="stylesheet" href="/login.css" />
+    <link rel="stylesheet" href="/admin.css" />
+  </head>
+  <body class="admin-page">
+    <header class="admin-top">
+      <a class="admin-brand" href="/" aria-label="Voltar ao painel">
+        <img src="/hero-sures.png" width="38" height="38" alt="" />
+        <span><strong>Hero <span>Sures</span></strong><small>Administração</small></span>
+      </a>
+      <div class="admin-top-actions">
+        <a class="btn-ghost" href="/"><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i><span>Painel de odds</span></a>
+        <span class="who" id="who"><i class="ui" style="--icon: url(/icons/ui/user.svg)"></i><span id="who-name"></span></span>
+        <button type="button" class="btn-ghost" id="logout"><i class="ui" style="--icon: url(/icons/ui/log-out.svg)"></i><span>Sair</span></button>
+      </div>
+    </header>
+
+    <main class="admin-main">
+      <nav class="admin-tabs" role="tablist" aria-label="Seções">
+        <button type="button" role="tab" class="admin-tab" data-sec="users" aria-selected="true"><i class="ui" style="--icon: url(/icons/ui/users.svg)"></i>Usuários</button>
+        <button type="button" role="tab" class="admin-tab" data-sec="logins" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i>Acessos</button>
+        <button type="button" role="tab" class="admin-tab" data-sec="system" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/server.svg)"></i>Sistema</button>
+        <button type="button" role="tab" class="admin-tab" data-sec="account" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/lock.svg)"></i>Minha conta</button>
+      </nav>
+
+      <p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
+
+      <!-- Usuários -->
+      <section class="admin-sec" id="sec-users" role="tabpanel">
+        <div class="sec-head">
+          <div>
+            <h1>Usuários</h1>
+            <p class="muted">Quem pode entrar no painel. Administradores também gerenciam usuários.</p>
+          </div>
+          <button type="button" class="btn-primary btn-inline" id="new-user"><i class="ui" style="--icon: url(/icons/ui/plus.svg)"></i>Novo usuário</button>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table" id="users-table">
+            <thead><tr><th>Usuário</th><th>Papel</th><th>Situação</th><th>Último acesso</th><th>Criado em</th><th class="actions-col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Acessos -->
+      <section class="admin-sec" id="sec-logins" role="tabpanel" hidden>
+        <div class="sec-head">
+          <div>
+            <h1>Acessos</h1>
+            <p class="muted">Últimas tentativas de login (30 dias). Depois de várias senhas erradas, o IP e o e-mail ficam bloqueados por 15 min.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table" id="logins-table">
+            <thead><tr><th>Quando</th><th>E-mail</th><th>IP</th><th>Resultado</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Sistema -->
+      <section class="admin-sec" id="sec-system" role="tabpanel" hidden>
+        <div class="sec-head">
+          <div>
+            <h1>Sistema</h1>
+            <p class="muted" id="sys-env"></p>
+          </div>
+        </div>
+        <div class="stat-grid" id="sys-stats"></div>
+        <h2>Fontes de odds</h2>
+        <div class="table-wrap">
+          <table class="admin-table" id="sources-table">
+            <thead><tr><th>Fonte</th><th>Estado</th><th>Odds</th><th>Último dado</th><th>Detalhe</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Minha conta -->
+      <section class="admin-sec" id="sec-account" role="tabpanel" hidden>
+        <div class="sec-head">
+          <div>
+            <h1>Minha conta</h1>
+            <p class="muted">Ao trocar a senha, as outras sessões abertas com esta conta são encerradas.</p>
+          </div>
+        </div>
+        <form class="panel-form" id="pw-form" novalidate>
+          <label class="field"><span>Senha atual</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/lock.svg)"></i><input type="password" id="pw-current" autocomplete="current-password" required /></span></label>
+          <label class="field"><span>Nova senha (mínimo 8 caracteres)</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i><input type="password" id="pw-next" autocomplete="new-password" minlength="8" required /></span></label>
+          <label class="field"><span>Repita a nova senha</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i><input type="password" id="pw-next2" autocomplete="new-password" minlength="8" required /></span></label>
+          <p class="form-error" id="pw-error" role="alert" hidden></p>
+          <button type="submit" class="btn-primary btn-inline">Trocar senha</button>
+        </form>
+      </section>
+    </main>
+
+    <!-- Novo usuário -->
+    <dialog class="modal" id="user-dialog" aria-labelledby="user-dialog-title">
+      <form method="dialog" class="modal-box" id="user-form" novalidate>
+        <header class="modal-head"><h2 id="user-dialog-title">Novo usuário</h2><button type="button" class="icon-btn" data-close aria-label="Fechar"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i></button></header>
+        <label class="field"><span>Nome</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/user.svg)"></i><input id="u-name" maxlength="80" autocomplete="off" /></span></label>
+        <label class="field"><span>E-mail ou usuário</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/user.svg)"></i><input id="u-email" autocomplete="off" autocapitalize="none" spellcheck="false" required /></span></label>
+        <label class="field"><span>Senha provisória (mínimo 8)</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i><input id="u-password" type="text" autocomplete="off" minlength="8" required /><button type="button" class="reveal" id="u-gen" title="Gerar senha" aria-label="Gerar senha"><i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i></button></span></label>
+        <fieldset class="role-pick">
+          <legend>Papel</legend>
+          <label><input type="radio" name="u-role" value="user" checked /> <span><strong>Usuário</strong><small>Vê o painel de odds</small></span></label>
+          <label><input type="radio" name="u-role" value="admin" /> <span><strong>Administrador</strong><small>Também gerencia usuários</small></span></label>
+        </fieldset>
+        <p class="form-error" id="u-error" role="alert" hidden></p>
+        <footer class="modal-foot"><button type="button" class="btn-ghost" data-close>Cancelar</button><button type="submit" class="btn-primary btn-inline" value="ok">Criar usuário</button></footer>
+      </form>
+    </dialog>
+
+    <!-- Redefinir senha -->
+    <dialog class="modal" id="reset-dialog" aria-labelledby="reset-title">
+      <form method="dialog" class="modal-box" id="reset-form" novalidate>
+        <header class="modal-head"><h2 id="reset-title">Redefinir senha</h2><button type="button" class="icon-btn" data-close aria-label="Fechar"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i></button></header>
+        <p class="muted" id="reset-who"></p>
+        <label class="field"><span>Nova senha (mínimo 8)</span><span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i><input id="r-password" type="text" autocomplete="off" minlength="8" required /><button type="button" class="reveal" id="r-gen" title="Gerar senha" aria-label="Gerar senha"><i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i></button></span></label>
+        <p class="muted small">As sessões abertas dessa conta são encerradas.</p>
+        <p class="form-error" id="r-error" role="alert" hidden></p>
+        <footer class="modal-foot"><button type="button" class="btn-ghost" data-close>Cancelar</button><button type="submit" class="btn-primary btn-inline" value="ok">Salvar senha</button></footer>
+      </form>
+    </dialog>
+
+    <!-- Confirmação -->
+    <dialog class="modal" id="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog" class="modal-box">
+        <header class="modal-head"><h2 id="confirm-title">Confirmar</h2></header>
+        <p id="confirm-text"></p>
+        <footer class="modal-foot"><button type="button" class="btn-ghost" data-close>Cancelar</button><button type="submit" class="btn-danger" id="confirm-ok" value="ok">Confirmar</button></footer>
+      </form>
+    </dialog>
+
+    <script src="/admin.js"></script>
+  </body>
+</html>

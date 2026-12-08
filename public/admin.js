@@ -1,0 +1,365 @@
+'use strict';
+// Painel de administração: usuários, acessos, sistema e a própria senha.
+
+const $ = (sel, root = document) => root.querySelector(sel);
+let me = null;
+
+/** Chamada à API; toda requisição vai como JSON (o servidor exige para métodos que alteram dados). */
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: body === undefined ? (method === 'GET' ? undefined : '{}') : JSON.stringify(body),
+  });
+  if (res.status === 401) {
+    location.replace(`/login?next=${encodeURIComponent(location.pathname)}`);
+    throw new Error('sessão expirada');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `erro ${res.status}`);
+  return data;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null) node.append(c);
+  return node;
+}
+const icon = (name) => el('i', { class: 'ui', style: `--icon: url(/icons/ui/${name}.svg)` });
+
+const dateFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const fmtDate = (ms) => (ms ? dateFmt.format(new Date(ms)) : '—');
+function fmtAgo(ms) {
+  if (!ms) return '—';
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `há ${s}s`;
+  if (s < 3600) return `há ${Math.round(s / 60)} min`;
+  if (s < 86400) return `há ${Math.round(s / 3600)} h`;
+  return fmtDate(ms);
+}
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}min` : `${m} min`;
+}
+
+let toastTimer;
+function toast(msg, error = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('error', error);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), error ? 6000 : 3000);
+}
+
+function showError(node, msg) {
+  node.textContent = msg || '';
+  node.hidden = !msg;
+}
+
+/** Senha aleatória legível (sem caracteres ambíguos). */
+function genPassword(len = 14) {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint32Array(len));
+  return Array.from(bytes, (b) => abc[b % abc.length]).join('');
+}
+
+// ---------- confirmação ----------
+function confirmBox(text, okLabel = 'Confirmar') {
+  const dlg = $('#confirm-dialog');
+  $('#confirm-text').textContent = text;
+  $('#confirm-ok').textContent = okLabel;
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true }));
+}
+
+// ---------- abas ----------
+const SECTIONS = ['users', 'logins', 'system', 'account'];
+const loaders = { users: loadUsers, logins: loadLogins, system: loadSystem, account: () => {} };
+let systemTimer;
+
+function openSection(sec) {
+  if (!SECTIONS.includes(sec)) sec = 'users';
+  for (const tab of document.querySelectorAll('.admin-tab')) tab.setAttribute('aria-selected', String(tab.dataset.sec === sec));
+  for (const s of SECTIONS) $(`#sec-${s}`).hidden = s !== sec;
+  if (location.hash !== `#${sec}`) history.replaceState(null, '', `#${sec}`);
+  clearInterval(systemTimer);
+  if (sec === 'system') systemTimer = setInterval(loadSystem, 5000);
+  loaders[sec]().catch((err) => toast(err.message, true));
+}
+
+// ---------- usuários ----------
+async function loadUsers() {
+  const users = await api('/api/admin/users');
+  const tbody = $('#users-table tbody');
+  tbody.replaceChildren();
+  if (!users.length) tbody.append(el('tr', {}, el('td', { class: 'empty', colspan: 6, text: 'Nenhum usuário.' })));
+  for (const u of users) tbody.append(userRow(u));
+}
+
+function userRow(u) {
+  const self = u.id === me.id;
+  const initials = (u.name || u.email).trim().slice(0, 2).toUpperCase();
+  const role = el(
+    'select',
+    { class: 'role-select', 'aria-label': `Papel de ${u.email}`, disabled: self, title: self ? 'Você não pode mudar o próprio papel' : undefined },
+    el('option', { value: 'user', text: 'Usuário' }),
+    el('option', { value: 'admin', text: 'Administrador' }),
+  );
+  role.value = u.role;
+  role.addEventListener('change', async () => {
+    try {
+      await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { role: role.value } });
+      toast(`Papel de ${u.email} atualizado.`);
+    } catch (err) {
+      role.value = u.role;
+      toast(err.message, true);
+    }
+    loadUsers().catch(() => {});
+  });
+
+  const actions = el(
+    'div',
+    { class: 'row-actions' },
+    el('button', { type: 'button', class: 'icon-btn', title: 'Editar nome', 'aria-label': 'Editar nome', onclick: () => renameUser(u) }, icon('user')),
+    el('button', { type: 'button', class: 'icon-btn', title: 'Redefinir senha', 'aria-label': 'Redefinir senha', onclick: () => openReset(u) }, icon('key-round')),
+    el('button', { type: 'button', class: 'icon-btn', title: 'Encerrar sessões abertas', 'aria-label': 'Encerrar sessões', onclick: () => revokeUser(u) }, icon('log-out')),
+    self
+      ? null
+      : el('button', { type: 'button', class: 'icon-btn', title: u.active ? 'Desativar' : 'Reativar', 'aria-label': u.active ? 'Desativar' : 'Reativar', onclick: () => toggleActive(u) }, icon(u.active ? 'eye-off' : 'eye')),
+    self ? null : el('button', { type: 'button', class: 'icon-btn danger', title: 'Excluir', 'aria-label': 'Excluir', onclick: () => deleteUser(u) }, icon('trash-2')),
+  );
+
+  return el(
+    'tr',
+    {},
+    el(
+      'td',
+      {},
+      el(
+        'div',
+        { class: 'user-cell' },
+        el('span', { class: 'avatar', 'aria-hidden': 'true', text: initials }),
+        el('div', {}, el('strong', {}, u.name || u.email, self ? el('span', { class: 'you', text: 'você' }) : null), u.name ? el('small', { text: u.email }) : null),
+      ),
+    ),
+    el('td', {}, role),
+    el('td', {}, el('span', { class: `badge ${u.active ? 'on' : 'off'}` }, el('span', { class: 'dot' }), u.active ? 'Ativo' : 'Desativado')),
+    el('td', { title: fmtDate(u.lastLoginAt), text: u.lastLoginAt ? fmtAgo(u.lastLoginAt) : 'nunca' }),
+    el('td', { text: fmtDate(u.createdAt) }),
+    el('td', {}, actions),
+  );
+}
+
+async function renameUser(u) {
+  const name = prompt(`Nome de ${u.email}:`, u.name || '');
+  if (name === null) return;
+  try {
+    await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { name } });
+    toast('Nome atualizado.');
+    loadUsers();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function toggleActive(u) {
+  if (u.active && !(await confirmBox(`Desativar ${u.email}? A pessoa sai na hora e não consegue entrar de novo até ser reativada.`, 'Desativar'))) return;
+  try {
+    await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } });
+    toast(u.active ? 'Usuário desativado.' : 'Usuário reativado.');
+    loadUsers();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function revokeUser(u) {
+  if (!(await confirmBox(`Encerrar todas as sessões abertas de ${u.email}? Será preciso entrar de novo.`, 'Encerrar sessões'))) return;
+  try {
+    await api(`/api/admin/users/${u.id}/revoke`, { method: 'POST' });
+    toast('Sessões encerradas.');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function deleteUser(u) {
+  if (!(await confirmBox(`Excluir ${u.email} definitivamente? Isso não pode ser desfeito.`, 'Excluir'))) return;
+  try {
+    await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+    toast('Usuário excluído.');
+    loadUsers();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// Novo usuário
+const userDialog = $('#user-dialog');
+$('#new-user').addEventListener('click', () => {
+  $('#user-form').reset();
+  $('#u-password').value = genPassword();
+  showError($('#u-error'), '');
+  userDialog.showModal();
+  $('#u-name').focus();
+});
+$('#u-gen').addEventListener('click', () => ($('#u-password').value = genPassword()));
+$('#user-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = {
+    name: $('#u-name').value.trim(),
+    email: $('#u-email').value.trim(),
+    password: $('#u-password').value,
+    role: $('#user-form').querySelector('input[name="u-role"]:checked').value,
+  };
+  if (!body.email) return showError($('#u-error'), 'Informe o e-mail ou usuário.');
+  if (body.password.length < 8) return showError($('#u-error'), 'A senha precisa ter pelo menos 8 caracteres.');
+  try {
+    await api('/api/admin/users', { method: 'POST', body });
+    userDialog.close();
+    toast(`Usuário criado. Passe a senha provisória para ${body.email} por um canal seguro.`);
+    loadUsers();
+  } catch (err) {
+    showError($('#u-error'), err.message);
+  }
+});
+
+// Redefinir senha
+const resetDialog = $('#reset-dialog');
+let resetTarget = null;
+function openReset(u) {
+  resetTarget = u;
+  $('#reset-form').reset();
+  $('#reset-who').textContent = `Conta: ${u.email}`;
+  $('#r-password').value = genPassword();
+  showError($('#r-error'), '');
+  resetDialog.showModal();
+}
+$('#r-gen').addEventListener('click', () => ($('#r-password').value = genPassword()));
+$('#reset-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const password = $('#r-password').value;
+  if (password.length < 8) return showError($('#r-error'), 'A senha precisa ter pelo menos 8 caracteres.');
+  try {
+    await api(`/api/admin/users/${resetTarget.id}/password`, { method: 'POST', body: { password } });
+    resetDialog.close();
+    toast('Senha redefinida.');
+  } catch (err) {
+    showError($('#r-error'), err.message);
+  }
+});
+
+for (const btn of document.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
+for (const dlg of document.querySelectorAll('dialog.modal')) {
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg) dlg.close();
+  });
+}
+
+// ---------- acessos ----------
+async function loadLogins() {
+  const rows = await api('/api/admin/logins');
+  const tbody = $('#logins-table tbody');
+  tbody.replaceChildren();
+  if (!rows.length) tbody.append(el('tr', {}, el('td', { class: 'empty', colspan: 4, text: 'Nenhuma tentativa registrada.' })));
+  for (const r of rows) {
+    tbody.append(
+      el(
+        'tr',
+        {},
+        el('td', { title: fmtDate(r.at), text: fmtAgo(r.at) }),
+        el('td', { text: r.email || '—' }),
+        el('td', { text: r.ip || '—' }),
+        el('td', {}, el('span', { class: `badge ${r.ok ? 'on' : 'off'}` }, el('span', { class: 'dot' }), r.ok ? 'Entrou' : r.reason || 'falhou')),
+      ),
+    );
+  }
+}
+
+// ---------- sistema ----------
+const STATE_LABEL = { connected: ['on', 'Conectada'], connecting: ['warn', 'Conectando'], degraded: ['warn', 'Instável'], idle: ['', 'Parada'], disconnected: ['off', 'Desconectada'], error: ['off', 'Erro'] };
+const stat = (label, value, sub) => el('div', { class: 'stat' }, el('small', { text: label }), el('strong', { text: String(value) }), sub ? el('span', { text: sub }) : null);
+
+async function loadSystem() {
+  const s = await api('/api/admin/system');
+  const env = [s.production ? 'Produção' : 'Desenvolvimento', s.railway ? `Railway (${s.railway.environment}${s.railway.service ? ` · ${s.railway.service}` : ''})` : 'local', `Node ${s.node}`, s.platform, `v${s.version}`];
+  $('#sys-env').textContent = env.join(' · ');
+  const ok = s.sources.filter((x) => x.state === 'connected').length;
+  $('#sys-stats').replaceChildren(
+    stat('No ar há', fmtUptime(s.uptimeS), `desde ${fmtDate(s.startedAt)}`),
+    stat('Memória', `${s.memoryMb.rss} MB`, `heap ${s.memoryMb.heap} MB`),
+    stat('Painéis abertos', s.clients, 'conexões ao vivo'),
+    stat('Fontes', `${ok}/${s.sources.length}`, 'conectadas'),
+    stat('Odds', s.quotes.toLocaleString('pt-BR'), 'cotações em memória'),
+    stat('Oportunidades', s.opportunities, `${s.ev} EV+ · ${s.promos} promoções`),
+    stat('Histórico', s.persistence ? 'Ligado' : 'Desligado', s.railway && !s.railway.volume ? 'sem volume: perde ao reiniciar' : 'SQLite'),
+  );
+  const tbody = $('#sources-table tbody');
+  tbody.replaceChildren();
+  for (const src of s.sources) {
+    const [cls, label] = STATE_LABEL[src.state] || ['', src.state];
+    tbody.append(
+      el(
+        'tr',
+        {},
+        el('td', {}, el('strong', { text: src.book })),
+        el('td', {}, el('span', { class: `badge ${cls}` }, el('span', { class: 'dot' }), label)),
+        el('td', { text: String(src.quotes ?? 0) }),
+        el('td', { title: fmtDate(src.lastMessageAt), text: fmtAgo(src.lastMessageAt) }),
+        el('td', { class: 'muted', text: src.detail || '' }),
+      ),
+    );
+  }
+}
+
+// ---------- minha conta ----------
+$('#pw-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#pw-error');
+  const current = $('#pw-current').value;
+  const next = $('#pw-next').value;
+  if (!current) return showError(err, 'Informe a senha atual.');
+  if (next.length < 8) return showError(err, 'A nova senha precisa ter pelo menos 8 caracteres.');
+  if (next !== $('#pw-next2').value) return showError(err, 'As duas senhas novas não batem.');
+  try {
+    await api('/api/me/password', { method: 'POST', body: { current, next } });
+    showError(err, '');
+    $('#pw-form').reset();
+    toast('Senha alterada.');
+  } catch (e2) {
+    showError(err, e2.message);
+  }
+});
+
+// ---------- sair ----------
+$('#logout').addEventListener('click', async () => {
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } finally {
+    location.replace('/login');
+  }
+});
+
+// ---------- início ----------
+(async () => {
+  try {
+    me = await api('/api/me');
+  } catch {
+    return;
+  }
+  if (me.role !== 'admin') return location.replace('/');
+  $('#who-name').textContent = me.name || me.email;
+  for (const tab of document.querySelectorAll('.admin-tab')) tab.addEventListener('click', () => openSection(tab.dataset.sec));
+  window.addEventListener('hashchange', () => openSection(location.hash.slice(1)));
+  openSection(location.hash.slice(1) || 'users');
+})();

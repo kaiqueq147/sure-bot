@@ -55,6 +55,10 @@ interface TrackedMarket {
   tokenB: string;
   /** Só no 1X2 do futebol: o "Sim" do mercado de empate */
   tokenDraw?: string;
+  /** Só nos 1X2 (três Sim/Não): os "Não" de cada resultado (lay) */
+  tokenNoA?: string;
+  tokenNoB?: string;
+  tokenNoDraw?: string;
   eventName: string;
   teamA: string;
   teamB: string;
@@ -236,7 +240,17 @@ const SPORT_LINE_TYPES: Record<string, { type: MarketSpec['type']; period?: Peri
 const tradable = (m: GammaMarket) =>
   !(m.closed || m.archived || m.active === false || m.enableOrderBook === false || m.acceptingOrders === false);
 
-type Entry = { market: GammaMarket; spec: MarketSpec; tokenA: string; tokenB: string; tokenDraw?: string };
+type Entry = {
+  market: GammaMarket;
+  spec: MarketSpec;
+  tokenA: string;
+  tokenB: string;
+  tokenDraw?: string;
+  /** "Não" de cada resultado do 1X2 (lay) */
+  tokenNoA?: string;
+  tokenNoB?: string;
+  tokenNoDraw?: string;
+};
 
 /**
  * Mercados de linha de um jogo de esporte tradicional, nos eventos do jogo (o principal e os
@@ -303,14 +317,19 @@ export function pickHalftime1x2(events: GammaEvent[], home: string, away: string
   return pickThreeWay(markets, 'soccer_halftime_result', home, away, { type: 'result3', period: 'h1' });
 }
 
-/** Três mercados Sim/Não (casa, empate, fora) de um `sportsMarketType`: os tokens "Sim" de cada. */
+/**
+ * Três mercados Sim/Não (casa, empate, fora) de um `sportsMarketType`: os tokens "Sim" de cada
+ * (back) e os "Não" (lay: "Não casa" ganha com empate ou fora).
+ */
 function pickThreeWay(markets: GammaMarket[], type: string, home: string, away: string, spec: MarketSpec): Entry | null {
-  const yes = (m: GammaMarket) => {
+  const token = (m: GammaMarket, want: 'yes' | 'no') => {
     const outcomes = parseList(m.outcomes).map(norm);
     const tokens = parseList(m.clobTokenIds);
-    const i = outcomes.indexOf('yes');
+    const i = outcomes.indexOf(want);
     return outcomes.length === 2 && tokens.length === 2 && i >= 0 ? tokens[i] : undefined;
   };
+  const yes = (m: GammaMarket) => token(m, 'yes');
+  const no = (m: GammaMarket) => token(m, 'no');
   const ms = markets.filter((m) => m.sportsMarketType === type && tradable(m));
   if (ms.length !== 3) return null;
   const draw = ms.find((m) => /^draw\b/i.test(m.groupItemTitle ?? '') || /\bdraw\b/i.test(m.question ?? ''));
@@ -320,7 +339,7 @@ function pickThreeWay(markets: GammaMarket[], type: string, home: string, away: 
   if (!draw || !mh || !ma) return null;
   const [tokenA, tokenB, tokenDraw] = [yes(mh), yes(ma), yes(draw)];
   if (!tokenA || !tokenB || !tokenDraw) return null;
-  return { market: mh, spec, tokenA, tokenB, tokenDraw };
+  return { market: mh, spec, tokenA, tokenB, tokenDraw, tokenNoA: no(mh), tokenNoB: no(ma), tokenNoDraw: no(draw) };
 }
 
 /** Mesmo critério de `stake.ts`: tipo/período que `markets.ts` ainda não distingue fica de fora. */
@@ -337,6 +356,7 @@ export class PolymarketSource implements Source {
   private readonly markets = new Map<string, TrackedMarket>();
   private readonly tokenIndex = new Map<string, { marketId: string; side: 'A' | 'B' | 'D' }>();
   private readonly books = new Map<string, Book>();
+  private generation = 0;
   private discoveryTimer?: NodeJS.Timeout;
   private lastMessageAt?: number;
   /** Chegada da mensagem − carimbo `timestamp` do servidor (inclui diferença de relógio) */
@@ -362,14 +382,24 @@ export class PolymarketSource implements Source {
   }
 
   async start(): Promise<void> {
+    const generation = ++this.generation;
+    clearTimeout(this.discoveryTimer);
     this.state = 'connecting';
     await this.discover();
+    if (generation !== this.generation) return;
     this.ws.start();
-    this.discoveryTimer = setInterval(() => void this.discover(), this.opts.discoveryIntervalMs);
+    const schedule = () => {
+      this.discoveryTimer = setTimeout(async () => {
+        await this.discover();
+        if (generation === this.generation) schedule();
+      }, this.opts.discoveryIntervalMs);
+    };
+    schedule();
   }
 
   stop(): void {
-    clearInterval(this.discoveryTimer);
+    this.generation++;
+    clearTimeout(this.discoveryTimer);
     this.ws.stop();
   }
 
@@ -481,6 +511,9 @@ export class PolymarketSource implements Source {
             tokenA: e.tokenA,
             tokenB: e.tokenB,
             tokenDraw: e.tokenDraw,
+            tokenNoA: e.tokenNoA,
+            tokenNoB: e.tokenNoB,
+            tokenNoDraw: e.tokenNoDraw,
             takerFeeRate: e.market.feesEnabled === false ? 0 : (e.market.feeSchedule?.rate ?? 0),
           };
           this.markets.set(marketId, tracked);
@@ -491,6 +524,12 @@ export class PolymarketSource implements Source {
             this.tokenIndex.set(e.tokenDraw, { marketId, side: 'D' });
             newTokens.push(e.tokenDraw);
           }
+          // Lay: os "Não" de cada resultado do 1X2.
+          for (const [token, side] of [[e.tokenNoA, 'A'], [e.tokenNoB, 'B'], [e.tokenNoDraw, 'D']] as const) {
+            if (!token) continue;
+            this.tokenIndex.set(token, { marketId, side });
+            newTokens.push(token);
+          }
           this.store.upsert(this.toQuote(tracked, null, null));
         }
       }
@@ -499,7 +538,7 @@ export class PolymarketSource implements Source {
       for (const [marketId, t] of failedTags.length ? [] : this.markets) {
         if (seen.has(marketId)) continue;
         this.markets.delete(marketId);
-        for (const token of [t.tokenA, t.tokenB, t.tokenDraw]) {
+        for (const token of [t.tokenA, t.tokenB, t.tokenDraw, t.tokenNoA, t.tokenNoB, t.tokenNoDraw]) {
           if (!token) continue;
           this.tokenIndex.delete(token);
           this.books.delete(token);
@@ -669,11 +708,32 @@ export class PolymarketSource implements Source {
     const t = this.markets.get(marketId);
     if (!t) return;
     const d = t.tokenDraw ? this.side(t.tokenDraw) : null;
-    this.store.upsert(this.toQuote(t, this.side(t.tokenA), this.side(t.tokenB), d));
+    const lay = (token?: string) => (token ? this.side(token) : null);
+    this.store.upsert(this.toQuote(t, this.side(t.tokenA), this.side(t.tokenB), d, [lay(t.tokenNoA), lay(t.tokenNoB), lay(t.tokenNoDraw)]));
   }
 
-  private toQuote(t: TrackedMarket, a: SideBook | null, b: SideBook | null, d: SideBook | null = null): Quote {
+  private toQuote(
+    t: TrackedMarket,
+    a: SideBook | null,
+    b: SideBook | null,
+    d: SideBook | null = null,
+    [la, lb, ld]: Array<SideBook | null> = [null, null, null],
+  ): Quote {
     return {
+      // Lay (1X2): odd de comprar o "Não" de cada resultado.
+      ...(t.tokenNoA || t.tokenNoB || t.tokenNoDraw
+        ? {
+            layA: la?.odds ?? null,
+            layB: lb?.odds ?? null,
+            layDraw: ld?.odds ?? null,
+            maxStakeLayA: la?.liquidity,
+            maxStakeLayB: lb?.liquidity,
+            maxStakeLayDraw: ld?.liquidity,
+            depthLayA: la?.depth,
+            depthLayB: lb?.depth,
+            depthLayDraw: ld?.depth,
+          }
+        : {}),
       // 1X2: presença de `oddsDraw` (mesmo null) marca o mercado como 3 vias.
       ...(t.tokenDraw ? { oddsDraw: d?.odds ?? null, maxStakeDraw: d?.liquidity } : {}),
       key: t.key,

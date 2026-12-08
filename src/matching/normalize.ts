@@ -142,7 +142,10 @@ const simCache = new Map<string, number>();
 
 type Mode = 'esports' | 'sport' | 'tennis';
 
-const modeOf = (game?: Game): Mode => (game === 'tennis' ? 'tennis' : game && isSport(game) ? 'sport' : 'esports');
+/** Esportes individuais: nomes de pessoas ("Fury, Tyson" = "Tyson Fury"), comparados como no tênis. */
+const isPlayerGame = (game?: Game): boolean => game === 'tennis' || game === 'boxing' || game === 'mma';
+
+const modeOf = (game?: Game): Mode => (isPlayerGame(game) ? 'tennis' : game && isSport(game) ? 'sport' : 'esports');
 
 /**
  * Similaridade 0..1 entre dois nomes de time. `game` liga as regras de esportes tradicionais
@@ -233,7 +236,7 @@ function differentClubs(ta: Set<string>, tb: Set<string>): boolean {
  */
 export function sportKeys(names: string[], game: Game): string[] {
   const words =
-    game === 'tennis'
+    isPlayerGame(game)
       ? names.flatMap((n) => n.split(/\s*[/&]\s*/).flatMap((p) => parsePlayer(p).surname.split(' ')))
       : names.flatMap((n) => normalizeSportTeam(n).split(' '));
   return [...new Set(words.filter((w) => w.length >= 3).map((w) => w.slice(0, 4)))];

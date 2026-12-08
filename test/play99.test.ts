@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { OddsStore } from '../src/core/OddsStore.js';
+import { BoostEngine } from '../src/engine/BoostEngine.js';
+import { applyBetCounts, parseAltenarDetails, parseAltenarList, parseNativePromos, parseSuperOdds, type AltenarList, type NativePromo } from '../src/sources/play99Boosts.js';
+
+const SITE = 'https://99play.io';
+const NOW = Date.parse('2026-12-07T21:00:00Z');
+const START = '2026-12-08T20:00:00Z';
+
+/** GetUpcoming resumido: 1X2 com aumentada de boas-vindas, vencedor de basquete e um total aumentado. */
+const upcoming: AltenarList = {
+  events: [
+    { id: 1, name: 'Manchester United vs. RB Leipzig', startDate: START, sportId: 66, catId: 10, champId: 100, competitorIds: [11, 12], marketIds: [101] },
+    { id: 2, name: 'Chicago Bulls vs. Brooklyn Nets', startDate: START, sportId: 67, catId: 20, champId: 200, competitorIds: [21, 22], marketIds: [201, 202] },
+  ],
+  markets: [
+    { id: 101, typeId: 1, name: 'Vencedor do encontro', oddIds: [1001, 1002, 1003] },
+    { id: 201, typeId: 219, name: 'Vencedor (incluindo Prorrogação)', oddIds: [2001, 2002] },
+    { id: 202, typeId: 18625, name: 'Pontos', sn: 'Coby White (CHI)', oddIds: [2003] },
+  ],
+  odds: [
+    { id: 1001, name: 'Manchester United', price: 1.9334, boostInfo: { id: 77, price: 10, endDate: START, isWelcome: true, prdf: '2026-12-07T15:00:00Z' } },
+    { id: 1002, name: 'Empate', price: 4 },
+    { id: 1003, name: 'RB Leipzig', price: 3 },
+    { id: 2001, name: 'Chicago Bulls', price: 1.6061, boostInfo: { id: 78, price: 1.7, endDate: START, betsLimit: 1000 } },
+    { id: 2002, name: 'Brooklyn Nets', price: 2.1 },
+    { id: 2003, name: 'Coby White (CHI) mais 19,5', price: 1.2, boostInfo: { id: 79, price: 1.5, endDate: START, betsLimit: 1000 } },
+  ],
+  competitors: [
+    { id: 11, name: 'Manchester United' }, { id: 12, name: 'RB Leipzig' },
+    { id: 21, name: 'Chicago Bulls' }, { id: 22, name: 'Brooklyn Nets' },
+  ],
+  champs: [{ id: 100, name: 'Liga dos Campeões' }, { id: 200, name: 'NBA' }],
+  sports: [{ id: 66, name: 'Futebol' }, { id: 67, name: 'Basquete' }],
+};
+
+test('99play: aumentadas da lista viram oferta (mercado completo) e item da aba Promoções', () => {
+  const p = parseAltenarList(upcoming, SITE, NOW);
+  assert.equal(p.listings.length, 3);
+  assert.equal(p.offers.length, 2, 'o prop de jogador (só "mais") não é cobrível');
+  const mu = p.offers.find((o) => o.home === 'Manchester United')!;
+  assert.equal(mu.book, 'play99');
+  assert.equal(mu.boostedOdds, 10);
+  assert.equal(mu.welcome, true);
+  assert.deepEqual(mu.outcomes.map((o) => o.role), ['home', 'draw', 'away']);
+  const bulls = p.offers.find((o) => o.home === 'Chicago Bulls')!;
+  assert.deepEqual(bulls.outcomes.map((o) => o.role), ['home', 'away']);
+  const prop = p.listings.find((l) => l.selection.startsWith('Coby White'))!;
+  assert.equal(prop.coverable, false);
+  assert.equal(prop.boostPct, 25);
+  assert.equal(prop.market, 'Pontos · Coby White (CHI)');
+  assert.deepEqual([...p.boostedEvents].sort(), [1, 2]);
+  // Depois do início não vale mais.
+  assert.equal(parseAltenarList(upcoming, SITE, Date.parse('2026-12-08T21:00:00Z')).listings.length, 0);
+});
+
+test('99play: aumentadas dos detalhes do jogo e Super Odds', () => {
+  const det = parseAltenarDetails({
+    id: 2, name: 'Chicago Bulls vs. Brooklyn Nets', startDate: START, sport: { id: 67, name: 'Basquete' }, champ: { id: 200, name: 'NBA' }, category: { id: 20 },
+    markets: [{ id: 301, typeId: 227, name: 'Chicago Bulls Pontos Totais', oddIds: [3001] }],
+    odds: [{ id: 3001, name: 'Menos de 108,5', price: 1.6897 }],
+    boosts: [
+      { id: 900, price: 1.6897, odds: [{ marketId: 301, selectionId: 3001 }], boostInfo: { price: 1.73, endDate: START } },
+      { id: 901, price: 3, odds: [{ marketId: 301, selectionId: 3001 }, { marketId: 301, selectionId: 3001 }], boostInfo: { price: 4 } },
+    ],
+  }, SITE, NOW);
+  assert.equal(det.length, 1, 'aumentada de combinada fica de fora');
+  assert.equal(det[0].odds, 1.73);
+  assert.equal(det[0].game, 'basketball');
+  const sup = parseSuperOdds({
+    events: [{ id: 5, name: 'Barcelona vs Manchester City : Gol Relâmpago ⚡', startDate: START, sportId: 115, catId: 1365, champId: 64344, marketIds: [501] }],
+    markets: [{ id: 501, name: 'Barcelona vs Manchester City : Gol Relâmpago ⚡', oddIds: [5001] }],
+    odds: [{ id: 5001, name: 'Gol nos primeiros 5 minutos.', price: 8 }],
+  }, SITE, NOW);
+  assert.equal(sup.length, 1);
+  assert.equal(sup[0].kind, 'special');
+  assert.equal(sup[0].eventName, 'Barcelona vs Manchester City');
+  assert.equal(sup[0].market, 'Gol Relâmpago ⚡');
+});
+
+test('BoostEngine: aumentada do 99play não é coberta na própria casa', async () => {
+  const store = new OddsStore();
+  const engine = new BoostEngine(store, {
+    minProfitPct: 0, confirmMs: 0, commissionPct: {}, match: { threshold: 0.78, maxStartDiffMs: 6 * 3_600_000 }, siteUrl: 'https://stake.com/pt', staleMs: 10 * 60_000,
+  });
+  const start = Date.now() + 86_400_000;
+  const offers = parseAltenarList(upcoming, SITE, Date.now()).offers.map((o) => ({ ...o, startTime: start, endsAt: start }));
+  engine.setOffers(offers, 'play99');
+  engine.setOffers([], 'stake');
+  await new Promise((r) => setTimeout(r, 50));
+  const list = engine.list();
+  // 10,00 + empate 4,00 + Leipzig 3,00 fecharia +46%, mas só com as odds da própria 99play: nada.
+  assert.equal(list.length, 0);
+  engine.stop();
+});
+
+test('99play: contador de apostas esconde as aumentadas esgotadas e guarda quantas restam', () => {
+  const p = parseAltenarList(upcoming, SITE, NOW);
+  const counts = { '77': 18, '78': 581, '79': 1001 };
+  const listings = applyBetCounts(p.listings, counts, (l) => l.id.split(':')[1]);
+  assert.equal(listings.length, 2, 'o prop com 1001/1000 apostas esgotou');
+  const bulls = listings.find((l) => l.selection === 'Chicago Bulls')!;
+  assert.equal(bulls.betsLimit, 1000);
+  assert.equal(bulls.betsUsed, 581);
+  const offers = applyBetCounts(p.offers, counts, (o) => o.promoId);
+  const mu = offers.find((o) => o.home === 'Manchester United')!;
+  assert.equal(mu.betsUsed, 18);
+  assert.equal(mu.betsLimit, undefined);
+  assert.equal(mu.welcomeSince, Date.parse('2026-12-07T15:00:00Z'));
+});
+
+test('br365: lista de promoções do site vira aumentadas de uma seleção (combinadas ficam de fora)', () => {
+  const sel = (id: number, name: string, price: number, base: number, welcome = false) => ({
+    odd: { id, name, price, preBoostedPrice: base, boostInfo: { id: 0, price, endDate: START, isWelcome: welcome, betsLimit: 0 } },
+    market: { id: id + 1, name: 'Ambas equipes marcam', typeId: 29 },
+    event: { id: 18305577, name: 'Barcelona vs. Manchester City', sportId: 66, catId: 1133, champId: 16808, startDate: START },
+  });
+  const list: NativePromo[] = [
+    { id: '1', title: 'Barcelona vs. Manchester City', subtitle: 'Champions League', badge: 'Novos jogadores', price: 10, basePrice: 1.3077, action: { selections: [sel(10, 'Sim', 10, 1.3077, true)] } },
+    { id: '2', title: 'Combinada', price: 3, basePrice: 2.5, action: { selections: [sel(20, 'A', 1.5, 1.4), sel(30, 'B', 2, 1.8)] } },
+  ];
+  const out = parseNativePromos(list, 'https://br365.io', { 66: 'Futebol' }, NOW);
+  assert.equal(out.length, 1);
+  const [p] = out;
+  assert.equal(p.book, 'br365');
+  assert.equal(p.id, 'br365:1:10');
+  assert.equal(p.odds, 10);
+  assert.equal(p.baseOdds, 1.3077);
+  assert.equal(p.boostPct, 664.7);
+  assert.equal(p.welcome, true);
+  assert.equal(p.currency, 'BRL');
+  assert.equal(p.market, 'Ambas equipes marcam · Novos jogadores');
+  assert.equal(p.url, 'https://br365.io/sports#/sport/66/category/1133/championship/16808/event/18305577');
+});
+
+test('br365: as aumentadas do widget saem com a casa br365', () => {
+  const { listings, offers } = parseAltenarList(upcoming, 'https://br365.io', NOW, 'br365');
+  assert.ok(listings.length > 0 && listings.every((l) => l.book === 'br365' && l.id.startsWith('br365:')));
+  assert.ok(offers.every((o) => o.book === 'br365' && o.name.startsWith('Aumentada BR365')));
+});
+
+test('br365: "criar aposta" turbinada mostra as pernas com o mercado de cada uma', () => {
+  const list: NativePromo[] = [{
+    id: '9', title: 'Lens vs. Bodo/Glimt', badge: 'Odds Turbinadas', price: 10.32, basePrice: 7.5,
+    legs: [{ label: 'Mais de 0,5', market: 'Chutes a Gol - Kadile' }, { label: 'Mais de 0,5', market: 'Chutes a Gol - Auklend' }],
+    action: { selections: [{
+      odd: { id: 7, name: 'Mais de 0,5 + Mais de 0,5', price: 10.32, preBoostedPrice: 7.5, boostInfo: { id: 0, price: 10.32, endDate: START } },
+      market: { id: 8, name: 'Chutes a Gol - Kadile', typeId: 15734 },
+      event: { id: 1, name: 'Lens vs. Bodo/Glimt', sportId: 66, startDate: START },
+    }] },
+  }];
+  const [p] = parseNativePromos(list, 'https://br365.io', {}, NOW);
+  assert.equal(p.market, 'Criar aposta (2 seleções) · Odds Turbinadas');
+  assert.equal(p.selection, 'Chutes a Gol - Kadile: Mais de 0,5 + Chutes a Gol - Auklend: Mais de 0,5');
+});

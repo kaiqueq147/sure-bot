@@ -5,7 +5,7 @@ import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { isThreeWay } from './ArbitrageEngine.js';
 import { effectiveOdds, frozenFor, profitPct } from './math.js';
-import { orient, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
+import { backOdds, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
 import { buildGroups } from './ValueScanner.js';
 
 export interface ThreeWayOptions {
@@ -26,6 +26,10 @@ const REOPEN_GRACE_MS = 15_000;
  * pega a melhor odd de casa, empate e fora entre todas as casas. Cada mercado é um grupo próprio:
  * as chaves dos quotes diferem por mercado/período, então 1º tempo nunca se mistura com o jogo inteiro.
  * Margem 1/casa + 1/empate + 1/fora < 1 = lucro garantido com três apostas.
+ * Cada perna fica numa casa diferente (nunca duas apostas na mesma casa).
+ *
+ * Lay na Polymarket: back de um resultado numa casa + "Não" desse resultado na Polymarket
+ * (o "Não" cobre os outros dois). Margem 1/back + 1/lay < 1 = lucro garantido com duas apostas.
  *
  * Mesma API de eventos do ArbitrageEngine: `opportunity` (Opportunity) e `closed` (id, reason).
  */
@@ -93,34 +97,56 @@ export class ThreeWayEngine extends EventEmitter {
       const id = `3w:${g.id}`;
       groupIds.add(id);
       this.groupKeys.set(id, g.members.map((m) => m.key));
+      const fresh: Array<{ q: Quote; flip: boolean }> = [];
       const members: ThreeWayMember[] = [];
       for (const m of g.members) {
         const q = this.store.get(m.key);
         if (!q || !this.store.isFresh(q, now)) continue;
+        fresh.push({ q, flip: m.flip });
         const odds = orient(q, m.flip);
         if (odds) members.push({ q, flip: m.flip, odds });
       }
-      if (members.length < 2) continue;
-
-      const best = (o: Outcome) => {
-        let top: { m: ThreeWayMember; eff: number } | undefined;
-        for (const m of members) {
-          const eff = effectiveOdds(m.q, m.odds[o], this.opts.commissionPct);
-          if (!top || eff > top.eff) top = { m, eff };
-        }
-        return top!;
-      };
-      const picks = OUTCOMES.map((o) => ({ o, ...best(o) }));
-      const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
-      if (margin >= 1) continue;
-      const pct = profitPct(margin);
-      if (pct < this.opts.minProfitPct) continue;
-
+      if (fresh.length < 2) continue;
       // Referência para nomes/horário: um membro na orientação do grupo.
-      const ref = (members.find((m) => !m.flip) ?? members[0]).q;
-      const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
-      alive.add(id);
-      this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
+      const ref = (fresh.find((m) => !m.flip) ?? fresh[0]).q;
+
+      // 3 pernas, uma casa diferente para cada resultado (os membros do grupo já são de casas distintas).
+      const picks = this.bestDistinct(members);
+      if (picks) {
+        const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
+        const pct = profitPct(margin);
+        if (margin < 1 && pct >= this.opts.minProfitPct) {
+          const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
+          alive.add(id);
+          this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
+        }
+      }
+
+      // 2 pernas: back do resultado em uma casa + lay ("Não") dele na Polymarket.
+      for (const o of OUTCOMES) {
+        const layId = `lay:${g.id}:${o}`;
+        groupIds.add(layId);
+        this.groupKeys.set(layId, g.members.map((m) => m.key));
+        let best: { margin: number; back: Leg; lay: Leg; quotes: Quote[] } | undefined;
+        for (const l of fresh) {
+          const lo = layOdds(l.q, o, l.flip);
+          if (!lo) continue;
+          const lay = this.layLeg(l.q, o, l.flip, lo, ref);
+          for (const b of fresh) {
+            if (b.q.book === l.q.book) continue;
+            const bo = backOdds(b.q, o, b.flip);
+            if (!bo) continue;
+            const back = this.leg({ q: b.q, flip: b.flip, odds: { home: bo, draw: bo, away: bo } }, o, effectiveOdds(b.q, bo, this.opts.commissionPct));
+            const margin = 1 / back.effectiveOdds + 1 / lay.effectiveOdds;
+            if (!best || margin < best.margin) best = { margin, back, lay, quotes: [b.q, l.q] };
+          }
+        }
+        if (!best || best.margin >= 1) continue;
+        const pct = profitPct(best.margin);
+        if (pct < this.opts.minProfitPct) continue;
+        alive.add(layId);
+        this.upsert(layId, g.id, g.score, ref, [best.back, best.lay], best.quotes, best.margin, pct, now);
+      }
     }
 
     for (const [id, opp] of this.opps) {
@@ -131,6 +157,49 @@ export class ThreeWayEngine extends EventEmitter {
     }
     for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
     for (const id of this.groupKeys.keys()) if (!groupIds.has(id) && !this.opps.has(id)) this.groupKeys.delete(id);
+  }
+
+  /**
+   * Melhor atribuição de casa/empate/fora com uma casa diferente em cada perna (menor margem).
+   * Os grupos têm poucas casas: a busca exaustiva é barata.
+   */
+  private bestDistinct(members: ThreeWayMember[]): Array<{ o: Outcome; m: ThreeWayMember; eff: number }> | null {
+    if (members.length < 3) return null;
+    const eff = members.map((m) => OUTCOMES.map((o) => effectiveOdds(m.q, m.odds[o], this.opts.commissionPct)));
+    let best: { margin: number; idx: [number, number, number] } | undefined;
+    for (let h = 0; h < members.length; h++) {
+      for (let d = 0; d < members.length; d++) {
+        if (d === h) continue;
+        for (let a = 0; a < members.length; a++) {
+          if (a === h || a === d) continue;
+          const margin = 1 / eff[h][0] + 1 / eff[d][1] + 1 / eff[a][2];
+          if (!best || margin < best.margin) best = { margin, idx: [h, d, a] };
+        }
+      }
+    }
+    if (!best) return null;
+    return OUTCOMES.map((o, i) => ({ o, m: members[best!.idx[i]], eff: eff[best!.idx[i]][i] }));
+  }
+
+  /** Perna lay: compra do "Não" do resultado na Polymarket (ganha com os outros dois resultados). */
+  private layLeg(q: Quote, o: Outcome, flip: boolean, odds: number, ref: Quote): Leg {
+    const side = sideOf(o, flip);
+    return {
+      book: q.book,
+      key: q.key,
+      side,
+      lay: true,
+      marketId: q.marketId,
+      selection: `Não — ${outcomeLabel(o, ref)}`,
+      odds,
+      effectiveOdds: effectiveOdds(q, odds, this.opts.commissionPct),
+      maxStake: side === 'A' ? q.maxStakeLayA : side === 'B' ? q.maxStakeLayB : q.maxStakeLayDraw,
+      depth: side === 'A' ? q.depthLayA : side === 'B' ? q.depthLayB : q.depthLayDraw,
+      takerFeeRate: q.takerFeeRate,
+      commissionPct: this.opts.commissionPct[q.book],
+      url: q.url,
+      updatedAt: q.updatedAt,
+    };
   }
 
   private leg(m: ThreeWayMember, o: Outcome, eff: number): Leg {
@@ -169,7 +238,7 @@ export class ThreeWayEngine extends EventEmitter {
     pairId: string,
     score: number,
     ref: Quote,
-    legs: [Leg, Leg, Leg],
+    legs: [Leg, Leg] | [Leg, Leg, Leg],
     quotes: Quote[],
     margin: number,
     pct: number,
@@ -183,7 +252,11 @@ export class ThreeWayEngine extends EventEmitter {
     const warnings: string[] = [];
     if (pct > this.opts.maxProfitPct) warnings.push('Lucro anormalmente alto: confira se é o mesmo jogo/mercado e se a odd não está congelada.');
     if (score < 0.9) warnings.push(`Correspondência de times incerta (score ${score.toFixed(2)}).`);
-    if (ref.startTime && ref.startTime <= now) warnings.push('Jogo ao vivo: um gol muda as três odds em segundos.');
+    if (ref.startTime && ref.startTime <= now) warnings.push('Jogo ao vivo: um gol muda as odds em segundos.');
+    const layLeg = legs.find((l) => l.lay);
+    if (layLeg) {
+      warnings.push(`Lay na Polymarket: compre o "Não" do mercado "${layLeg.selection.replace(/^Não — /, '')}" (ganha com qualquer outro resultado).`);
+    }
     legs.forEach((lg, i) => {
       const peers = quotes.filter((q, j) => j !== i && q.key !== quotes[i].key);
       const frozen = frozenFor(quotes[i], peers, now, this.opts.frozenMs ?? DEFAULT_FROZEN_MS);
@@ -218,6 +291,8 @@ export class ThreeWayEngine extends EventEmitter {
       prev.legs.some(
         (lg, i) =>
           lg.book !== legs[i].book ||
+          !lg.lay !== !legs[i].lay ||
+          lg.side !== legs[i].side ||
           lg.odds !== legs[i].odds ||
           lg.maxStake !== legs[i].maxStake ||
           !lg.frozenMs !== !legs[i].frozenMs,

@@ -2,24 +2,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { HealthMonitor } from './core/Health.js';
+import { FxRates } from './core/fx.js';
 import { OddsHistory } from './core/OddsHistory.js';
 import { Persistence, type BlockedPair } from './core/Persistence.js';
 import { hotEvents } from './core/hotEvents.js';
 import { OddsStore } from './core/OddsStore.js';
 import { createLogger } from './core/logger.js';
 import { ArbitrageEngine } from './engine/ArbitrageEngine.js';
-import { PolymarketSelfArb } from './engine/PolymarketSelfArb.js';
+import { BoostEngine } from './engine/BoostEngine.js';
 import { ThreeWayEngine } from './engine/ThreeWayEngine.js';
 import { ValueScanner } from './engine/ValueScanner.js';
 import { pairKey, setPairBlocklist } from './matching/matcher.js';
 import { startServer } from './server.js';
+import { AuthService } from './auth/AuthService.js';
 import { BetbySource } from './sources/betby.js';
 import { CloudbetSource } from './sources/cloudbet.js';
+import { GolazoSource } from './sources/golazo.js';
 import { PolymarketSource } from './sources/polymarket.js';
 import { SimulatorSource } from './sources/simulator.js';
+import { StakeSportsbookSource } from './sources/stakeSportsbook.js';
 import { StakeSource } from './sources/stake.js';
+import { StakePageTransport } from './sources/stakeBrowser.js';
+import { StakeBoostSource, type BoostOffer } from './sources/stakeBoosts.js';
+import { Play99BoostSource } from './sources/play99Boosts.js';
+import { Fut365BoostSource } from './sources/fut365Boosts.js';
 import { ThunderpickSource } from './sources/thunderpick.js';
-import type { BookId, Opportunity, Source, ValueBet } from './types.js';
+import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
 
 const log = createLogger('main');
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,6 +36,7 @@ const store = new OddsStore();
 store.setTtl('thunderpick', config.thunderpick.staleMs);
 store.setTtl('cloudbet', config.cloudbet.staleMs);
 store.setTtl('stake', config.stake.staleMs);
+store.setTtl('golazo', config.golazo.staleMs);
 
 const sources: Source[] = [];
 const books: BookId[] = [];
@@ -53,8 +62,21 @@ if (config.simulator) {
     books.push('cloudbet');
   }
   if (config.stake.enabled) {
-    sources.push(new StakeSource(store, config.stake));
+    if (config.stake.feed === 'sportsbook') sources.push(new StakeSportsbookSource(store, config.stake));
+    else {
+      // browser: mesma janela/perfil do navegador das aumentadas, na aba da Stake.
+      const { browserPath, cdpPort, profileDir, startUrl } = config.stakeBoosts;
+      const transport =
+        config.stake.feed === 'browser'
+          ? new StakePageTransport({ browserPath, cdpPort, profileDir, startUrl, path: '/_api/v1/graphql', lang: config.stake.lang, minGapMs: config.stake.browserGapMs })
+          : undefined;
+      sources.push(new StakeSource(store, { ...config.stake, transport }));
+    }
     books.push('stake');
+  }
+  if (config.golazo.enabled) {
+    sources.push(new GolazoSource(store, config.golazo));
+    books.push('golazo');
   }
 }
 
@@ -64,6 +86,10 @@ const commissionPct: Record<BookId, number> = {
   duel: config.duel.commissionPct,
   cloudbet: config.cloudbet.commissionPct,
   stake: config.stake.commissionPct,
+  golazo: config.golazo.commissionPct,
+  play99: config.play99.commissionPct,
+  br365: config.br365.commissionPct,
+  fut365: config.fut365.commissionPct,
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.
@@ -81,10 +107,8 @@ for (let i = 0; i < books.length; i++) {
   }
 }
 
-// SIM + NÃO do mesmo mercado da Polymarket custando menos de $1 (não precisa de outra casa).
-const selfArb = books.includes('polymarket')
-  ? new PolymarketSelfArb(store, { minProfitPct: config.engine.minProfitPct, commissionPct, confirmMs: config.engine.confirmMs })
-  : null;
+// Toda operação usa casas diferentes em cada perna: a arbitragem dentro da própria Polymarket
+// (PolymarketSelfArb, SIM + NÃO do mesmo mercado) fica desligada.
 // 1X2 do futebol: melhor casa/empate/fora entre todas as casas pareadas (3 pernas).
 const threeWay = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), {
   minProfitPct: config.engine.minProfitPct,
@@ -94,8 +118,89 @@ const threeWay = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matche
   commissionPct,
 });
 /** Tudo que produz oportunidades de arbitragem (mesmos eventos `opportunity`/`closed`). */
-const arbSources: Array<ArbitrageEngine | PolymarketSelfArb | ThreeWayEngine> = [...engines, threeWay];
-if (selfArb) arbSources.push(selfArb);
+const arbSources: Array<ArbitrageEngine | ThreeWayEngine | BoostEngine> = [...engines, threeWay];
+
+// Odds aumentadas (Stake, 99play, br365): a perna turbinada contra a melhor cobertura (a própria casa ou outras).
+/** Aba "Promoções": todas as odds aumentadas anunciadas, com ou sem sure (por fonte). */
+const promoListings = new Map<string, PromoListing[]>();
+let onPromos: () => void = () => undefined;
+const setPromos = (source: string, list: PromoListing[]) => {
+  promoListings.set(source, list);
+  onPromos();
+};
+/** Oferta ainda válida: sem prazo informado ou com o prazo (`endsAt`) no futuro. */
+const promoValid = (p: { endsAt?: number }, now = Date.now()) => !p.endsAt || p.endsAt > now;
+/** Só as ofertas válidas: as vencidas nunca chegam ao painel. */
+const promos = (now = Date.now()): PromoListing[] =>
+  [...promoListings.values()]
+    .flat()
+    .filter((p) => promoValid(p, now))
+    .sort((a, b) => (b.boostPct ?? -1) - (a.boostPct ?? -1));
+/** Aumentada da Stake (sempre em mercado cobrível) como item da lista de promoções. */
+const stakeListing = (o: BoostOffer): PromoListing => ({
+  id: `stake:${o.id}`,
+  book: 'stake',
+  kind: 'boost',
+  game: o.game,
+  eventName: `${o.home} vs ${o.away}`,
+  league: o.league,
+  startTime: o.startTime,
+  market: o.market.name,
+  selection: o.outcomes.find((x) => x.id === o.boostedOutcomeId)?.name ?? '',
+  baseOdds: o.baseOdds,
+  odds: o.boostedOdds,
+  boostPct: Math.round((o.boostedOdds / o.baseOdds - 1) * 10_000) / 100,
+  endsAt: o.endsAt,
+  maxStake: o.maxStake,
+  maxPayout: o.maxPayout,
+  currency: o.currency,
+  claimed: o.claimed,
+  coverable: true,
+  url: o.url,
+  updatedAt: o.updatedAt,
+});
+const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled);
+if (boostEnabled) {
+  const boostEngine = new BoostEngine(store, {
+    minProfitPct: config.engine.minProfitPct,
+    confirmMs: config.engine.confirmMs,
+    commissionPct,
+    match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
+    siteUrl: config.stakeBoosts.siteUrl,
+    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000),
+  });
+  arbSources.push(boostEngine);
+  if (config.stakeBoosts.enabled) {
+    const boostSource = new StakeBoostSource(config.stakeBoosts);
+    boostSource.on('offers', (offers: BoostOffer[]) => {
+      boostEngine.setOffers(offers, 'stake');
+      setPromos('stake', offers.map(stakeListing));
+    });
+    sources.push(boostSource);
+  }
+  if (config.play99.enabled) {
+    // Mesmo navegador (porta/perfil) das aumentadas da Stake, numa aba própria.
+    const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
+    const play99 = new Play99BoostSource({ ...config.play99, browserPath, cdpPort, profileDir, startUrl: `${config.play99.siteUrl}/sports` });
+    play99.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'play99'));
+    play99.on('listings', (list: PromoListing[]) => setPromos('play99', list));
+    sources.push(play99);
+  }
+  if (config.br365.enabled) {
+    const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
+    const br365 = new Play99BoostSource({ ...config.br365, book: 'br365', browserPath, cdpPort, profileDir, startUrl: `${config.br365.siteUrl}/sports` });
+    br365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'br365'));
+    br365.on('listings', (list: PromoListing[]) => setPromos('br365', list));
+    sources.push(br365);
+  }
+  if (config.fut365.enabled) {
+    const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
+    const fut365 = new Fut365BoostSource({ ...config.fut365, browserPath, cdpPort, profileDir, startUrl: `${config.fut365.siteUrl}/` });
+    fut365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'fut365'));
+    fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
+    sources.push(fut365);
+  }
+}
 
 const valueScanner = new ValueScanner(store, () => engines.flatMap((e) => e.matchedPairs()), {
   ...config.ev,
@@ -188,10 +293,41 @@ const legAges = (keys?: Iterable<string>): Record<string, [number, number]> => {
 const pairCount = () => engines.reduce((n, e) => n + e.pairCount, 0);
 const sourceStatus = () => sources.map((s) => s.status());
 const health = new HealthMonitor(store, sourceStatus);
+const fx = new FxRates(config.fx);
+fx.start();
+
+const startedAt = Date.now();
+/** Resumo do sistema para o painel de admin */
+const systemInfo = () => {
+  const mem = process.memoryUsage();
+  return {
+    version: process.env.npm_package_version ?? '0.1.0',
+    node: process.version,
+    platform: `${process.platform}/${process.arch}`,
+    production: config.production,
+    railway: process.env.RAILWAY_ENVIRONMENT ? { environment: process.env.RAILWAY_ENVIRONMENT, service: process.env.RAILWAY_SERVICE_NAME, volume: !!process.env.RAILWAY_VOLUME_MOUNT_PATH } : null,
+    startedAt,
+    uptimeS: Math.round((Date.now() - startedAt) / 1000),
+    memoryMb: { rss: Math.round(mem.rss / 1048576), heap: Math.round(mem.heapUsed / 1048576) },
+    clients: server.clientCount(),
+    quotes: store.all().length,
+    opportunities: opportunities().length,
+    ev: evList().length,
+    promos: promos().length,
+    persistence: !!db,
+    sources: sourceStatus(),
+  };
+};
+
+/** Login do painel (sem ele, só para uso local: AUTH_ENABLED=false). */
+const auth = config.auth.enabled ? await AuthService.create(config.auth, systemInfo) : undefined;
+if (!auth) log.warn('login DESLIGADO (AUTH_ENABLED=false): painel e API abertos para quem alcançar a porta');
+else if (!config.auth.secret && config.production) log.warn('AUTH_SECRET não definido: usando o segredo guardado no banco de usuários (defina um no Railway)');
 
 const server = startServer({
   port: config.port,
   host: config.host,
+  auth,
   publicDir: path.join(rootDir, 'public'),
   snapshot: () => ({
     type: 'snapshot',
@@ -203,6 +339,8 @@ const server = startServer({
     persistence: !!db,
     blocked: [...blocked.values()],
     taken: db?.takenIds() ?? [],
+    promos: promos(),
+    fx: fx.get(),
   }),
   api: {
     opportunities,
@@ -335,8 +473,20 @@ valueScanner.on('changed', (raw: ValueBet[]) => {
 });
 valueScanner.start();
 
+// A lista de promoções é pequena e muda a cada varredura das fontes (minutos): vai inteira.
+let promosSig = '';
+onPromos = () => {
+  const list = promos();
+  const sig = JSON.stringify(list, (k, v) => (k === 'updatedAt' ? undefined : v));
+  if (sig === promosSig) return;
+  promosSig = sig;
+  server.broadcast({ type: 'promos', promos: list });
+};
+// As fontes varrem a cada poucos minutos: reavalia a validade antes disso para tirar as que venceram.
+setInterval(() => onPromos(), 10_000);
+
 setInterval(() => {
-  const base = { type: 'sources', sources: sourceStatus(), health: health.list(), pairs: pairCount() };
+  const base = { type: 'sources', sources: sourceStatus(), health: health.list(), pairs: pairCount(), fx: fx.get() };
   let all: Record<string, [number, number]> | undefined;
   server.broadcastEach((client) => ({ ...base, ages: client.watch ? legAges(client.watch) : (all ??= legAges()) }));
 }, 2_000);
@@ -352,6 +502,7 @@ const shutdown = async () => {
   history.stop();
   health.stop();
   db?.close();
+  auth?.close();
   await Promise.allSettled(sources.map((s) => s.stop()));
   await server.close();
   process.exit(0);

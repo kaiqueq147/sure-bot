@@ -8,3 +8,7 @@ data
 test
 *.log
 *.md
+.browser
+.env.*
+!.env.example
+*.zip

@@ -1,0 +1,178 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync as Db } from 'node:sqlite';
+import { randomSecret } from './crypto.js';
+
+export type Role = 'admin' | 'user';
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: Role;
+  active: boolean;
+  createdAt: number;
+  lastLoginAt: number | null;
+  sessionVersion: number;
+}
+
+interface UserRow {
+  id: number;
+  email: string;
+  name: string;
+  password_hash: string;
+  role: string;
+  active: number;
+  created_at: number;
+  last_login_at: number | null;
+  session_version: number;
+}
+
+export interface LoginEvent {
+  at: number;
+  email: string;
+  ip: string;
+  ok: boolean;
+  reason: string | null;
+}
+
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  email: r.email,
+  name: r.name,
+  role: r.role === 'admin' ? 'admin' : 'user',
+  active: !!r.active,
+  createdAt: r.created_at,
+  lastLoginAt: r.last_login_at,
+  sessionVersion: r.session_version,
+});
+
+/** E-mail (ou nome de usuário) normalizado para busca e unicidade. */
+export const normEmail = (s: string) => s.trim().toLowerCase();
+
+/**
+ * Usuários do painel, num SQLite próprio (`auth.db`, ao lado do banco principal; no Railway, no
+ * volume). Guarda também o segredo que assina as sessões, se ele não vier do ambiente, e o
+ * registro das últimas tentativas de login.
+ */
+export class AuthStore {
+  private constructor(private readonly db: Db) {
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL DEFAULT '',
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user',
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        last_login_at INTEGER,
+        session_version INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS login_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        email TEXT NOT NULL,
+        ip TEXT NOT NULL,
+        ok INTEGER NOT NULL,
+        reason TEXT
+      );
+      CREATE INDEX IF NOT EXISTS login_events_at ON login_events(at);
+    `);
+  }
+
+  static async open(file: string): Promise<AuthStore> {
+    const { DatabaseSync } = await import('node:sqlite');
+    if (file !== ':memory:') mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+    return new AuthStore(new DatabaseSync(file));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  /** Segredo das sessões guardado no banco (criado na primeira vez). */
+  storedSecret(): string {
+    const row = this.db.prepare(`SELECT value FROM meta WHERE key = 'session_secret'`).get() as { value: string } | undefined;
+    if (row) return row.value;
+    const secret = randomSecret();
+    this.db.prepare(`INSERT INTO meta (key, value) VALUES ('session_secret', ?)`).run(secret);
+    return secret;
+  }
+
+  count(): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  }
+
+  activeAdmins(): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1`).get() as { n: number }).n;
+  }
+
+  list(): User[] {
+    return (this.db.prepare('SELECT * FROM users ORDER BY created_at').all() as unknown as UserRow[]).map(toUser);
+  }
+
+  byId(id: number): User | undefined {
+    const r = this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
+    return r && toUser(r);
+  }
+
+  /** Usuário e o hash da senha (só para o login). */
+  credentials(email: string): { user: User; hash: string } | undefined {
+    const r = this.db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email)) as UserRow | undefined;
+    return r && { user: toUser(r), hash: r.password_hash };
+  }
+
+  hashOf(id: number): string | undefined {
+    return (this.db.prepare('SELECT password_hash FROM users WHERE id = ?').get(id) as { password_hash: string } | undefined)?.password_hash;
+  }
+
+  create(input: { email: string; name: string; role: Role; passwordHash: string }, now = Date.now()): User {
+    const r = this.db
+      .prepare('INSERT INTO users (email, name, password_hash, role, active, created_at) VALUES (?, ?, ?, ?, 1, ?) RETURNING *')
+      .get(normEmail(input.email), input.name.trim(), input.passwordHash, input.role, now) as unknown as UserRow;
+    return toUser(r);
+  }
+
+  update(id: number, patch: { name?: string; role?: Role; active?: boolean }): User | undefined {
+    const cur = this.byId(id);
+    if (!cur) return undefined;
+    const next = { name: patch.name ?? cur.name, role: patch.role ?? cur.role, active: patch.active ?? cur.active };
+    // Desativar ou rebaixar derruba as sessões abertas.
+    const bump = (patch.active === false && cur.active) || (patch.role && patch.role !== cur.role) ? 1 : 0;
+    this.db
+      .prepare('UPDATE users SET name = ?, role = ?, active = ?, session_version = session_version + ? WHERE id = ?')
+      .run(next.name.trim(), next.role, next.active ? 1 : 0, bump, id);
+    return this.byId(id);
+  }
+
+  /** Nova senha: todas as sessões do usuário caem. */
+  setPassword(id: number, passwordHash: string): void {
+    this.db.prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?').run(passwordHash, id);
+  }
+
+  revokeSessions(id: number): void {
+    this.db.prepare('UPDATE users SET session_version = session_version + 1 WHERE id = ?').run(id);
+  }
+
+  remove(id: number): boolean {
+    return Number(this.db.prepare('DELETE FROM users WHERE id = ?').run(id).changes) > 0;
+  }
+
+  touchLogin(id: number, now = Date.now()): void {
+    this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now, id);
+  }
+
+  recordLogin(e: LoginEvent): void {
+    this.db.prepare('INSERT INTO login_events (at, email, ip, ok, reason) VALUES (?, ?, ?, ?, ?)').run(e.at, normEmail(e.email).slice(0, 200), e.ip.slice(0, 80), e.ok ? 1 : 0, e.reason);
+    // Guarda só os últimos 30 dias.
+    this.db.prepare('DELETE FROM login_events WHERE at < ?').run(e.at - 30 * 86_400_000);
+  }
+
+  recentLogins(limit = 50): LoginEvent[] {
+    return (this.db.prepare('SELECT at, email, ip, ok, reason FROM login_events ORDER BY at DESC LIMIT ?').all(limit) as Array<{ at: number; email: string; ip: string; ok: number; reason: string | null }>).map((r) => ({ ...r, ok: !!r.ok }));
+  }
+}

@@ -94,12 +94,7 @@ vivo a cada 1s (payload pequeno) e todos os jogos a cada 3s. Mercados `<esporte>
 `.map_handicap` (`handicap=<linha da casa>`), `.total_maps` (`total=<linha>`) e `.map_winner`
 (`map=<n>`). Odds sem confirmação do feed por `CLOUDBET_STALE_MS` são descartadas.
 
-**Stake.** API GraphQL (`POST /_api/graphql`, introspecção desligada). Uma única query com um alias
-por esporte (`slugSport` → `fixtureList(type: live|upcoming, limit ≤ 50)`) traz todos os jogos em ~200 KB,
-a no máximo 1 req/s. Templates Oddin: `1` vencedor (`way=two`), `2` handicap de mapas (`handicap=<linha da casa>`),
-`3` total de mapas (`threshold=<linha>`) e `6` vencedor do mapa (primeiro template do grupo `maps`, pedido
-com `templates(limit: 1)` para não baixar os mercados de rounds). A Cloudflare pode responder 403 a
-clientes que não são navegador; nesse caso informe `STAKE_CF_CLEARANCE` (ou `STAKE_COOKIE_FILE`, relido a cada 403).
+**Stake.** O padrão é `STAKE_FEED=sportsbook`, que consulta a [Sportsbook API oficial](https://sportsbook-api.stake.com/). Sem chave, o bot monitora o primeiro torneio do primeiro esporte configurado e distribui as consultas de partidas em intervalos de 20 minutos para respeitar a cota pública de quatro consultas por hora. Para acompanhar mais torneios, configure `SPORTSBOOK_API_KEY` com a chave fornecida pela Stake. As cotações vencidas deixam de participar do cálculo de arbitragem. O conector GraphQL continua disponível com `STAKE_FEED=graphql` e `STAKE_API_URL`.
 
 Os mercados seguem os IDs do Sportradar: **186 = Winner** (outcome `4` = casa, `5` = fora; `b: 1` = bloqueado).
 A Betby também abre um WebSocket (`/api/v1/ws_new`), mas ele não envia odds para visitantes não
@@ -204,11 +199,33 @@ npm run build && npm start        # o que o container roda: node dist/index.js
 
 Node 22.13 ou mais novo (o `node:sqlite` usado na persistência). Diagnóstico: `GET /health`, `/api/opportunities`, `/api/ev`, `/api/pairs` (pareamentos com scores e odds), `/api/quotes`, `/api/history?keys=k1,k2`, `/api/health` e `/api/report?hours=24`.
 
+## Login e painel de admin
+
+O painel exige login (cookie de sessão `HttpOnly`, assinado com HMAC; senhas com scrypt). Sem sessão, as páginas levam a `/login` e a API e o WebSocket respondem 401. Só `/login`, `/health` e os ícones ficam abertos.
+
+- **Primeiro acesso:** com o banco de usuários vazio, o servidor cria o administrador `ADMIN_EMAIL` (padrão `admin`). Com `ADMIN_PASSWORD` definido, essa é a senha; sem ele, uma senha provisória sai no log (`administrador criado: … senha provisória: …`). Troque em **Admin → Minha conta**.
+- **`/admin`** (só administradores): criar usuários com senha provisória, mudar papel (usuário/administrador), desativar, redefinir senha, encerrar sessões e excluir. A aba **Acessos** mostra as tentativas de login dos últimos 30 dias, e **Sistema** mostra uptime, memória, painéis abertos e o estado das fontes.
+- **Proteções:** bloqueio por IP e por e-mail após `AUTH_MAX_FAILURES` senhas erradas (`AUTH_LOCK_MS`). Pedidos que alteram dados só passam da mesma origem e em JSON (CSRF). Desativar, rebaixar ou trocar a senha de alguém derruba as sessões dessa pessoa na hora. Ninguém consegue remover o último administrador ativo, nem desativar ou excluir a própria conta.
+- **Perdeu a senha do admin?** Suba uma vez com `ADMIN_FORCE_RESET=true` e um novo `ADMIN_PASSWORD`, entre e desligue a variável.
+- Uso só local, sem login: `AUTH_ENABLED=false`.
+
 ## Deploy (Railway)
 
-O repositório já tem `Dockerfile` e `railway.toml`. Conecte o repo no Railway; ele constrói a imagem e sobe `node dist/index.js`. Não envie o `.env`: copie as variáveis no painel do serviço. Deixe `THUNDERPICK_ENABLED=false` — a imagem não instala o Chromium, e o Cloudflare bloqueia navegador headless. Polymarket e Duel seguem por API.
+O repositório já tem `Dockerfile` (Node 22, Chromium do Playwright e Xvfb) e `railway.toml` (build por Dockerfile, healthcheck em `/health`, reinício em falha).
 
-`GET /health` responde assim que o processo escuta `0.0.0.0:$PORT`. O disco do Railway é efêmero: para guardar as arbitragens marcadas, monte um volume. Se `DB_PATH` estiver vazio ou for `data/sure-bot.db`, o arquivo vai para esse volume.
+1. Crie o serviço a partir do repositório. Não envie o `.env`: copie as variáveis no painel do serviço (**Variables**).
+2. **Monte um volume** (ex.: em `/data`). O disco do container é efêmero. Com o volume, `RAILWAY_VOLUME_MOUNT_PATH` aponta para ele e o servidor guarda ali `auth.db` (usuários), `sure-bot.db` (histórico) e o perfil do navegador. Sem volume, os usuários somem a cada deploy.
+3. Defina pelo menos:
+   - `AUTH_SECRET`: aleatório e longo. Gere com `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+   - `ADMIN_EMAIL` e `ADMIN_PASSWORD`: o primeiro administrador.
+   - As chaves das fontes, como `GOLAZO_API_KEY`. Elas ficam só nas variáveis do Railway.
+4. Gere o domínio em **Settings → Networking**. O Railway termina o HTTPS e repassa `x-forwarded-proto`, então os cookies saem com `Secure` e o servidor manda HSTS.
+
+**Escala:** rode **uma réplica só** e cresça na vertical (mais CPU/RAM). As odds ficam em memória e os bancos são SQLite num volume, que só monta em uma instância. Várias réplicas mostrariam painéis diferentes e disputariam o arquivo.
+
+**Fontes que usam navegador** (Stake, 99play, br365, fut365 e Thunderpick) abrem o Chromium dentro do container sob Xvfb. Cloudflare e Kasada costumam bloquear IPs de datacenter, e no Railway ninguém consegue resolver um desafio "confirme que é humano". Se uma dessas fontes ficar presa em verificação (veja **Admin → Sistema**), desligue-a (`STAKE_BOOSTS_ENABLED=false`, `PLAY99_ENABLED=false`, `BR365_ENABLED=false`, `FUT365_ENABLED=false`, `THUNDERPICK_ENABLED=false`). Polymarket, Duel, Cloudbet e Golazo seguem por API. O Chromium também pesa na RAM: reserve ao menos 1–2 GB com as fontes de navegador ligadas.
+
+`GET /health` responde (sem login) assim que o processo escuta `0.0.0.0:$PORT`.
 
 ## Limitações conhecidas
 

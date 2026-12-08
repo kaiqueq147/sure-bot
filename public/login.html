@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Entrar · Hero Sures</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" />
+    <link rel="stylesheet" href="/login.css" />
+  </head>
+  <body class="auth-page">
+    <main class="auth-shell">
+      <section class="auth-card" aria-labelledby="auth-title">
+        <header class="auth-brand">
+          <img src="/hero-sures.png" width="56" height="56" alt="" />
+          <div>
+            <strong>Hero <span>Sures</span></strong>
+            <small>Monitor de odds</small>
+          </div>
+        </header>
+        <h1 id="auth-title">Entrar no painel</h1>
+        <p class="auth-lead">Use o e-mail e a senha que o administrador criou para você.</p>
+
+        <form id="login-form" novalidate>
+          <label class="field">
+            <span>E-mail ou usuário</span>
+            <span class="input-wrap">
+              <i class="ui" style="--icon: url(/icons/ui/user.svg)"></i>
+              <input id="email" name="email" type="text" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required />
+            </span>
+          </label>
+          <label class="field">
+            <span>Senha</span>
+            <span class="input-wrap">
+              <i class="ui" style="--icon: url(/icons/ui/lock.svg)"></i>
+              <input id="password" name="password" type="password" autocomplete="current-password" required />
+              <button type="button" class="reveal" id="reveal" aria-label="Mostrar senha" aria-pressed="false">
+                <i class="ui" style="--icon: url(/icons/ui/eye.svg)"></i>
+              </button>
+            </span>
+          </label>
+          <p class="form-error" id="login-error" role="alert" hidden></p>
+          <button type="submit" class="btn-primary" id="login-btn">
+            <span class="btn-text">Entrar</span>
+            <i class="ui spinner" style="--icon: url(/icons/ui/loader.svg)" aria-hidden="true"></i>
+          </button>
+        </form>
+        <p class="auth-foot"><i class="ui" style="--icon: url(/icons/ui/shield.svg)"></i>Conexão protegida. Esqueceu a senha? Peça ao administrador para redefinir.</p>
+      </section>
+    </main>
+    <script src="/login.js"></script>
+  </body>
+</html>

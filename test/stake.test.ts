@@ -151,3 +151,26 @@ test('3 vias: NFL no tempo regulamentar, 1º tempo e 1º quarto viram result3', 
   const reg = r3[0];
   assert.deepEqual([reg.a, reg.draw, reg.b], [1.7, 30, 2.2], 'casa/fora pelo nome, não pela posição');
 });
+
+test('Sportsbook identifica o vencedor por time e ignora mercados suspensos e combinados', async () => {
+  const { matchQuotes } = await import('../src/sources/stakeSportsbook.js');
+  const selections = [
+    { name: 'Legacy', available: true, decimalOdds: 2.05 },
+    { name: 'NIP', available: true, decimalOdds: 1.68 },
+  ];
+  const match = {
+    id: 'nip-legacy', path: '/sports/counter-strike/pgl/nip-legacy', name: 'NIP - Legacy',
+    status: 'upcoming', startsAt: '2026-12-06T06:00:00Z',
+    competitors: [{ name: 'NIP', role: 'home' }, { name: 'Legacy', role: 'away' }],
+    offers: [
+      { name: 'Match Winner - Twoway', status: 'open', selections },
+      { name: 'Map 1 Winner - Twoway', status: 'open', selections },
+      { name: 'Map 2 Winner - Twoway', status: 'suspended', selections },
+      { name: 'Match Winner / Map 1 Winner', status: 'open', selections },
+    ],
+  };
+  const quotes = matchQuotes(match, 'cs2', 'PGL', 'https://stake.com', 1234);
+  assert.deepEqual(quotes.map(q => [q.market.type, q.oddsA, q.oddsB]), [['winner', 1.68, 2.05], ['map', 1.68, 2.05]]);
+  assert.equal(quotes[0].updatedAt, 1234);
+  assert.equal(matchQuotes({ ...match, status: 'ended' }, 'cs2', 'PGL', 'https://stake.com', 1234).length, 0);
+});

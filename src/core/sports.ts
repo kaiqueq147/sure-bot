@@ -1,7 +1,7 @@
 import type { Game } from '../types.js';
 
 /** Esportes tradicionais: aparecem na aba "Esportes", separados dos eSports. */
-export const SPORT_GAMES: readonly Game[] = ['soccer', 'basketball', 'baseball', 'tennis', 'american_football'];
+export const SPORT_GAMES: readonly Game[] = ['soccer', 'basketball', 'baseball', 'tennis', 'american_football', 'boxing', 'mma'];
 
 const SPORTS = new Set<Game>(SPORT_GAMES);
 

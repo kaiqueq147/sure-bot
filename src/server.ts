@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { AuthService } from './auth/AuthService.js';
 import { createLogger } from './core/logger.js';
 
 const log = createLogger('server');
@@ -18,8 +19,23 @@ const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
   '.json': 'application/json',
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
 };
+
+/** Cabeçalhos de segurança de todas as respostas. */
+function securityHeaders(res: import('node:http').ServerResponse, https: boolean): void {
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('referrer-policy', 'same-origin');
+  res.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+  if (https) res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
+}
+
+/** Atalhos sem extensão para as páginas */
+const PAGES: Record<string, string> = { '/': '/index.html', '/login': '/login.html', '/admin': '/admin.html' };
 
 /** Estado de cada cliente do WebSocket. */
 export interface ClientState {
@@ -44,6 +60,8 @@ export interface ServerOptions {
   post?: Record<string, (body: unknown, params: URLSearchParams) => unknown>;
   /** Mensagem enviada a cada cliente recém-conectado */
   snapshot: () => unknown;
+  /** Login obrigatório (painel, API e WebSocket). Sem isso, tudo fica aberto (uso local). */
+  auth?: AuthService;
 }
 
 export function startServer(opts: ServerOptions) {
@@ -51,11 +69,18 @@ export function startServer(opts: ServerOptions) {
 
   const http = createHttpServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    securityHeaders(res, req.headers['x-forwarded-proto'] === 'https');
 
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end('{"ok":true}');
       return;
+    }
+
+    const auth = opts.auth;
+    if (auth) {
+      if (await auth.handle(req, res, url)) return;
+      if (!auth.check(req, res, url)) return;
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -66,6 +91,9 @@ export function startServer(opts: ServerOptions) {
       };
       try {
         if (req.method === 'POST') {
+          // Mesma origem e corpo JSON: um site de fora não consegue disparar essas ações.
+          if (auth && (!auth.sameOrigin(req) || !String(req.headers['content-type'] ?? '').includes('application/json')))
+            return void json(403, { error: 'requisição recusada' });
           const handler = opts.post?.[name];
           if (!handler) return void json(404, { error: `rota POST /api/${name} não existe` });
           return void json(200, handler(await readJson(req), url.searchParams));
@@ -79,7 +107,14 @@ export function startServer(opts: ServerOptions) {
       }
     }
 
-    const file = path.resolve(root, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+    if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
+    let pathname: string;
+    try {
+      pathname = PAGES[url.pathname] ?? decodeURIComponent(url.pathname);
+    } catch {
+      return void res.writeHead(400).end();
+    }
+    const file = path.resolve(root, '.' + pathname);
     if (!file.startsWith(root + path.sep)) return void res.writeHead(403).end();
     try {
       const body = await readFile(file);
@@ -90,7 +125,17 @@ export function startServer(opts: ServerOptions) {
     }
   });
 
-  const wss = new WebSocketServer({ server: http, path: '/ws' });
+  const wss = new WebSocketServer({
+    server: http,
+    path: '/ws',
+    // Com login ligado, o WebSocket só aceita quem tem sessão válida e vem do próprio site.
+    verifyClient: opts.auth
+      ? (info, done) => {
+          const ok = !!opts.auth!.userOf(info.req) && opts.auth!.sameOrigin(info.req);
+          done(ok, ok ? undefined : 401);
+        }
+      : undefined,
+  });
   const alive = new WeakSet<WebSocket>();
 
   const clients = new Map<WebSocket, ClientState>();
@@ -142,7 +187,18 @@ export function startServer(opts: ServerOptions) {
   const host = opts.host || '0.0.0.0';
   http.listen(opts.port, host, () => log.info(`dashboard em http://localhost:${opts.port}`));
 
+  const listening = new Promise<void>((r) => http.once('listening', () => r()));
+
   return {
+    /** Resolve quando o servidor está ouvindo */
+    listening,
+    /** Porta em uso (com porta 0, a que o sistema escolheu) */
+    port: () => {
+      const a = http.address();
+      return a && typeof a === 'object' ? a.port : opts.port;
+    },
+    /** Painéis conectados agora */
+    clientCount: () => wss.clients.size,
     broadcast(msg: unknown) {
       const data = JSON.stringify(msg);
       for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) ws.send(data);

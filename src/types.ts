@@ -1,4 +1,4 @@
-export type BookId = 'polymarket' | 'thunderpick' | 'duel' | 'cloudbet' | 'stake';
+export type BookId = 'polymarket' | 'thunderpick' | 'duel' | 'cloudbet' | 'stake' | 'golazo' | 'play99' | 'br365' | 'fut365';
 
 export type Game =
   | 'cs2'
@@ -19,6 +19,8 @@ export type Game =
   | 'baseball'
   | 'tennis'
   | 'american_football'
+  | 'boxing'
+  | 'mma'
   | 'other';
 
 export type MarketType =
@@ -98,6 +100,19 @@ export interface Quote {
   /** Livro de ofertas (Polymarket), do melhor para o pior preço */
   depthA?: DepthLevel[];
   depthB?: DepthLevel[];
+  /**
+   * Lay na Polymarket (1X2 em três Sim/Não): odd de comprar o "Não" de cada resultado. "Não A" paga
+   * se der empate ou B, então cobre sozinho os outros dois resultados. Ausente nas demais casas.
+   */
+  layA?: number | null;
+  layB?: number | null;
+  layDraw?: number | null;
+  maxStakeLayA?: number;
+  maxStakeLayB?: number;
+  maxStakeLayDraw?: number;
+  depthLayA?: DepthLevel[];
+  depthLayB?: DepthLevel[];
+  depthLayDraw?: DepthLevel[];
   suspended?: boolean;
   /** Taxa de taker da Polymarket (feeSchedule.rate) aplicada sobre p·(1−p) */
   takerFeeRate?: number;
@@ -115,12 +130,18 @@ export interface Leg {
   /** Chave do quote e lado apostado (para buscar o histórico) */
   key: string;
   side: 'A' | 'B' | 'D';
+  /** Lay: compra do "Não" da seleção `side` (Polymarket); ganha se o resultado `side` NÃO acontecer */
+  lay?: boolean;
   marketId: string;
   selection: string;
   odds: number;
   /** Odds após comissão da casa — usada nos cálculos */
   effectiveOdds: number;
   maxStake?: number;
+  /** Aposta máxima aceita nesta perna (odd aumentada): o painel encolhe a banca para caber */
+  stakeCap?: number;
+  /** Odd normal antes do aumento (só na perna aumentada) */
+  baseOdds?: number;
   depth?: DepthLevel[];
   takerFeeRate?: number;
   commissionPct?: number;
@@ -154,6 +175,73 @@ export interface Opportunity {
   warnings: string[];
   /** `eventKey` dos eventos das duas pernas (preenchido ao enviar ao dashboard, para "par errado") */
   pairEvents?: [string, string];
+  /** Oportunidade montada sobre uma odd aumentada (promoção da casa) */
+  boost?: BoostInfo;
+}
+
+/** Promoção de odd aumentada usada numa oportunidade. */
+export interface BoostInfo {
+  book: BookId;
+  promoId: string;
+  name: string;
+  /** percent = odd × (1 + value/100), arredondada para baixo; fixed = odd fixa `value` */
+  kind: 'percent' | 'fixed';
+  value: number;
+  baseOdds: number;
+  boostedOdds: number;
+  /** Aposta máxima e retorno máximo da promoção (moeda da promoção); sem valor = a casa não informa */
+  maxStake?: number;
+  maxPayout?: number;
+  currency: string;
+  endsAt?: number;
+  /** A conta já usou esta promoção */
+  claimed: boolean;
+  termsUrl?: string;
+  /** Oferta de boas-vindas (só contas novas) */
+  welcome?: boolean;
+  /** Só contas criadas a partir desta data (epoch ms) */
+  welcomeSince?: number;
+  /** Limite de apostas da promoção no site inteiro e quantas já foram feitas */
+  betsLimit?: number;
+  betsUsed?: number;
+}
+
+/**
+ * Odd aumentada como a casa anuncia, com ou sem sure (aba "Promoções"). Inclui as que o bot não
+ * consegue cobrir: props de jogador, mercados especiais ("Super Odds") etc.
+ */
+export interface PromoListing {
+  id: string;
+  book: BookId;
+  /** boost = odd aumentada; special = mercado especial da casa (sem odd normal para comparar) */
+  kind: 'boost' | 'special';
+  game?: Game;
+  sport?: string;
+  eventName: string;
+  league?: string;
+  startTime?: number;
+  market: string;
+  selection: string;
+  baseOdds?: number;
+  odds: number;
+  /** Ganho do aumento sobre a odd normal (%) */
+  boostPct?: number;
+  endsAt?: number;
+  /** Aposta máxima aceita (quando a casa informa; nas casas Altenar só aparece no bilhete) */
+  maxStake?: number;
+  /** Retorno máximo pago pela promoção */
+  maxPayout?: number;
+  currency?: string;
+  welcome?: boolean;
+  welcomeSince?: number;
+  claimed?: boolean;
+  /** Limite de apostas da promoção no site inteiro e quantas já foram feitas */
+  betsLimit?: number;
+  betsUsed?: number;
+  /** O motor consegue montar sure (mercado principal com todos os resultados) */
+  coverable: boolean;
+  url: string;
+  updatedAt: number;
 }
 
 export type ClosedReason = 'odds_moved' | 'stale' | 'unmatched';
@@ -216,7 +304,7 @@ export interface ValueBet {
 }
 
 export interface SourceStatus {
-  book: BookId | 'simulator';
+  book: BookId | 'simulator' | 'stake_boost';
   state: 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected' | 'error';
   quotes: number;
   lastMessageAt?: number;

@@ -3,23 +3,82 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sure-Bot · Arbitragem eSports e esportes</title>
+    <title>Hero Sures · Monitor de odds</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/hero.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <span class="logo"><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i></span>
+    <a class="skip-link" href="#panel-title">Ir para os resultados</a>
+    <header class="masthead">
+      <a class="brand" href="/" aria-label="Hero Sures, início">
+        <img class="brand-mark" src="/hero-sures.png" width="46" height="46" alt="" />
         <div>
-          <h1>Sure-Bot</h1>
-          <small>Polymarket × Thunderpick × Duel × Cloudbet × Stake · eSports e esportes</small>
+          <strong>Hero <span>Sures</span></strong>
+          <small>Monitor de odds</small>
         </div>
-      </div>
-      <div class="status" id="status">
-        <span class="pill" id="conn-pill"><i></i>Dashboard</span>
-        <button type="button" class="pill health-btn" id="health-btn" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i>Saúde</button>
-      </div>
+      </a>
+      <nav class="tabs" id="tabs" aria-label="Painéis">
+        <button type="button" class="tab active" data-tab="arb">
+          <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Arbitragem<span class="count" id="arb-count">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="boost">
+          <i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i>Aumentadas<span class="count" id="boost-count">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="promo">
+          <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i>Promoções<span class="count" id="promo-count">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="ev">
+          <i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>Valor (EV+)<span class="count" id="ev-count">0</span>
+        </button>
+        <button type="button" class="tab" data-tab="hist">
+          <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i>Histórico
+        </button>
+      </nav>
+        <div class="connection">
+          <span class="pill" id="conn-pill"><i></i>Conectando…</span>
+          <button type="button" class="pill health-btn" aria-controls="health-panel" id="health-btn" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i>Fontes</button>
+          <details class="alerts">
+            <summary class="pill"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i>Alertas</summary>
+            <div class="alerts-menu">
+              <label class="check"><input type="checkbox" id="sound" /> Som</label>
+              <button id="notify-btn" type="button"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i><span>Ativar notificações</span></button>
+            </div>
+          </details>
+          <details class="user-menu" id="user-menu" hidden>
+            <summary class="pill"><i class="ui" style="--icon: url(/icons/ui/user.svg)"></i><span id="user-name">Conta</span></summary>
+            <div class="alerts-menu user-menu-list">
+              <a href="/admin" id="admin-link" hidden><i class="ui" style="--icon: url(/icons/ui/shield.svg)"></i><span>Administração</span></a>
+              <a href="/admin#account" id="account-link" hidden><i class="ui" style="--icon: url(/icons/ui/lock.svg)"></i><span>Trocar senha</span></a>
+              <button type="button" id="logout-btn"><i class="ui" style="--icon: url(/icons/ui/log-out.svg)"></i><span>Sair</span></button>
+            </div>
+          </details>
+        </div>
     </header>
+    <nav class="side-nav tab-rail" id="tab-rail" aria-label="Painel">
+      <span class="side-nav-title">Painel</span>
+      <button type="button" class="tab" data-tab="arb">
+        <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span class="tab-label">Arbitragem</span><span class="count tab-rail-count" data-for="arb">0</span>
+      </button>
+      <button type="button" class="tab" data-tab="boost">
+        <i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i><span class="tab-label">Aumentadas</span><span class="count tab-rail-count" data-for="boost">0</span>
+      </button>
+      <button type="button" class="tab" data-tab="promo">
+        <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i><span class="tab-label">Promoções</span><span class="count tab-rail-count" data-for="promo">0</span>
+      </button>
+      <button type="button" class="tab" data-tab="ev">
+        <i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i><span class="tab-label">Valor (EV+)</span><span class="count tab-rail-count" data-for="ev">0</span>
+      </button>
+      <button type="button" class="tab" data-tab="hist">
+        <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="tab-label">Histórico</span>
+      </button>
+      <section class="sources" aria-label="Fontes de odds">
+        <span><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i> Fontes de odds</span>
+        <div class="status" id="status"></div>
+      </section>
+    </nav>
+    <div class="dashboard">
+    <main class="workspace">
     <section class="health-panel" id="health-panel" hidden>
       <table>
         <thead>
@@ -33,63 +92,47 @@
       <small>Latência: Polymarket = atraso das mensagens em relação ao carimbo do servidor; Duel = ida e volta do delta; Cloudbet e Stake = ida e volta do feed; Thunderpick = fetch do snapshot dentro da página. Uptime e quedas contam desde a primeira conexão. Bloqueios/min = respostas 403 · 429 no último minuto; se ficar acima de 0, aumente o intervalo de consulta da casa (ex.: <code>STAKE_INTERVAL_MS</code>).</small>
     </section>
 
-    <nav class="universe" id="universe" aria-label="Categoria">
+      <section class="workspace-head" aria-labelledby="panel-title">
+        <div class="workspace-title">
+          <h1 id="panel-title" tabindex="-1">Arbitragens</h1>
+          <span class="result-count live-only" id="result-count"></span>
+        </div>
+        <section class="rail-scope live-only">
+        
+    <nav class="universe live-only" id="universe" aria-label="Categoria">
       <button type="button" class="uni" data-universe="esports">
         <i class="ui uni-icon" style="--icon: url(/icons/ui/gamepad-2.svg)"></i>
-        <span class="uni-text"><strong>eSports</strong><small>CS2 · LoL · Dota 2 · Valorant e mais</small></span>
+        <span class="uni-text"><strong>eSports</strong></span>
         <span class="count" id="esports-count">0</span>
       </button>
       <button type="button" class="uni" data-universe="sports">
         <i class="ui uni-icon" style="--icon: url(/icons/soccer.svg)"></i>
-        <span class="uni-text"><strong>Esportes</strong><small>Futebol · Basquete · Tênis · Beisebol · NFL</small></span>
+        <span class="uni-text"><strong>Esportes</strong></span>
         <span class="count" id="sports-count">0</span>
       </button>
     </nav>
-    <nav class="tabs" id="tabs">
-      <button type="button" class="tab active" data-tab="arb">
-        <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Arbitragem<span class="count" id="arb-count">0</span>
-      </button>
-      <button type="button" class="tab" data-tab="ev">
-        <i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>EV+<span class="count" id="ev-count">0</span>
-      </button>
-      <button type="button" class="tab" data-tab="hist">
-        <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i>Histórico
-      </button>
-    </nav>
-    <section class="controls">
-      <label class="money-input">
-        <span><i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i>Banca padrão</span>
-        <span class="adorn">$<input type="number" id="bankroll" min="1" step="10" value="1000" /></span>
-      </label>
-      <details class="caps arb-only" id="caps">
-        <summary><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Limite por casa<span class="caps-count" id="caps-count"></span></summary>
-        <div class="caps-body">
-          <small>Aposta máxima que cada casa aceita para você. Vazio = sem limite. A banca da arbitragem é reduzida para a perna caber.</small>
-          <div class="caps-grid" id="caps-grid"></div>
+        <details class="sport-picker" id="sport-picker">
+          <summary>Modalidade <span id="picked-sport">Todas</span></summary>
+          <nav class="chips" id="game-chips" aria-label="Filtrar por modalidade"></nav>
+        </details>
+      </section>
+        <div class="overview" aria-label="Resumo do monitor">
+          <div><span>Eventos pareados</span><strong id="pair-total">—</strong></div>
+          <div><span>Fontes conectadas</span><strong id="online-total">—</strong></div>
         </div>
-      </details>
-      <label class="arb-only">
-        <span><i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i>Lucro mínimo</span>
-        <input type="number" id="min-profit" min="0" step="0.1" value="0" />
+      </section>
+      <section class="market-panel" aria-label="Controles do painel">
+    <div class="controls toolbar">
+      <div class="match-search live-only" role="search">
+        <i class="ui" style="--icon: url(/icons/ui/search.svg)"></i>
+        <input type="search" id="match-search" aria-label="Buscar por time ou campeonato" placeholder="Buscar time ou campeonato" autocomplete="off" />
+      </div>
+      <label class="quick-sort live-only">
+        <span>Ordenar por</span>
+        <select id="sort"></select>
       </label>
-      <label class="ev-only">
-        <span><i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i>EV mínimo</span>
-        <input type="number" id="min-ev" min="0" step="0.5" value="0" />
-      </label>
-      <label class="ev-only">
-        <span><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Diferença mínima (odd)</span>
-        <input type="number" id="min-diff" min="0" step="0.05" value="0.3" />
-      </label>
-      <label class="ev-only" title="A menor odd entre as casas precisa ser até este valor (0 = sem limite). Odds altas têm pouca chance de bater.">
-        <span><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Menor odd até</span>
-        <input type="number" id="max-base-odds" min="0" step="0.1" value="4" />
-      </label>
-      <label class="ev-only" title="A maior odd entre as casas precisa ser até este valor (0 = sem limite).">
-        <span><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Maior odd até</span>
-        <input type="number" id="max-top-odds" min="0" step="0.1" value="0" />
-      </label>
-      <label class="check arb-only"><input type="checkbox" id="only-confirmed" /><i class="ui" style="--icon: url(/icons/ui/circle-check.svg)"></i>Só confirmadas</label>
-      <label class="check ev-only"><input type="checkbox" id="only-prematch" /><i class="ui" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>Só pré-jogo</label>
+      <label class="check live-only extra"><input type="checkbox" id="compact" /><i class="ui" style="--icon: url(/icons/ui/rows-3.svg)"></i>Modo lista</label>
+      <button type="button" class="reset-filters toolbar-reset live-only"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar filtros<span id="filter-count" class="count" hidden></span></button>
       <label class="hist-only">
         <span><i class="ui" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>Período</span>
         <select id="hist-period">
@@ -99,31 +142,88 @@
         </select>
       </label>
       <button type="button" id="clear-db" class="hist-only danger"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar histórico</button>
-      <label class="live-only">
-        <span><i class="ui" style="--icon: url(/icons/ui/arrow-down-wide-narrow.svg)"></i>Ordenar por</span>
-        <select id="sort"></select>
+    </div>
+    <div class="filter-bar live-only" aria-label="Filtros">
+      <label class="fchip money-input arb-only" title="Banca usada para calcular as apostas">
+        <i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i><span>Banca</span>
+        <span class="adorn">$<input type="number" id="bankroll" min="1" step="10" value="1000" /></span>
       </label>
-      <label class="check live-only"><input type="checkbox" id="compact" /><i class="ui" style="--icon: url(/icons/ui/rows-3.svg)"></i>Modo lista</label>
-      <label class="check"><input type="checkbox" id="sound" /><i class="ui" style="--icon: url(/icons/ui/volume-2.svg)"></i>Som</label>
-      <button id="notify-btn" type="button"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i><span>Ativar notificações</span></button>
-      <span class="meta" id="meta"></span>
-    </section>
-    <nav class="chips live-only" id="game-chips" aria-label="Filtrar por modalidade"></nav>
+      <label class="fchip arb-only" title="Lucro mínimo da arbitragem">
+        <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i><span>Lucro mín.</span>
+        <span class="adorn"><input type="number" id="min-profit" min="0" step="0.1" value="0" />%</span>
+      </label>
+      <details class="caps fchip arb-only extra" id="caps">
+        <summary><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Limite por casa<span class="caps-count" id="caps-count"></span></summary>
+        <div class="caps-body">
+          <small>Aposta máxima que cada casa aceita para você. Vazio = sem limite. A banca da arbitragem é reduzida para a perna caber.</small>
+          <div class="caps-grid" id="caps-grid"></div>
+        </div>
+      </details>
+      <label class="fchip check arb-only extra"><input type="checkbox" id="only-confirmed" /><i class="ui" style="--icon: url(/icons/ui/circle-check.svg)"></i>Só confirmadas</label>
+      <label class="fchip ev-only" title="EV mínimo da aposta">
+        <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i><span>EV mín.</span>
+        <span class="adorn"><input type="number" id="min-ev" min="0" step="0.5" value="0" />%</span>
+      </label>
+      <label class="fchip ev-only" title="Diferença mínima entre a odd da casa e a odd justa">
+        <i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i><span>Dif. mín.</span>
+        <span class="adorn"><input type="number" id="min-diff" min="0" step="0.05" value="0.3" /></span>
+      </label>
+      <label class="fchip ev-only extra" title="A menor odd entre as casas precisa ser até este valor (0 = sem limite). Odds altas têm pouca chance de bater.">
+        <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span>Menor odd ≤</span>
+        <span class="adorn"><input type="number" id="max-base-odds" min="0" step="0.1" value="4" /></span>
+      </label>
+      <label class="fchip ev-only extra" title="A maior odd entre as casas precisa ser até este valor (0 = sem limite).">
+        <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span>Maior odd ≤</span>
+        <span class="adorn"><input type="number" id="max-top-odds" min="0" step="0.1" value="0" /></span>
+      </label>
+      <label class="fchip check ev-only extra"><input type="checkbox" id="only-prematch" /><i class="ui" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>Só pré-jogo</label>
+      <button type="button" class="more-filters" id="more-filters" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/sliders-horizontal.svg)"></i><span>Mais filtros</span></button>
+    </div>
+      </section>
 
-    <main>
       <section id="tab-arb">
         <div id="empty" class="empty">
-          <p>Nenhuma oportunidade no momento.</p>
-          <small>Os cards aparecem aqui assim que a soma das probabilidades implícitas ficar abaixo de 100%.</small>
+          <span class="empty-icon"><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i></span>
+          <p>Nenhuma arbitragem no momento</p>
+          <small>Novas oportunidades aparecem conforme as odds são atualizadas.</small>
+          <button class="reset-filters" type="button" hidden>Restaurar filtros padrão</button>
         </div>
         <div id="feed" class="feed"></div>
         <button type="button" class="more" id="arb-more" data-kind="arb" hidden></button>
       </section>
+      <section id="tab-promo" hidden>
+        <div class="promo-bar">
+          <div class="promo-seg" id="promo-book" role="group" aria-label="Casa">
+            <button type="button" data-value="all" aria-pressed="true">Todas</button>
+            <button type="button" data-value="stake" aria-pressed="false">Stake</button>
+            <button type="button" data-value="play99" aria-pressed="false">99play</button>
+            <button type="button" data-value="br365" aria-pressed="false">BR365</button>
+            <button type="button" data-value="fut365" aria-pressed="false">fut365</button>
+          </div>
+          <div class="promo-seg" id="promo-kind" role="group" aria-label="Tipo">
+            <button type="button" data-value="all" aria-pressed="true">Tudo</button>
+            <button type="button" data-value="boost" aria-pressed="false">Odds aumentadas</button>
+            <button type="button" data-value="special" aria-pressed="false">Super Odds</button>
+          </div>
+          <label class="promo-min">Aumento mín. <input type="number" id="promo-min" min="0" step="5" inputmode="decimal" /> %</label>
+          <label class="check promo-sure"><input type="checkbox" id="promo-sure" /> Só mercado cobrível</label>
+          <input type="search" id="promo-search" class="promo-search" placeholder="Buscar jogo, jogador ou mercado" autocomplete="off" />
+        </div>
+        <p class="promo-note">Promoções boas que <strong>não</strong> fecham sure agora. As que fecham ficam na aba <strong>Aumentadas</strong>.</p>
+        <div id="promo-empty" class="empty">
+          <span class="empty-icon"><i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i></span>
+          <p>Nenhuma promoção no momento</p>
+          <small>As aumentadas da Stake, do 99play, da br365 e da fut365 aparecem aqui assim que o navegador das promoções termina a varredura.</small>
+        </div>
+        <div id="promo-feed" class="promo-feed"></div>
+      </section>
       <section id="tab-ev" hidden>
        
         <div id="ev-empty" class="empty">
-          <p>Nenhuma disparidade acima do EV mínimo.</p>
-          <small>Precisa do mesmo jogo pareado em pelo menos duas casas.</small>
+          <span class="empty-icon"><i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i></span>
+          <p>Nenhuma aposta de valor no momento</p>
+          <small>As oportunidades aparecem quando há jogos pareados com odds elegíveis.</small>
+          <button class="reset-filters" type="button" hidden>Restaurar filtros padrão</button>
         </div>
         <div id="ev-feed" class="feed"></div>
         <button type="button" class="more" id="ev-more" data-kind="ev" hidden></button>
@@ -133,11 +233,12 @@
           <h3>Pares bloqueados <small class="muted">(marcados como "par errado"; o bot não pareia esses eventos)</small></h3>
           <div class="table-scroll"><table class="hist-table wide" id="blocked-table"></table></div>
         </div>
+        <p id="hist-status" class="muted" role="status" hidden>Atualizando histórico…</p>
         <div id="hist-empty" class="empty" hidden>
           <p>Histórico indisponível.</p>
           <small id="hist-error"></small>
         </div>
-        <div id="hist-body" class="hist">
+        <div id="hist-body" class="hist" hidden>
           <div class="hist-kpis">
             <div class="kpi-card"><small>Arbitragens que você fez</small><strong id="h-arb-count">—</strong><span id="h-arb-total" class="muted"></span></div>
             <div class="kpi-card"><small>Lucro médio</small><strong id="h-arb-avg" class="money">—</strong></div>
@@ -170,123 +271,121 @@
         </div>
       </section>
     </main>
+    </div>
 
-    <template id="card-tpl">
-      <article class="card">
-        <header>
+    <template id="leg-tpl">
+      <tbody class="bet-line">
+        <tr>
+          <th scope="row"><strong class="selection"></strong><a class="book-link" target="_blank" rel="noopener noreferrer"><span class="book"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a></th>
+          <td class="quote-price"><s class="base-odds" hidden></s><span class="odds"></span><i class="ui trend"></i></td>
+          <td class="stake"></td>
+        </tr>
+        <tr class="line-status"><td colspan="3"><span class="odds-age"><span class="odds-age-text"></span></span><span class="liq"><span class="liq-text"></span></span></td></tr>
+      </tbody>
+    </template>
+    <template id="audit-tpl">
+      <li><strong class="audit-name"></strong><span class="audit-age"></span><span class="prob"></span><span>Retorno se ganhar <b class="leg-return"></b></span><span class="eff"></span><span class="audit-liquidity"></span></li>
+    </template>
+    <template id="promo-tpl">
+      <article class="card promo-card">
+        <header class="promo-head">
+          <span class="promo-book"><i class="dot"></i><span class="promo-book-name"></span></span>
           <span class="game"><i class="gicon"></i><span class="glabel"></span></span>
-          <span class="state"><i class="ui"></i><span class="state-text"></span></span>
-          <span class="profit"><i class="ui" style="--icon: url(/icons/ui/trending-up.svg)"></i><span class="profit-pct"></span></span>
+          <span class="promo-tags"></span>
         </header>
         <h2 class="event"></h2>
         <p class="sub"></p>
-        <span class="market-tag"><i class="ui" style="--icon: url(/icons/ui/layers.svg)"></i><span class="market-text"></span></span>
-        <div class="legs">
-          <div class="leg" data-i="0">
-            <div class="leg-head"><span class="book"></span><span class="pick-label">Aposta em</span></div>
-            <div class="odds-age"><i class="ui" style="--icon: url(/icons/ui/clock.svg)"></i><span class="odds-age-text"></span></div>
-            <div class="selection"></div>
-            <div class="odds-box"><span class="odds-label">Odd</span><span class="odds"></span><i class="ui trend"></i><span class="prob"></span></div>
-            <div class="eff"></div>
-            <div class="stake-row">
-              <span><i class="ui" style="--icon: url(/icons/ui/coins.svg)"></i>Apostar</span>
-              <strong class="stake money"></strong>
-            </div>
-            <div class="row-sub"><span>Retorno se ganhar</span><span class="leg-return money-soft"></span></div>
-            <div class="liq"><i class="ui" style="--icon: url(/icons/ui/droplets.svg)"></i><span class="liq-text"></span></div>
-            <a class="open" target="_blank" rel="noopener noreferrer"><span class="open-text"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a>
-          </div>
-          <div class="leg" data-i="1">
-            <div class="leg-head"><span class="book"></span><span class="pick-label">Aposta em</span></div>
-            <div class="odds-age"><i class="ui" style="--icon: url(/icons/ui/clock.svg)"></i><span class="odds-age-text"></span></div>
-            <div class="selection"></div>
-            <div class="odds-box"><span class="odds-label">Odd</span><span class="odds"></span><i class="ui trend"></i><span class="prob"></span></div>
-            <div class="eff"></div>
-            <div class="stake-row">
-              <span><i class="ui" style="--icon: url(/icons/ui/coins.svg)"></i>Apostar</span>
-              <strong class="stake money"></strong>
-            </div>
-            <div class="row-sub"><span>Retorno se ganhar</span><span class="leg-return money-soft"></span></div>
-            <div class="liq"><i class="ui" style="--icon: url(/icons/ui/droplets.svg)"></i><span class="liq-text"></span></div>
-            <a class="open" target="_blank" rel="noopener noreferrer"><span class="open-text"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a>
-          </div>
-          <div class="leg" data-i="2" hidden>
-            <div class="leg-head"><span class="book"></span><span class="pick-label">Aposta em</span></div>
-            <div class="odds-age"><i class="ui" style="--icon: url(/icons/ui/clock.svg)"></i><span class="odds-age-text"></span></div>
-            <div class="selection"></div>
-            <div class="odds-box"><span class="odds-label">Odd</span><span class="odds"></span><i class="ui trend"></i><span class="prob"></span></div>
-            <div class="eff"></div>
-            <div class="stake-row">
-              <span><i class="ui" style="--icon: url(/icons/ui/coins.svg)"></i>Apostar</span>
-              <strong class="stake money"></strong>
-            </div>
-            <div class="row-sub"><span>Retorno se ganhar</span><span class="leg-return money-soft"></span></div>
-            <div class="liq"><i class="ui" style="--icon: url(/icons/ui/droplets.svg)"></i><span class="liq-text"></span></div>
-            <a class="open" target="_blank" rel="noopener noreferrer"><span class="open-text"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a>
-          </div>
+        <p class="promo-validity"></p>
+        <p class="promo-market"></p>
+        <p class="promo-limit"><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span class="promo-limit-text"></span></p>
+        <div class="promo-pick">
+          <span class="promo-selection"></span>
+          <span class="promo-odds"><s class="promo-base"></s><strong class="promo-boosted"></strong></span>
         </div>
-        <div class="calc">
-          <span class="calc-bank"><i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i>Banca <strong class="bank-value money"></strong></span>
-          <div class="result">
-            <div class="kpi"><small>Retorno garantido</small><strong class="payout money"></strong></div>
-            <div class="kpi gain"><small><i class="ui" style="--icon: url(/icons/ui/hand-coins.svg)"></i>Lucro</small><strong class="gain-value"></strong></div>
+        <footer class="promo-foot">
+          <span class="promo-meta"></span>
+          <a class="promo-open" target="_blank" rel="noopener"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i>Abrir na casa</a>
+        </footer>
+      </article>
+    </template>
+    <template id="card-tpl">
+      <article class="card quote-card">
+        <header class="quote-heading">
+          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
+          <h2 class="event"></h2>
+          <div class="quote-rate"><small>Lucro teórico</small><strong class="profit-pct"></strong><span class="card-gain" title="Lucro com a banca atual"></span></div>
+          <p class="sub"></p>
+          <span class="market-tag"><span class="market-text"></span></span>
+          <span class="boost-tag" hidden><i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i><span class="boost-text"></span></span>
+        </header>
+        <table class="bet-lines" aria-label="Distribuição das apostas">
+          <thead><tr><th scope="col">Seleção / casa</th><th scope="col">Odd</th><th scope="col">Apostar</th></tr></thead>
+        </table>
+        <details class="card-detail">
+          <summary>Detalhes</summary>
+          <dl class="quote-totals">
+            <div><dt><i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i>Banca</dt><dd class="bank-value"></dd></div>
+            <div><dt><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Retorno</dt><dd class="payout"></dd></div>
+            <div><dt><i class="ui" style="--icon: url(/icons/ui/arrow-up.svg)"></i>Lucro calculado</dt><dd class="gain-value"></dd></div>
+          </dl>
+          <p class="exec-note"><span class="exec-text"></span></p>
+          <p class="cap-note" hidden><span class="cap-text"></span></p>
+          <button type="button" class="take"><i class="ui" style="--icon: url(/icons/ui/circle-check.svg)"></i><span class="take-text">Marcar como feita</span></button>
+          <small class="match-confidence"></small>
+          <ul class="quote-audit"></ul>
+          <div class="chart">
+            <div class="chart-head"><span>Soma das probabilidades</span><span class="chart-legend"></span></div>
+            <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none" aria-label="Histórico da margem"></svg>
           </div>
-          <p class="exec-note"><i class="ui" style="--icon: url(/icons/ui/droplets.svg)"></i><span class="exec-text"></span></p>
-          <p class="cap-note" hidden><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i><span class="cap-text"></span></p>
-        </div>
-        <div class="chart">
-          <div class="chart-head"><span><i class="ui" style="--icon: url(/icons/ui/chart-line.svg)"></i>Margem (soma das probabilidades)</span><span class="chart-legend"></span></div>
-          <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
-        </div>
-        <ul class="warnings"></ul>
+          <button type="button" class="wrong-pair">Informar pareamento incorreto</button>
+        </details>
         <footer>
-          <span class="age"><i class="ui" style="--icon: url(/icons/ui/clock.svg)"></i><span class="age-text"></span></span>
+          <ul class="warnings" tabindex="0" aria-label="Avisos"></ul>
+          <span class="age"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="age-text"></span></span>
           <div class="card-actions">
-            <button type="button" class="take"><i class="ui" style="--icon: url(/icons/ui/circle-check.svg)"></i><span class="take-text">Fiz esta</span></button>
-            <button type="button" class="wrong-pair" title="Os dois eventos não são o mesmo jogo: o bot deixa de pareá-los"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i><span>Par errado</span></button>
-            <button type="button" class="open-both"><i class="ui" style="--icon: url(/icons/ui/layers.svg)"></i><span class="open-both-text">Abrir as duas casas</span></button>
+            <button type="button" class="open-both"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i><span class="open-both-text">Abrir casas</span></button>
           </div>
         </footer>
       </article>
     </template>
 
     <template id="ev-tpl">
-      <article class="card ev-card">
-        <header>
-          <span class="game"><i class="gicon"></i><span class="glabel"></span></span>
-          <span class="when"><i class="ui"></i><span class="when-text"></span></span>
-          <span class="profit ev-badge"><i class="ui" style="--icon: url(/icons/ui/trending-up.svg)"></i><span class="ev-pct"></span><small>EV</small></span>
+      <article class="card quote-card ev-card">
+        <header class="quote-heading">
+          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="when"><i class="ui"></i><span class="when-text"></span></span></div>
+          <h2 class="event"></h2>
+          <div class="quote-rate"><small>EV estimado</small><strong class="ev-pct"></strong></div>
+          <p class="sub"></p>
+          <span class="market-tag"><span class="market-text"></span></span>
         </header>
-        <h2 class="event"></h2>
-        <p class="sub"></p>
-        <span class="market-tag"><i class="ui" style="--icon: url(/icons/ui/layers.svg)"></i><span class="market-text"></span></span>
-        <div class="ev-pick">
-          <div class="ev-pick-text">
-            <small>Seleção com valor</small>
-            <strong class="ev-selection"></strong>
-            <span class="ev-vs"></span>
-          </div>
-          <div class="odds-box ev-best"><span class="odds-label"></span><span class="odds"></span><span class="prob"></span></div>
+        <div class="value-pick">
+          <div><small>Seleção</small><strong class="ev-selection"></strong><span class="ev-vs"></span></div>
+          <div class="ev-best"><small class="odds-label"></small><strong class="odds"></strong><span class="prob"></span></div>
         </div>
-        <table class="ev-table">
+        <details class="card-detail">
+          <summary>Detalhes</summary>
+          <dl class="quote-totals">
+            <div><dt><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Odd justa</dt><dd class="fair-odds"></dd></div>
+            <div><dt><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Diferença</dt><dd class="disparity"></dd></div>
+            <div><dt><i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>EV por $ 100</dt><dd class="ev-money"></dd></div>
+          </dl>
+          <div class="comparison-scroll">
+          <table class="ev-table">
           <thead>
             <tr><th>Casa</th><th>Odd</th><th>Prob.</th><th>Margem</th><th><i class="ui" style="--icon: url(/icons/ui/flag.svg)"></i> Abertura</th><th></th></tr>
           </thead>
           <tbody></tbody>
         </table>
+          </div>
         <div class="chart">
           <div class="chart-head"><span><i class="ui" style="--icon: url(/icons/ui/chart-line.svg)"></i>Odd da seleção por casa</span><span class="chart-legend"></span></div>
           <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
         </div>
-        <div class="calc ev-kpis">
-          <div class="kpi"><small><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Odd justa</small><strong class="fair-odds"></strong></div>
-          <div class="kpi"><small><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Diferença</small><strong class="disparity"></strong></div>
-          <div class="kpi gain"><small><i class="ui" style="--icon: url(/icons/ui/hand-coins.svg)"></i>EV por $100</small><strong class="ev-money"></strong></div>
-        </div>
-        <ul class="warnings"></ul>
+        </details>
         <footer>
-          <span class="age"><i class="ui" style="--icon: url(/icons/ui/clock.svg)"></i><span class="age-text"></span></span>
-          <a class="open-both open-best" target="_blank" rel="noopener noreferrer"><span></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a>
+          <ul class="warnings" tabindex="0" aria-label="Avisos"></ul>
+          <span class="age"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="age-text"></span></span>
+          <a class="open-both open-best" target="_blank" rel="noopener noreferrer"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i><span></span></a>
         </footer>
       </article>
     </template>

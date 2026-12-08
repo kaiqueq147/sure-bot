@@ -138,6 +138,32 @@ test('arbitragem de 3 vias: melhor casa/empate/fora entre casas, com times inver
   three.stop();
 });
 
+test('3 vias: nunca duas pernas na mesma casa; lay da Polymarket como cobertura de 2 pernas', async () => {
+  const store = new OddsStore();
+  const engines = [new ArbitrageEngine(store, engineOpts, 'stake', 'polymarket')];
+  const three = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), engineOpts);
+  // Stake tem o melhor Arsenal e o melhor empate: só 2 casas, então o 3 vias com 3 pernas não sai
+  // (a Stake teria duas pernas).
+  store.upsert(quote({ key: 'stake:1', book: 'stake', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.9, oddsB: 2.4, oddsDraw: 4.2 }));
+  store.upsert(quote({
+    key: 'polymarket:1x2:1', book: 'polymarket', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.5, oddsB: 3.4, oddsDraw: 3.6,
+    // "Não Arsenal" a 1,62: Arsenal 2,9 na Stake + Não Arsenal → 1/2,9 + 1/1,62 = 0,962.
+    layA: 1.62, layB: 1.3, layDraw: 1.2,
+  }));
+  await flush();
+  three.evaluate();
+  const list = three.list();
+  assert.equal(list.filter((o) => o.legs.length === 3).length, 0);
+  const lay = list.find((o) => o.id.startsWith('lay:'))!;
+  assert.ok(lay, 'back na Stake + lay na Polymarket');
+  assert.deepEqual(lay.legs.map((l) => `${l.book}:${l.side}:${l.lay ? 'lay' : 'back'}@${l.odds}`), ['stake:A:back@2.9', 'polymarket:A:lay@1.62']);
+  assert.equal(lay.legs[1].selection, 'Não — Arsenal');
+  assert.ok(Math.abs(lay.margin - (1 / 2.9 + 1 / 1.62)) < 1e-9);
+  for (const o of list) assert.equal(new Set(o.legs.map((l) => l.book)).size, o.legs.length);
+  for (const e of engines) e.stop();
+  three.stop();
+});
+
 test('EV no 1X2: probabilidade justa das outras casas sem a margem das 3 seleções', () => {
   const store = new OddsStore();
   const q = [

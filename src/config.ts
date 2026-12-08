@@ -32,7 +32,19 @@ const dbPath =
     ? `${volume}/sure-bot.db`
     : configuredDb || "data/sure-bot.db";
 
+/** Produção: NODE_ENV=production ou rodando no Railway */
+const production = process.env.NODE_ENV === "production" || !!process.env.RAILWAY_ENVIRONMENT;
+/** Pasta dos dados persistentes (no Railway, o volume) */
+const dataDir = volume || "data";
+
+/**
+ * Navegador das fontes que precisam de uma página aberta (Stake, 99play, br365, fut365). No
+ * Windows, o Edge; no Linux (container do Railway), vazio = o Chromium do Playwright.
+ */
+const defaultBrowser = process.platform === "win32" ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : "";
+
 export const config = {
+  production,
   port: num("PORT", 3000),
   host: env("HOST", "0.0.0.0"),
   simulator: process.argv.includes("--simulator") || bool("SIMULATOR", false),
@@ -131,31 +143,41 @@ export const config = {
     commissionPct: num("CLOUDBET_COMMISSION_PCT", 0),
   },
 
+  golazo: {
+    enabled: bool("GOLAZO_ENABLED", true),
+    /** Exchange sobre a 4casters: a chave vai no header Authorization (nunca no frontend) */
+    apiBase: env("GOLAZO_API_BASE", "https://api.4casters.io"),
+    apiKey: env("GOLAZO_API_KEY"),
+    siteUrl: env("GOLAZO_SITE_URL", "https://golazo44.com"),
+    /** Esportes da 4casters (um por requisição, em rodízio) */
+    sports: list("GOLAZO_SPORTS", "soccer,basketball,fighting,tennis,esports,football"),
+    intervalMs: num("GOLAZO_INTERVAL_MS", 2_000),
+    staleMs: num("GOLAZO_STALE_MS", 90_000),
+    /** Comissão da exchange sobre o lucro, se houver */
+    commissionPct: num("GOLAZO_COMMISSION_PCT", 0),
+  },
+
   stake: {
     enabled: bool("STAKE_ENABLED", true),
     apiUrl: env("STAKE_API_URL", "https://stake.com/_api/graphql"),
+    /**
+     * browser = GraphQL pela aba da Stake no navegador das aumentadas (passa pelo anti-bot);
+     * graphql = fetch direto (só com STAKE_ACCESS_TOKEN de sessão válida); sportsbook = API
+     * pública sportsbook-api.stake.com (sem chave: ~4 consultas/hora)
+     */
+    feed: env("STAKE_FEED", "browser"),
+    /** Intervalo mínimo entre duas consultas pela aba (ms) */
+    browserGapMs: num("STAKE_BROWSER_GAP_MS", 400),
+    sportsbookKey: env("SPORTSBOOK_API_KEY"),
     siteUrl: env("STAKE_SITE_URL", "https://stake.com"),
     lang: env("STAKE_LANG", "en"),
     sports: list(
       "STAKE_SPORTS",
       "counter-strike,dota-2,league-of-legends,valorant,rainbow-six,overwatch,rocket-league,call-of-duty,starcraft-2,king-of-glory,arena-of-valor,mobile-legends",
     ),
-    /** Cliente curl-impersonate (TLS do Chrome): sem ele a Cloudflare barra o fetch do Node */
-    useTlsClient: bool("STAKE_USE_TLS_CLIENT", true),
     /** Uma requisição traz todos os jogos (ao vivo + pré-jogo); nunca abaixo de 1s */
     intervalMs: num("STAKE_INTERVAL_MS", 1_000),
-    /** Cookie completo ou só o valor do cf_clearance */
-    cookie: env("STAKE_COOKIE") || env("STAKE_CF_CLEARANCE"),
-    /** Arquivo com o cookie, relido a cada 403 (para trocar o cf_clearance sem reiniciar) */
-    cookieFile: env("STAKE_COOKIE_FILE"),
     accessToken: env("STAKE_ACCESS_TOKEN"),
-    /** FlareSolverr (ex.: http://localhost:8191/v1): gera cookies + User-Agent e renova num 403 */
-    flareSolverrUrl: env("STAKE_FLARESOLVERR_URL"),
-    userAgent: env(
-      "STAKE_USER_AGENT",
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    ),
-    usePlaywright: process.env.STAKE_USE_PLAYWRIGHT === "true",
     staleMs: num("STAKE_STALE_MS", 20_000),
     commissionPct: num("STAKE_COMMISSION_PCT", 0),
     /** Esportes tradicionais (slugs da Stake), em ciclo próprio; vazio desliga */
@@ -165,6 +187,87 @@ export const config = {
     /** Máximo de jogos de pré-jogo por esporte (páginas de 50) */
     tradPrematchMax: num("STAKE_TRAD_PREMATCH_MAX", 150),
     tradHorizonH: num("STAKE_TRAD_HORIZON_H", 48),
+  },
+
+  /**
+   * Odds aumentadas da Stake. A API exige o token do anti-bot (Kasada), calculado pelo navegador:
+   * o bot abre um navegador comum (Edge) com perfil próprio e consulta de dentro da página.
+   */
+  stakeBoosts: {
+    enabled: bool("STAKE_BOOSTS_ENABLED", true),
+    siteUrl: env("STAKE_BOOSTS_SITE_URL", "https://stake.com/pt"),
+    browserPath: env("STAKE_BOOSTS_BROWSER", defaultBrowser),
+    cdpPort: num("STAKE_BOOSTS_CDP_PORT", 9333),
+    profileDir: env("STAKE_BOOSTS_PROFILE_DIR", volume ? `${volume}/browser/stake-boosts` : ".browser/stake-boosts"),
+    startUrl: env("STAKE_BOOSTS_START_URL", "https://stake.com/pt/sports/home"),
+    /** Lista de promoções: muda poucas vezes por dia */
+    promoIntervalMs: num("STAKE_BOOSTS_PROMO_INTERVAL_MS", 10 * 60_000),
+    /** Odds dos jogos com promoção */
+    oddsIntervalMs: num("STAKE_BOOSTS_ODDS_INTERVAL_MS", 90_000),
+  },
+
+  /** Cotação do dólar para mostrar em R$ as apostas das casas brasileiras (99play, br365) */
+  fx: {
+    url: env("FX_USD_BRL_URL", "https://economia.awesomeapi.com.br/json/last/USD-BRL"),
+    /** Usado até a primeira cotação chegar (ou se a fonte cair) */
+    fallbackUsdBrl: num("FX_USD_BRL", 5.6),
+    intervalMs: num("FX_INTERVAL_MS", 30 * 60_000),
+  },
+
+  /** 99play.io (Altenar): aumentadas e Super Odds, lidas pelo mesmo navegador das aumentadas da Stake */
+  play99: {
+    enabled: bool("PLAY99_ENABLED", true),
+    siteUrl: env("PLAY99_SITE_URL", "https://99play.io"),
+    apiBase: env("PLAY99_API_BASE", "https://sb2frontend-altenar2.biahosted.com/api/widget/"),
+    integration: env("PLAY99_INTEGRATION", "24games1"),
+    countsUrl: env("PLAY99_COUNTS_URL", "https://sb2commongateway-altenar2.biahosted.com/api/BoostedBets/GetCountsByIntegration"),
+    /** Esportes da Altenar: 66 futebol, 67 basquete, 68 tênis, 84 MMA, 71 boxe, 75 fut. americano, 76 beisebol */
+    sports: list("PLAY99_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
+    superOddsSportId: num("PLAY99_SUPER_ODDS_SPORT_ID", 115),
+    intervalMs: num("PLAY99_INTERVAL_MS", 3 * 60_000),
+    maxDetails: num("PLAY99_MAX_DETAILS", 10),
+    commissionPct: num("PLAY99_COMMISSION_PCT", 0),
+  },
+
+  /** br365.io: a mesma plataforma (Altenar) do 99play, integração 24games2, mais a lista de promoções do site */
+  br365: {
+    enabled: bool("BR365_ENABLED", true),
+    siteUrl: env("BR365_SITE_URL", "https://br365.io"),
+    apiBase: env("BR365_API_BASE", "https://sb2frontend-altenar2.biahosted.com/api/widget/"),
+    integration: env("BR365_INTEGRATION", "24games2"),
+    countsUrl: env("BR365_COUNTS_URL", "https://sb2commongateway-altenar2.biahosted.com/api/BoostedBets/GetCountsByIntegration"),
+    promotionsPath: env("BR365_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games2"),
+    sports: list("BR365_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
+    superOddsSportId: num("BR365_SUPER_ODDS_SPORT_ID", 115),
+    intervalMs: num("BR365_INTERVAL_MS", 3 * 60_000),
+    maxDetails: num("BR365_MAX_DETAILS", 10),
+    commissionPct: num("BR365_COMMISSION_PCT", 0),
+  },
+
+  /** fut365.io (plataforma própria, atrás do Cloudflare): Super Odds da página inicial */
+  fut365: {
+    enabled: bool("FUT365_ENABLED", true),
+    siteUrl: env("FUT365_SITE_URL", "https://fut365.io"),
+    intervalMs: num("FUT365_INTERVAL_MS", 3 * 60_000),
+    commissionPct: num("FUT365_COMMISSION_PCT", 0),
+  },
+
+  /** Login do painel e painel de admin */
+  auth: {
+    /** Desligar só em uso local: sem login, o painel e a API ficam abertos para quem alcançar a porta */
+    enabled: bool("AUTH_ENABLED", true),
+    dbPath: env("AUTH_DB_PATH", `${dataDir}/auth.db`),
+    /** Segredo que assina as sessões; vazio = gerado e guardado no banco de usuários */
+    secret: env("AUTH_SECRET"),
+    sessionDays: num("AUTH_SESSION_DAYS", 7),
+    secureCookies: bool("AUTH_SECURE_COOKIES", production),
+    /** Primeiro administrador, criado quando não há nenhum usuário (sem senha: uma provisória vai para o log) */
+    adminEmail: env("ADMIN_EMAIL", "admin"),
+    adminPassword: env("ADMIN_PASSWORD"),
+    /** Redefine a senha do ADMIN_EMAIL para ADMIN_PASSWORD ao iniciar (recuperar acesso; desligue depois) */
+    adminForceReset: bool("ADMIN_FORCE_RESET", false),
+    maxFailures: num("AUTH_MAX_FAILURES", 8),
+    lockMs: num("AUTH_LOCK_MS", 15 * 60_000),
   },
 
   db: {

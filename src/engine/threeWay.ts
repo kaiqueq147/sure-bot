@@ -21,6 +21,21 @@ export function sideOf(outcome: Outcome, flip: boolean): 'A' | 'B' | 'D' {
   return (outcome === 'home') !== flip ? 'A' : 'B';
 }
 
+const pick = (side: 'A' | 'B' | 'D', a: number | null | undefined, b: number | null | undefined, d: number | null | undefined) =>
+  side === 'A' ? a : side === 'B' ? b : d;
+
+/** Odd de back de um resultado num quote 1X2 (null se faltar). */
+export function backOdds(q: Quote, outcome: Outcome, flip: boolean): number | null {
+  const o = pick(sideOf(outcome, flip), q.oddsA, q.oddsB, q.oddsDraw);
+  return valid(o) ? o : null;
+}
+
+/** Odd de lay ("Não" do resultado, Polymarket) num quote 1X2 (null se a casa não oferece). */
+export function layOdds(q: Quote, outcome: Outcome, flip: boolean): number | null {
+  const o = pick(sideOf(outcome, flip), q.layA, q.layB, q.layDraw);
+  return valid(o) ? o : null;
+}
+
 /** Odds 1X2 orientadas; null quando alguma das três falta ou é inválida. */
 export function orient(q: Quote, flip: boolean): Record<Outcome, number> | null {
   const home = flip ? q.oddsB : q.oddsA;

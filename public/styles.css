@@ -506,3 +506,19 @@ body.compact .ev-best { min-width: 180px; }
 .row-wrong .ui { width: 15px; height: 15px; }
 .blocked-box { margin-bottom: 16px; }
 .blocked-box button { padding: 4px 10px; font-size: 12px; }
+
+:where(button, a, input, select, summary):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+#hist-status {
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+}
+@media (pointer: coarse) {
+  .tab, .uni, .more, .caps summary, .health-btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

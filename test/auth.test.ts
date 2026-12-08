@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { AuthService, COOKIE, type AuthOptions } from '../src/auth/AuthService.js';
+import { hashPassword, parseCookies, signSession, verifyPassword, verifySession } from '../src/auth/crypto.js';
+import { startServer } from '../src/server.js';
+
+const OPTS: AuthOptions = {
+  dbPath: ':memory:',
+  secret: 'segredo-de-teste-com-tamanho-suficiente',
+  sessionDays: 7,
+  secureCookies: false,
+  adminEmail: 'Chefe@Exemplo.com',
+  adminPassword: 'senha-do-admin',
+  adminForceReset: false,
+  maxFailures: 3,
+  lockMs: 60_000,
+};
+
+test('senha: hash confere só com a senha certa', async () => {
+  const h = await hashPassword('correta-123');
+  assert.match(h, /^scrypt\$/);
+  assert.equal(await verifyPassword('correta-123', h), true);
+  assert.equal(await verifyPassword('errada-123', h), false);
+  assert.equal(await verifyPassword('x', 'lixo'), false);
+});
+
+test('sessão: assinatura rejeita token alterado, segredo errado e expirado', () => {
+  const now = Date.now();
+  const token = signSession({ uid: 7, v: 1, exp: now + 60_000 }, 's1');
+  assert.deepEqual(verifySession(token, 's1', now), { uid: 7, v: 1, exp: now + 60_000 });
+  assert.equal(verifySession(token, 's2', now), null);
+  assert.equal(verifySession(token, 's1', now + 120_000), null);
+  const [payload, sig] = token.split('.');
+  const forged = Buffer.from(JSON.stringify({ uid: 1, v: 1, exp: now + 60_000 })).toString('base64url');
+  assert.equal(verifySession(`${forged}.${sig}`, 's1', now), null);
+  assert.equal(verifySession(`${payload}.`, 's1', now), null);
+  assert.equal(verifySession('', 's1', now), null);
+});
+
+test('cookies: parse simples', () => {
+  assert.deepEqual(parseCookies('a=1; hs_session=abc.def; b=x%20y'), { a: '1', hs_session: 'abc.def', b: 'x y' });
+  assert.deepEqual(parseCookies(undefined), {});
+});
+
+test('bootstrap cria o primeiro admin e o login funciona (e-mail sem diferença de maiúsculas)', async () => {
+  const auth = await AuthService.create(OPTS);
+  try {
+    assert.equal(auth.store.count(), 1);
+    const r = await auth.login('  chefe@exemplo.COM ', 'senha-do-admin', '1.1.1.1');
+    assert.ok('user' in r);
+    assert.equal(r.user.role, 'admin');
+    const bad = await auth.login('chefe@exemplo.com', 'errada', '1.1.1.1');
+    assert.ok('error' in bad && bad.status === 401);
+    const unknown = await auth.login('ninguem', 'qualquer', '1.1.1.1');
+    assert.ok('error' in unknown && unknown.status === 401);
+    assert.equal(bad.error, unknown.error, 'mesma mensagem para senha errada e usuário inexistente');
+  } finally {
+    auth.close();
+  }
+});
+
+test('limite de tentativas bloqueia por e-mail e libera depois do prazo', async () => {
+  const auth = await AuthService.create(OPTS);
+  try {
+    const t0 = 1_000_000;
+    for (let i = 0; i < 3; i++) await auth.login('chefe@exemplo.com', 'errada', `10.0.0.${i}`, t0 + i);
+    const locked = await auth.login('chefe@exemplo.com', 'senha-do-admin', '10.0.0.9', t0 + 10);
+    assert.ok('error' in locked && locked.status === 429, 'senha certa também é recusada durante o bloqueio');
+    const later = await auth.login('chefe@exemplo.com', 'senha-do-admin', '10.0.0.9', t0 + 61_000);
+    assert.ok('user' in later);
+  } finally {
+    auth.close();
+  }
+});
+
+test('conta desativada não entra', async () => {
+  const auth = await AuthService.create(OPTS);
+  try {
+    const u = auth.store.create({ email: 'joao', name: 'João', role: 'user', passwordHash: await hashPassword('senha-joao') });
+    auth.store.update(u.id, { active: false });
+    const r = await auth.login('joao', 'senha-joao', '2.2.2.2');
+    assert.ok('error' in r && /desativada/.test(r.error));
+  } finally {
+    auth.close();
+  }
+});
+
+test('ADMIN_FORCE_RESET redefine a senha do admin ao iniciar', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auth-'));
+  const dbPath = path.join(dir, 'auth.db');
+  const a = await AuthService.create({ ...OPTS, dbPath });
+  a.close();
+  const b = await AuthService.create({ ...OPTS, dbPath, adminPassword: 'nova-senha-123', adminForceReset: true });
+  try {
+    assert.ok('user' in (await b.login('chefe@exemplo.com', 'nova-senha-123', '3.3.3.3')));
+    assert.ok('error' in (await b.login('chefe@exemplo.com', 'senha-do-admin', '3.3.3.3')));
+  } finally {
+    b.close();
+  }
+});
+
+// ---------------------------------------------------------------- servidor HTTP
+
+async function withServer(fn: (base: string, auth: AuthService) => Promise<void>) {
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  for (const f of ['index.html', 'login.html', 'admin.html']) writeFileSync(path.join(pub, f), `<!doctype html><title>${f}</title>`);
+  const auth = await AuthService.create(OPTS);
+  const server = startServer({ port: 0, host: '127.0.0.1', publicDir: pub, auth, api: { ping: () => ({ pong: true }) }, snapshot: () => ({}) });
+  await server.listening;
+  try {
+    await fn(`http://127.0.0.1:${server.port()}`, auth);
+  } finally {
+    await server.close();
+    auth.close();
+  }
+}
+
+const post = (url: string, body: unknown, cookie = '', extra: Record<string, string> = {}) =>
+  fetch(url, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', cookie, ...extra }, body: JSON.stringify(body) });
+
+async function loginCookie(base: string, email: string, password: string): Promise<string> {
+  const res = await post(`${base}/auth/login`, { email, password });
+  assert.equal(res.status, 200);
+  const set = res.headers.get('set-cookie') ?? '';
+  assert.match(set, /HttpOnly/);
+  assert.match(set, /SameSite=Lax/);
+  return set.split(';')[0];
+}
+
+test('servidor: sem login, página vai para /login e API dá 401', async () => {
+  await withServer(async (base) => {
+    const page = await fetch(`${base}/`, { redirect: 'manual' });
+    assert.equal(page.status, 302);
+    assert.equal(page.headers.get('location'), '/login');
+    const admin = await fetch(`${base}/admin`, { redirect: 'manual' });
+    assert.equal(admin.headers.get('location'), '/login?next=%2Fadmin');
+    assert.equal((await fetch(`${base}/api/ping`)).status, 401);
+    assert.equal((await fetch(`${base}/login`)).status, 200);
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+  });
+});
+
+test('servidor: login abre o painel; usuário comum não vê o admin; logout derruba', async () => {
+  await withServer(async (base, auth) => {
+    const adminCookie = await loginCookie(base, 'chefe@exemplo.com', 'senha-do-admin');
+    assert.equal((await fetch(`${base}/`, { headers: { cookie: adminCookie }, redirect: 'manual' })).status, 200);
+    assert.deepEqual(await (await fetch(`${base}/api/ping`, { headers: { cookie: adminCookie } })).json(), { pong: true });
+
+    // admin cria um usuário comum pela API
+    const created = await post(`${base}/api/admin/users`, { email: 'Maria', name: 'Maria', password: 'senha-maria', role: 'user' }, adminCookie);
+    assert.equal(created.status, 201);
+    const maria = (await created.json()) as { id: number; email: string };
+    assert.equal(maria.email, 'maria');
+    assert.equal('passwordHash' in maria, false);
+
+    const userCookie = await loginCookie(base, 'maria', 'senha-maria');
+    assert.equal((await fetch(`${base}/api/admin/users`, { headers: { cookie: userCookie } })).status, 403);
+    assert.equal((await fetch(`${base}/admin`, { headers: { cookie: userCookie }, redirect: 'manual' })).headers.get('location'), '/');
+    const meRes = await fetch(`${base}/api/me`, { headers: { cookie: userCookie } });
+    assert.deepEqual(await meRes.json(), { id: maria.id, email: 'maria', name: 'Maria', role: 'user' });
+
+    // revogar as sessões derruba o cookie antigo na hora
+    assert.equal((await post(`${base}/api/admin/users/${maria.id}/revoke`, {}, adminCookie)).status, 200);
+    assert.equal((await fetch(`${base}/api/me`, { headers: { cookie: userCookie } })).status, 401);
+
+    // logout limpa o cookie
+    const out = await post(`${base}/auth/logout`, {}, adminCookie);
+    assert.match(out.headers.get('set-cookie') ?? '', new RegExp(`${COOKIE}=;.*Max-Age=0`));
+    assert.ok(auth.store.recentLogins().some((e) => e.ok && e.email === 'maria'));
+  });
+});
+
+test('servidor: protege o último admin, a própria conta e pedidos de outra origem', async () => {
+  await withServer(async (base, auth) => {
+    const cookie = await loginCookie(base, 'chefe@exemplo.com', 'senha-do-admin');
+    const meId = auth.store.list()[0].id;
+    const selfDemote = await fetch(`${base}/api/admin/users/${meId}`, { method: 'PATCH', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ role: 'user' }) });
+    assert.equal(selfDemote.status, 400);
+    const selfDelete = await fetch(`${base}/api/admin/users/${meId}`, { method: 'DELETE', headers: { 'content-type': 'application/json', cookie } });
+    assert.equal(selfDelete.status, 400);
+
+    const csrf = await post(`${base}/api/admin/users`, { email: 'x', password: 'senha-xxxxx' }, cookie, { origin: 'https://site-malicioso.com' });
+    assert.equal(csrf.status, 403);
+    const form = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=a&password=b' });
+    assert.equal(form.status, 415);
+
+    const shortPw = await post(`${base}/api/admin/users`, { email: 'curta', password: '123' }, cookie);
+    assert.equal(shortPw.status, 400);
+    const dup = await post(`${base}/api/admin/users`, { email: 'CHEFE@exemplo.com', password: 'senha-xxxxx' }, cookie);
+    assert.equal(dup.status, 409);
+
+    // troca a própria senha: a sessão atual continua (cookie novo), a senha antiga deixa de valer
+    const change = await post(`${base}/api/me/password`, { current: 'senha-do-admin', next: 'outra-senha-1' }, cookie);
+    assert.equal(change.status, 200);
+    const fresh = (change.headers.get('set-cookie') ?? '').split(';')[0];
+    assert.equal((await fetch(`${base}/api/me`, { headers: { cookie: fresh } })).status, 200);
+    assert.equal((await fetch(`${base}/api/me`, { headers: { cookie } })).status, 401);
+    assert.equal((await post(`${base}/auth/login`, { email: 'chefe@exemplo.com', password: 'senha-do-admin' })).status, 401);
+  });
+});
