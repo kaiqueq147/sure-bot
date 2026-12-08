@@ -956,7 +956,10 @@ function renderCard(entry, prev) {
       oddsBox.classList.add(dir);
       $('.trend', box).style.setProperty('--icon', uiIcon(`arrow-${dir}`));
     }
-    $('.selection', box).textContent = leg.selection || (leg.side === 'D' ? 'Empate' : '');
+    const selText = leg.selection || (leg.side === 'D' ? 'Empate' : '');
+    $('.selection', box).textContent = selText;
+    // Nome longo é cortado (caixa de tamanho fixo): o inteiro fica no title.
+    $('.selection', box).title = selText;
     const link = $('.book-link', box);
     link.href = leg.url;
     link.setAttribute('aria-label', `Abrir ${leg.selection} em ${BOOK_LABEL[leg.book] ?? leg.book}`);

@@ -1238,8 +1238,14 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
 .feed .quote-card .boost-tag:not([hidden]) { min-height: 42px; box-sizing: border-box; align-items: center; }
-.feed .quote-card > .bet-lines { flex: 1 0 auto; grid-auto-rows: 1fr; align-content: stretch; }
-.feed .quote-card > .card-detail { flex: none; }
+/* Caixas das casas com altura fixa (cabem casa + seleção + odd + uma linha de aviso), sem esticar:
+   tudo na mesma posição em todos os cards. A sobra do card fica abaixo, empurrando "Detalhes" para o pé. */
+.feed .quote-card > .bet-lines { flex: none; grid-auto-rows: 116px; align-content: start; }
+.feed .quote-card > .bet-lines > tbody { height: 116px; box-sizing: border-box; overflow: hidden; justify-content: flex-start; }
+.feed .quote-card > .bet-lines .selection { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed .quote-card > .bet-lines tbody tr:first-child > th { min-width: 0; }
+.feed .quote-card > .bet-lines .line-status td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed .quote-card > .card-detail { flex: none; margin-top: auto; }
 .feed .quote-card > footer { margin-top: 0; }
 /* Celular (uma coluna): não há vizinho para desalinhar; cada card fica com a altura do conteúdo. */
 @media (max-width: 760px) {
