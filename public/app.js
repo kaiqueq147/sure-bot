@@ -1019,13 +1019,17 @@ function renderLegAges(entry, now = Date.now()) {
     const frozen = !entry.closed && leg.frozenMs != null;
     const age = $('.odds-age', box);
     age.classList.toggle('stale', stale || frozen);
-    age.title = `Último dado da casa há ${fmtAge(seen)} · odd igual há ${fmtAge(now - changedAt)}`;
+    const detail = `Último dado da casa há ${fmtAge(seen)} · odd igual há ${fmtAge(now - changedAt)}`;
+    age.title = frozen
+      ? `Odd parada há ${fmtAge(now - changedAt)} com o jogo ao vivo: pode estar congelada. ${detail}`
+      : stale ? `Dado velho. ${detail}` : detail;
     if ($('.card-detail', entry.el).open)
       $('.audit-age', $('.quote-audit', entry.el).children[i]).textContent = age.title;
+    // Texto curto (selo no canto da caixa); a explicação completa fica no title.
     $('.odds-age-text', age).textContent = frozen
-      ? `Odd parada há ${fmtAge(now - changedAt)}: pode estar congelada`
+      ? `parada ${fmtAge(now - changedAt)}`
       : stale
-        ? `Dado velho: há ${fmtAge(seen)}`
+        ? `há ${fmtAge(seen)}`
         : `dado há ${fmtAge(seen)} · odd há ${fmtAge(now - changedAt)}`;
   });
 }
@@ -1058,7 +1062,7 @@ function renderCalc(entry) {
     if (leg.maxStake != null) {
       const low = stake > leg.maxStake;
       liq.hidden = !low;
-      $('.liq-text', liq).textContent = low ? `Liquidez insuficiente: ${fmtMoney(leg.maxStake)}` : '';
+      $('.liq-text', liq).textContent = low ? `máx ${fmtMoney(leg.maxStake)}` : '';
       liq.title = low ? `Liquidez insuficiente: o livro aceita até ${fmtMoney(leg.maxStake)}` : '';
       $('.audit-liquidity', audit).textContent = `Liquidez no livro: ${fmtMoney(leg.maxStake)}`;
     } else {

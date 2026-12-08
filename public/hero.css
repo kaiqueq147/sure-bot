@@ -1241,28 +1241,42 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
 .feed .quote-card .boost-tag:not([hidden]) { min-height: 42px; box-sizing: border-box; align-items: center; }
 /* Caixas das casas com altura fixa (cabem casa + seleção + odd + uma linha de aviso), sem esticar:
    tudo na mesma posição em todos os cards. A sobra do card fica abaixo, empurrando "Detalhes" para o pé. */
-.feed .quote-card > .bet-lines { flex: none; grid-auto-rows: 120px; align-content: start; }
-.feed .quote-card > .bet-lines > tbody { height: 120px; box-sizing: border-box; overflow: hidden; justify-content: flex-start; }
+.feed .quote-card > .bet-lines { flex: none; grid-auto-rows: 122px; align-content: start; }
+.feed .quote-card > .bet-lines > tbody { height: 122px; box-sizing: border-box; overflow: hidden; justify-content: flex-start; }
 .feed .quote-card > .bet-lines .selection { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .feed .quote-card > .bet-lines tbody tr:first-child > th { min-width: 0; }
-.feed .quote-card > .bet-lines .line-status td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* "Dado velho" e "Liquidez insuficiente" na mesma linha (separados por ·), para caber na altura fixa */
-.feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) { display: inline; }
-.feed .quote-card > .bet-lines .line-status td > .odds-age:not(.stale) { display: none; }
-.feed .quote-card > .bet-lines .line-status td > .odds-age.stale ~ .liq:not([hidden])::before { content: " · "; color: var(--muted); }
+/* Avisos da casa ("dado velho", "odd parada", "liquidez") como selos numa faixa reservada no pé da
+   caixa: posição fixa, nunca empurram nem cobrem o conteúdo. Texto completo no title. */
+.feed .quote-card > .bet-lines > tbody { position: relative; }
+.feed .quote-card > .bet-lines .line-status { position: absolute; left: 12px; right: 12px; bottom: 8px; }
+.feed .quote-card > .bet-lines .line-status td { display: flex; justify-content: flex-start; gap: 4px; padding: 0; overflow: hidden; }
+.feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) { display: none; }
+.feed .quote-card > .bet-lines .line-status td > :is(.odds-age.stale, .liq:not([hidden])) {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 20px; padding: 0 7px;
+  border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: help;
+  color: #ffd98a; background: rgba(255, 184, 77, .12); border: 1px solid rgba(255, 184, 77, .35);
+}
+.feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) > span { overflow: hidden; text-overflow: ellipsis; }
+.feed .quote-card > .bet-lines .line-status td > :is(.odds-age.stale, .liq:not([hidden]))::before {
+  content: ""; flex: none; width: 11px; height: 11px; background: currentColor;
+  -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
+}
+.feed .quote-card > .bet-lines .line-status .odds-age { --ico: url(/icons/ui/clock.svg); }
+.feed .quote-card > .bet-lines .line-status .liq { --ico: url(/icons/ui/triangle-alert.svg); color: #ffb3ba; background: rgba(255, 93, 108, .12); border-color: rgba(255, 93, 108, .35); }
+.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) .line-status { left: 9px; right: 9px; bottom: 7px; }
 .feed .quote-card > .card-detail { flex: none; margin-top: auto; }
 /* 1X2 (três casas lado a lado): coluna estreita, odd e valor em linhas separadas; altura fixa maior,
    igual em todos os cards de três casas. */
-.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { grid-auto-rows: 132px; }
-.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) > tbody { height: 132px; }
+.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { grid-auto-rows: 136px; }
+.feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) > tbody { height: 136px; }
 .feed .quote-card > footer { margin-top: 0; }
 /* Celular (uma coluna): não há vizinho para desalinhar; cada card fica com a altura do conteúdo. */
 @media (max-width: 760px) {
   .feed { grid-auto-rows: auto; }
   .feed .quote-card > .bet-lines { flex: none; grid-auto-rows: auto; }
   /* 1X2 no celular: as três casas empilham em largura cheia; odd e valor voltam à mesma linha */
-  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { grid-auto-rows: 120px; }
-  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) > tbody { height: 120px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { grid-auto-rows: 122px; }
+  .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) > tbody { height: 122px; }
   .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) tbody tr:first-child > td { flex: 0 1 auto; }
   .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) tbody tr:first-child > td:last-child { margin-left: auto; text-align: right; }
   .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) { gap: 10px; }
