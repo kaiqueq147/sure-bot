@@ -27,6 +27,9 @@
         <button type="button" class="tab active" data-tab="arb">
           <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Arbitragem<span class="count" id="arb-count">0</span>
         </button>
+        <button type="button" class="tab" data-tab="live">
+          <i class="ui" style="--icon: url(/icons/ui/radio.svg)"></i>Ao vivo<span class="count" id="live-count">0</span>
+        </button>
         <button type="button" class="tab" data-tab="boost">
           <i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i>Aumentadas<span class="count" id="boost-count">0</span>
         </button>
@@ -64,6 +67,9 @@
       <span class="side-nav-title">Painel</span>
       <button type="button" class="tab" data-tab="arb">
         <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span class="tab-label">Arbitragem</span><span class="count tab-rail-count" data-for="arb">0</span>
+      </button>
+      <button type="button" class="tab" data-tab="live">
+        <i class="ui" style="--icon: url(/icons/ui/radio.svg)"></i><span class="tab-label">Ao vivo</span><span class="count tab-rail-count" data-for="live">0</span>
       </button>
       <button type="button" class="tab" data-tab="boost">
         <i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i><span class="tab-label">Aumentadas</span><span class="count tab-rail-count" data-for="boost">0</span>
@@ -114,21 +120,6 @@
         <i class="ui uni-icon" style="--icon: url(/icons/soccer.svg)"></i>
         <span class="uni-text"><strong>Esportes</strong></span>
         <span class="count" id="sports-count">0</span>
-      </button>
-    </nav>
-    <nav class="universe phase live-only" id="phase" aria-label="Momento do jogo">
-      <button type="button" class="uni" data-phase="pre">
-        <i class="ui uni-icon" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>
-        <span class="uni-text"><strong>Pré-jogo</strong></span>
-        <span class="count" id="pre-count">0</span>
-      </button>
-      <button type="button" class="uni" data-phase="live">
-        <i class="ui uni-icon" style="--icon: url(/icons/ui/radio.svg)"></i>
-        <span class="uni-text"><strong>Ao vivo</strong></span>
-        <span class="count" id="live-count">0</span>
-      </button>
-      <button type="button" class="uni" data-phase="all">
-        <span class="uni-text"><strong>Todos</strong></span>
       </button>
     </nav>
         <details class="sport-picker" id="sport-picker">
@@ -331,7 +322,7 @@
     <template id="card-tpl">
       <article class="card quote-card">
         <header class="quote-heading">
-          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="live-badge" hidden><i></i>Ao vivo</span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
+          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
           <h2 class="event"></h2>
           <div class="quote-rate"><small>Lucro teórico</small><strong class="profit-pct"></strong><span class="card-gain" title="Lucro com a banca atual"></span></div>
           <p class="sub"></p>

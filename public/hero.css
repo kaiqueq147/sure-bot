@@ -1337,29 +1337,9 @@ body.compact .detail-pop-body :is(.ev-table, .chart, .sub, .calc) { display: rev
   .user-menu summary span { display: none; }
 }
 
-/* Arbitragem: pré-jogo × ao vivo (só na aba Arbitragem) */
-body:not([data-subtab='arb']) #phase { display: none !important; }
-#phase .uni[data-phase='pre'] { --c: #55a6ff; }
-#phase .uni[data-phase='live'] { --c: #ff5d6c; }
-#phase .uni[data-phase='all'] { --c: #94a3b8; }
-#phase .uni[data-phase='live'] .uni-icon { color: #ff7b87; }
-#phase .uni[data-phase='live'][aria-pressed='true'] .count { background: #ff5d6c; color: #fff; }
-.live-badge {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px;
-  font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
-  color: #ffb3ba; background: rgba(255, 93, 108, .14); border: 1px solid rgba(255, 93, 108, .4);
-}
-.live-badge[hidden] { display: none; }
-.live-badge i { width: 6px; height: 6px; border-radius: 50%; background: #ff5d6c; animation: live-pulse 1.4s ease-in-out infinite; }
-@keyframes live-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .live-badge i { animation: none; } }
-/* Celular: pré-jogo/ao vivo numa linha própria, abaixo de eSports/Esportes + Modalidade */
-@media (max-width: 760px) {
-  body[data-subtab='arb'] .rail-scope { flex-wrap: wrap; }
-  #phase { order: 3; flex: 1 1 100%; }
-  #phase .uni { gap: 6px; }
-  #phase .uni[data-phase='all'] { flex: 0 0 auto; }
-}
+/* Aba "Ao vivo": ícone e contador em vermelho */
+.tab[data-tab='live'] .ui { color: #ff7b87; }
+.tab[data-tab='live'] .count:not(:empty) { background: rgba(255, 93, 108, .22); color: #ffc2c8; }
 
 /* Fontes (status e saúde das casas): só administradores */
 body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !important; }

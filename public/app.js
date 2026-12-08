@@ -104,8 +104,6 @@ const state = {
   /** Teto para a maior odd entre as casas na aba EV (0 = sem limite) */
   maxTopOdds: Number(localStorage.getItem('maxTopOdds') ?? 0),
   onlyPrematch: false,
-  /** Aba Arbitragem: pre (pré-jogo) | live (ao vivo) | all */
-  phase: ['pre', 'live', 'all'].includes(localStorage.getItem('phase')) ? localStorage.getItem('phase') : 'pre',
   sound: localStorage.getItem('sound') === '1',
   /** Idade das odds das pernas: chave do quote → [visto em, preço mudou em] */
   ages: {},
@@ -116,19 +114,19 @@ const state = {
 };
 
 /** O que a tela mostra agora: arb | ev | hist. */
-const view = () => (state.tab === 'boost' ? 'arb' : state.tab);
+const view = () => (state.tab === 'boost' || state.tab === 'live' ? 'arb' : state.tab);
 /** Abas fora do fluxo de cards de arbitragem/EV (sem ordenação, limite de página e filtros do topo). */
 const isPanelTab = (v) => v === 'hist' || v === 'promo';
 /** Sure com odd aumentada (vai para a aba "Aumentadas", não para "Arbitragem"). */
 const isBoostOpp = (opp) => !!opp.boost;
-/** A aba atual de arbitragem mostra este sure? (Arbitragem = normais; Aumentadas = com boost) */
-const inArbTab = (opp) => isBoostOpp(opp) === (state.tab === 'boost');
+/** Jogo já começou (mesmo critério do motor de EV: horário de início no passado). */
+function isLiveOpp(opp, now = Date.now()) {
+  return !!opp.startTime && opp.startTime <= now;
+}
+/** A aba atual de arbitragem mostra este sure? Arbitragem = pré-jogo; Ao vivo = jogo já começou; Aumentadas = com boost. (Arbitragem = normais; Aumentadas = com boost) */
+const inArbTab = (opp) => (isBoostOpp(opp) ? state.tab === 'boost' : state.tab === (isLiveOpp(opp) ? 'live' : 'arb'));
 /** O item pertence à categoria escolhida (eSports ou esportes)? */
 const inCategory = (game) => isSport(game) === (state.universe === 'sports');
-/** Jogo já começou (mesmo critério do motor de EV: horário de início no passado). */
-const isLiveOpp = (opp, now = Date.now()) => !!opp.startTime && opp.startTime <= now;
-/** Pré-jogo × ao vivo: só na aba Arbitragem (as aumentadas aparecem todas juntas). */
-const inPhase = (opp) => state.tab !== 'arb' || state.phase === 'all' || isLiveOpp(opp) === (state.phase === 'live');
 /** Na aba Aumentadas não há eSports x Esportes: todas as aumentadas aparecem juntas. */
 const inArbCategory = (game) => state.tab === 'boost' || inCategory(game);
 
@@ -141,7 +139,7 @@ function savedUniverse() {
 function savedTab() {
   const t = localStorage.getItem('tab');
   if (t === 'sports') return localStorage.getItem('sportsView') === 'ev' ? 'ev' : 'arb';
-  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' ? t : 'arb';
+  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' || t === 'live' ? t : 'arb';
 }
 /** Cards por "página" de cada lista. */
 const PAGE = 60;
@@ -1322,9 +1320,8 @@ function setTab(tab) {
   document.body.dataset.tab = v;
   document.body.dataset.subtab = tab;
   document.body.dataset.universe = state.universe;
-  $('#panel-title').textContent = { arb: 'Arbitragens', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico' }[tab];
+  $('#panel-title').textContent = { arb: 'Arbitragens', live: 'Arbitragens ao vivo', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico' }[tab];
   for (const b of document.querySelectorAll('#universe .uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
-  for (const b of document.querySelectorAll('#phase .uni')) b.setAttribute('aria-pressed', String(b.dataset.phase === state.phase));
   $('#tab-arb').hidden = v !== 'arb';
   $('#tab-ev').hidden = v !== 'ev';
   $('#tab-hist').hidden = v !== 'hist';
@@ -1409,9 +1406,7 @@ function passesFilter(opp, matchGame = true) {
 
 function applyFilter(entry) {
   entry.live = isLiveOpp(entry.opp);
-  $('.live-badge', entry.el).hidden = !entry.live;
-  entry.el.classList.toggle('is-live', entry.live);
-  entry.el.hidden = !(inArbTab(entry.opp) && inArbCategory(entry.opp.game) && inPhase(entry.opp) && passesFilter(entry.opp) && matchesSearch(entry.opp));
+  entry.el.hidden = !(inArbTab(entry.opp) && inArbCategory(entry.opp.game) && passesFilter(entry.opp) && matchesSearch(entry.opp));
 }
 
 /** Contadores e estados vazios: um por quadro (chegam dezenas de mensagens por segundo). */
@@ -1426,21 +1421,14 @@ function updateEmpty() {
 }
 
 function renderCounts() {
-  const n = { arb: [0, 0], boost: [0, 0], ev: [0, 0] }; // [eSports, esportes]
-  const phases = { pre: 0, live: 0 }; // arbitragens da categoria atual por momento do jogo
+  const n = { arb: [0, 0], live: [0, 0], boost: [0, 0], ev: [0, 0] }; // [eSports, esportes]
   const now = Date.now();
   let arbShown = 0;
   for (const e of state.opps.values()) {
     if (!e.el.hidden) arbShown++;
     if (e.closed || !passesFilter(e.opp, inArbCategory(e.opp.game)) || !matchesSearch(e.opp)) continue;
-    const boost = isBoostOpp(e.opp);
-    if (!boost && inCategory(e.opp.game)) phases[isLiveOpp(e.opp, now) ? 'live' : 'pre']++;
-    // Na Arbitragem, os contadores de categoria seguem o momento escolhido (pré-jogo/ao vivo).
-    if (!boost && state.phase !== 'all' && isLiveOpp(e.opp, now) !== (state.phase === 'live')) continue;
-    n[boost ? 'boost' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
+    n[isBoostOpp(e.opp) ? 'boost' : isLiveOpp(e.opp, now) ? 'live' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
   }
-  $('#pre-count').textContent = phases.pre;
-  $('#live-count').textContent = phases.live;
   let evShown = 0;
   for (const e of state.ev.values()) {
     if (!e.el.hidden) evShown++;
@@ -1450,6 +1438,7 @@ function renderCounts() {
   $('#ev-empty').hidden = evShown > 0;
   const u = state.universe === 'sports' ? 1 : 0;
   $('#arb-count').textContent = n.arb[u];
+  $('#live-count').textContent = n.live[u];
   $('#ev-count').textContent = n.ev[u];
   const nBoost = n.boost[0] + n.boost[1];
   $('#boost-count').textContent = nBoost;
@@ -1459,13 +1448,14 @@ function renderCounts() {
   for (const el of document.querySelectorAll('.tab-rail-count')) {
     const k = el.dataset.for;
     if (k === 'arb') el.textContent = n.arb[u];
+    else if (k === 'live') el.textContent = n.live[u];
     else if (k === 'boost') el.textContent = nBoost;
     else if (k === 'promo') el.textContent = nPromo;
     else if (k === 'ev') el.textContent = n.ev[u];
   }
   const kind = view();
   if (!isPanelTab(kind)) {
-    const nk = state.tab === 'boost' ? n.boost : n[kind];
+    const nk = state.tab === 'boost' ? n.boost : state.tab === 'live' ? n.live : n[kind];
     $('#esports-count').textContent = nk[0];
     $('#sports-count').textContent = nk[1];
     const count = state.tab === 'boost' ? nBoost : nk[u];
@@ -1476,7 +1466,7 @@ function renderCounts() {
     const empty = kind === 'arb' ? $('#empty') : $('#ev-empty');
     const filtered = changed > 0 || state.game !== 'all' || state.search.length > 0;
     $('p', empty).textContent = filtered ? 'Nenhum resultado para os filtros atuais' :
-      state.tab === 'boost' ? 'Nenhum sure com aumentada no momento' : kind === 'arb' ? 'Nenhuma arbitragem no momento' : 'Nenhuma aposta de valor no momento';
+      state.tab === 'boost' ? 'Nenhum sure com aumentada no momento' : state.tab === 'live' ? 'Nenhuma arbitragem ao vivo no momento' : kind === 'arb' ? 'Nenhuma arbitragem no momento' : 'Nenhuma aposta de valor no momento';
     $('small', empty).hidden = filtered;
     $('.reset-filters', empty).hidden = !filtered;
   }
@@ -2064,13 +2054,6 @@ function initControls() {
     state.universe = uni.dataset.universe;
     localStorage.setItem('universe', state.universe);
     setTab(state.tab === 'hist' ? 'arb' : state.tab);
-  });
-  $('#phase').addEventListener('click', (e) => {
-    const btn = e.target.closest('.uni');
-    if (!btn || btn.dataset.phase === state.phase) return;
-    state.phase = btn.dataset.phase;
-    localStorage.setItem('phase', state.phase);
-    setTab(state.tab);
   });
   for (const more of document.querySelectorAll('.more')) {
     more.addEventListener('click', () => {
