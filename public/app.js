@@ -1395,10 +1395,20 @@ function matchesSearch(item) {
   return state.search.every(term => text.includes(term));
 }
 
+/**
+ * Dá lucro de verdade com a banca atual? O % teórico pode ser positivo e o lucro calculado negativo
+ * (livro raso, limite da casa ou aposta máxima): esses cards não aparecem.
+ */
+function profitable(opp) {
+  if (!(state.bankroll > 0)) return opp.profitPct > 0;
+  return planCapped(opp, state.bankroll).profit > 0.005;
+}
+
 function passesFilter(opp, matchGame = true) {
   return (
     !offerExpired(opp.boost?.endsAt) &&
     opp.profitPct >= state.minProfit &&
+    profitable(opp) &&
     (!matchGame || state.game === 'all' || opp.game === state.game) &&
     (!state.onlyConfirmed || opp.status === 'confirmed')
   );

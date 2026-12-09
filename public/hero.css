@@ -116,7 +116,8 @@ button, summary, input[type='checkbox'] { accent-color: var(--accent); }
 .caps-body { background: #142748; }
 #bankroll { width: 98px; }
 
-.feed { grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); }
+/* auto-fill: as colunas vazias continuam na grade, então um card sozinho mantém a largura padrão */
+.feed { grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr)); }
 .feed > .card:has(.legs.three) { grid-column: 1 / -1; }
 .card { padding: 16px; border-left: 3px solid var(--g, var(--border)); }
 .card header, .card footer, .card .leg-head { flex-wrap: wrap; }
