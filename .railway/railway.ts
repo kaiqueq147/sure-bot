@@ -7,7 +7,8 @@ import { defineRailway, github, project, service, volume } from "railway/iac";
  */
 export default defineRailway(() => {
   // Usuários (auth.db), histórico (sure-bot.db) e o perfil do navegador das casas.
-  const data = volume("hero-sures-data");
+  // Holanda (Amsterdã): a Betby (Bingo em Casa, Duel) bloqueia os EUA; a Cloudbet bloqueia a Holanda.
+  const data = volume("hero-sures-data", { region: "europe-west4-drams3a", sizeMB: 5000 });
 
   const heroSures = service("hero-sures", {
     source: github("kaiqueq147/hero-sures", { branch: "main", checkSuites: false }),
@@ -21,7 +22,7 @@ export default defineRailway(() => {
     },
     // Uma réplica só: odds em memória e SQLite/perfil do navegador num volume (que monta em uma
     // instância). Para crescer, aumente CPU/RAM, não o número de réplicas.
-    replicas: { sfo: 1 },
+    replicas: { "europe-west4-drams3a": 1 },
     volumeMounts: { "/data": data },
   });
 
