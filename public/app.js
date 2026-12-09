@@ -6,6 +6,7 @@ const BOOKS = {
   golazo: { label: 'Golazo', color: '#16a34a' },
   stake: { label: 'Stake', color: '#1475e1' },
   stake_boost: { label: 'Stake (aumentadas)', color: '#f5b400' },
+  bingoemcasa_boost: { label: 'Bingo em Casa (aumentadas)', color: '#f2793d' },
   play99: { label: '99play', color: '#e11d74' },
   br365: { label: 'BR365', color: '#0ea5a4' },
   fut365: { label: 'fut365', color: '#84cc16' },
@@ -1920,7 +1921,7 @@ function alertPromo(p) {
 }
 
 /** Casas que aparecem na escolha de alertas. */
-const ALERT_BOOK_IDS = Object.keys(BOOKS).filter((b) => b !== 'simulator' && b !== 'stake_boost');
+const ALERT_BOOK_IDS = Object.keys(BOOKS).filter((b) => b !== 'simulator' && !b.endsWith('_boost'));
 function bindAlertBooks() {
   const box = $('#alert-books');
   const save = () => {
@@ -2039,7 +2040,7 @@ function renderBlocked(items) {
 }
 
 function renderCaps() {
-  const books = Object.keys(BOOKS).filter((b) => b !== 'simulator' && b !== 'stake_boost');
+  const books = Object.keys(BOOKS).filter((b) => b !== 'simulator' && !b.endsWith('_boost'));
   const count = () => ($('#caps-count').textContent = Object.keys(state.bookCaps).length || '');
   $('#caps-grid').replaceChildren(
     ...books.flatMap((book) => {

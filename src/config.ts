@@ -120,6 +120,18 @@ export const config = {
     lang: env("BINGOEMCASA_LANG", "en"),
     liveIntervalMs: num("BINGOEMCASA_LIVE_INTERVAL_MS", 1_000),
     prematchIntervalMs: num("BINGOEMCASA_PREMATCH_INTERVAL_MS", 3_000),
+    /**
+     * Aumentadas: só aparecem com a conta logada (o feed público não traz). Lidas da aba da casa no
+     * navegador do bot; até o login, a fonte só avisa no painel de fontes.
+     */
+    /** Widget de promoções da Betby (público): "Múltipla do dia" com multiplicador */
+    promoApi: env("BINGOEMCASA_PROMO_API", "https://api-j-c7818b61-624.sptpub.com/api/v1"),
+    promoLang: env("BINGOEMCASA_PROMO_LANG", "pt-BR"),
+    promoIntervalMs: num("BINGOEMCASA_PROMO_INTERVAL_MS", 3 * 60_000),
+    boostsEnabled: bool("BINGOEMCASA_BOOSTS_ENABLED", true),
+    boostsIntervalMs: num("BINGOEMCASA_BOOSTS_INTERVAL_MS", 3 * 60_000),
+    /** Respostas do widget guardadas para ajustar o leitor das aumentadas */
+    boostsSamplesDir: env("BINGOEMCASA_BOOSTS_SAMPLES_DIR", `${dataDir}/samples/bingoemcasa-boosts`),
     commissionPct: num("BINGOEMCASA_COMMISSION_PCT", 0),
   },
 

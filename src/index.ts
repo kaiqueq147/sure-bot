@@ -25,6 +25,7 @@ import { StakeSource } from './sources/stake.js';
 import { StakePageTransport } from './sources/stakeBrowser.js';
 import { StakeBoostSource, type BoostOffer } from './sources/stakeBoosts.js';
 import { Play99BoostSource } from './sources/play99Boosts.js';
+import { BetbyBoostSource } from './sources/betbyBoosts.js';
 import { Fut365BoostSource } from './sources/fut365Boosts.js';
 import { ChuteSource } from './sources/chute.js';
 import { OddsTurboSource } from './sources/oddsturbo.js';
@@ -62,7 +63,8 @@ if (config.simulator) {
     books.push('duel');
   }
   if (config.bingoemcasa.enabled) {
-    sources.push(new BetbySource(store, config.bingoemcasa));
+    // Múltiplas do dia do widget da Betby (públicas) na aba de promoções.
+    sources.push(new BetbySource(store, { ...config.bingoemcasa, onPromos: (list) => setPromos('bingoemcasa', list) }));
     books.push('bingoemcasa');
   }
   if (config.cloudbet.enabled) {
@@ -181,7 +183,7 @@ const stakeListing = (o: BoostOffer): PromoListing => ({
   url: o.url,
   updatedAt: o.updatedAt,
 });
-const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled || !!chute || !!oddsturbo);
+const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled || !!chute || !!oddsturbo || (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled));
 if (boostEnabled) {
   const boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
@@ -189,7 +191,7 @@ if (boostEnabled) {
     commissionPct,
     match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
     siteUrl: config.stakeBoosts.siteUrl,
-    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000),
+    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000, config.bingoemcasa.boostsIntervalMs * 2 + 60_000),
   });
   arbSources.push(boostEngine);
   if (config.stakeBoosts.enabled) {
@@ -221,6 +223,24 @@ if (boostEnabled) {
     fut365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'fut365'));
     fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
     sources.push(fut365);
+  }
+  if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled) {
+    const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
+    const bc = config.bingoemcasa;
+    const bingoBoosts = new BetbyBoostSource({
+      book: 'bingoemcasa',
+      siteUrl: bc.siteUrl,
+      sportsPath: bc.sportsPath,
+      intervalMs: bc.boostsIntervalMs,
+      samplesDir: bc.boostsSamplesDir,
+      browserPath,
+      cdpPort,
+      profileDir,
+      startUrl: `${bc.siteUrl}${bc.sportsPath}`,
+    });
+    bingoBoosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'bingoemcasa_boost'));
+    bingoBoosts.on('listings', (list: PromoListing[]) => setPromos('bingoemcasa_boost', list));
+    sources.push(bingoBoosts);
   }
   if (chute) {
     chute.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'chute'));

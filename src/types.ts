@@ -304,7 +304,7 @@ export interface ValueBet {
 }
 
 export interface SourceStatus {
-  book: BookId | 'simulator' | 'stake_boost';
+  book: BookId | 'simulator' | 'stake_boost' | 'bingoemcasa_boost';
   state: 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected' | 'error';
   quotes: number;
   lastMessageAt?: number;

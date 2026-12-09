@@ -4,9 +4,10 @@ import { detectGame } from '../matching/normalize.js';
 import { Ewma } from '../core/Health.js';
 import { derivedQuoteFields, isHalfLine, isMapNumber, marketKey, sameMarket, WINNER } from '../core/markets.js';
 import { isSport } from '../core/sports.js';
+import { parseBetbyCombos, type BetbyWidget, type BetbyWidgetLeg, type ResolvedLeg } from './betbyCombos.js';
 import { BROWSER_UA, describeHttpError } from './httpError.js';
 import { NetStats } from './netStats.js';
-import type { BookId, Game, MarketSpec, Quote, Source, SourceStatus } from '../types.js';
+import type { BookId, Game, MarketSpec, PromoListing, Quote, Source, SourceStatus } from '../types.js';
 
 /**
  * Casas que usam o sportsbook white-label da Betby (ex: Duel.com).
@@ -82,6 +83,14 @@ export interface BetbyOptions {
   lang: string;
   liveIntervalMs: number;
   prematchIntervalMs: number;
+  /**
+   * API do widget de promoções da Betby (ex.: `https://api-j-…sptpub.com/api/v1`): com ela, a fonte
+   * também lê a "Múltipla do dia" (pública, sem login) e entrega em `onPromos`.
+   */
+  promoApi?: string;
+  promoLang?: string;
+  promoIntervalMs?: number;
+  onPromos?: (list: PromoListing[]) => void;
 }
 
 /** sport_id da Betby -> modalidade */
@@ -356,6 +365,48 @@ export class BetbySource implements Source {
     this.stopped = false;
     this.state = 'connecting';
     for (const feed of this.feeds) void this.runFeed(feed);
+    if (this.opts.promoApi && this.opts.onPromos) void this.runPromos();
+  }
+
+  /** Múltiplas do dia: o widget muda pouco; as odds das pernas vêm do feed em memória. */
+  private async runPromos(): Promise<void> {
+    const url = `${this.opts.promoApi}/promo/widget/${this.opts.brandId}/${this.opts.promoLang ?? 'pt-BR'}`;
+    const sportsUrl = `${this.opts.siteUrl}${this.opts.sportsPath ?? '/sports'}`;
+    // Espera o primeiro snapshot do pré-jogo (as pernas são resolvidas por ele).
+    while (!this.stopped && this.feeds[1].version === undefined) await sleep(2_000);
+    let failures = 0;
+    while (!this.stopped) {
+      try {
+        const widget = await this.get<BetbyWidget>(url);
+        const list = parseBetbyCombos(widget, (leg) => this.resolveLeg(leg), this.opts.book, sportsUrl);
+        this.opts.onPromos!(list);
+        failures = 0;
+      } catch (err) {
+        failures++;
+        if (failures === 1 || failures % 10 === 0) this.log.warn(`widget de promoções falhou (${failures}x)`, err);
+      }
+      await sleep(failures ? backoffDelay(failures - 1, 30_000, 10 * 60_000) : (this.opts.promoIntervalMs ?? 3 * 60_000));
+    }
+  }
+
+  /** Odd atual de uma seleção do widget, pelo feed (ao vivo antes do pré-jogo). */
+  private resolveLeg(leg: BetbyWidgetLeg): ResolvedLeg | null {
+    const ev = this.feeds[0].events.get(leg.event_id) ?? this.feeds[1].events.get(leg.event_id);
+    const desc = ev?.desc;
+    const outcome = ev?.markets?.[leg.market_id]?.[leg.specifier ?? '']?.[leg.outcome_id];
+    const odds = Number(outcome?.k);
+    if (!desc || desc.competitors?.length !== 2 || !outcome || outcome.b === 1 || !(odds > 1)) return null;
+    const game = this.gameOf(ev!) ?? undefined;
+    const base = game ? this.baseQuote(leg.event_id, ev!, game) : undefined;
+    return {
+      odds,
+      home: desc.competitors[0].name,
+      away: desc.competitors[1].name,
+      startTime: desc.scheduled * 1000,
+      game,
+      league: this.tournaments.get(desc.tournament)?.name,
+      url: base?.url ?? `${this.opts.siteUrl}${this.opts.sportsPath ?? '/sports'}`,
+    };
   }
 
   stop(): void {
