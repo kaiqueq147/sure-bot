@@ -1,5 +1,11 @@
 import { createLogger, sleep } from "../core/logger.js";
-import type { StakePageResponse } from "./stakeBrowser.js";
+
+/** Resposta crua de uma consulta à Stake (status, corpo e Retry-After). */
+export interface StakePageResponse {
+  status: number;
+  text: string;
+  retryAfter?: string | null;
+}
 
 /**
  * Consultas GraphQL da Stake por HTTP puro, sem navegador.

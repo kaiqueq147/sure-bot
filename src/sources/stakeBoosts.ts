@@ -1,16 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { BookId, Game, Source, SourceStatus } from '../types.js';
-import { cdpUp, connectBrowser, pageFor, type Browser, type Page } from './cdpBrowser.js';
 import { STAKE_SPORTS, STAKE_TRAD_SPORTS, type StakeTransport } from './stake.js';
 
 /*
  * Odds aumentadas da Stake ("Turbinadas", promoções ENHANCED_PRICE).
  *
- * A API da Stake é protegida pelo Kasada. No modo padrão (`STAKE_BOOSTS_FEED=http`) as consultas
- * saem por HTTP puro com fingerprint de navegador (impit), sem abrir navegador e sem login — a
- * lista de promoções é pública. No modo `browser`, abre um navegador (Edge) com perfil próprio e
- * faz as MESMAS consultas de dentro da página. Nenhum dos modos clica em nada.
+ * A API da Stake é protegida pelo Kasada. As consultas saem por HTTP puro com fingerprint de
+ * navegador (impit), sem abrir navegador e sem login — a lista de promoções é pública. Nada é
+ * clicado.
  */
 
 // ------------------------------------------------------------------ dados da API
@@ -251,19 +249,14 @@ const FIXTURE_QUERY = `query BoostFixture($id: String!) {
 
 export interface StakeBoostOptions {
   siteUrl: string;
-  /** Endpoint do GraphQL das aumentadas (modo HTTP) */
+  /** Endpoint do GraphQL das aumentadas */
   apiUrl: string;
-  /** Executável do navegador (padrão: Edge) */
-  browserPath: string;
-  cdpPort: number;
-  profileDir: string;
-  startUrl: string;
   /** Lista de promoções (muda pouco) */
   promoIntervalMs: number;
   /** Odds dos jogos com promoção */
   oddsIntervalMs: number;
-  /** Transporte HTTP puro (impit); sem ele, usa a aba do navegador */
-  transport?: StakeTransport;
+  /** Transporte HTTP puro (impit): passa pelo Kasada sem navegador */
+  transport: StakeTransport;
 }
 
 class KasadaBlockedError extends Error {}
@@ -274,8 +267,6 @@ class KasadaBlockedError extends Error {}
 export class StakeBoostSource extends EventEmitter implements Source {
   readonly name = 'stake_boost';
   private stopped = true;
-  private browser?: Browser;
-  private page?: Page;
   private state: SourceStatus['state'] = 'idle';
   private detail?: string;
   private lastOkAt?: number;
@@ -310,54 +301,15 @@ export class StakeBoostSource extends EventEmitter implements Source {
     void this.loop();
   }
 
-  /** Só desconecta: o navegador continua aberto e é reaproveitado no próximo início. */
   async stop(): Promise<void> {
     this.stopped = true;
-    try {
-      await this.browser?.close();
-    } catch {
-      /* já desconectado */
-    }
-    this.browser = undefined;
-    this.page = undefined;
   }
 
-  /** Abre o navegador (se ainda não estiver aberto nessa porta) e conecta por CDP. */
-  private async connect(): Promise<void> {
-    if (!(await cdpUp(this.opts.cdpPort))) this.detail = 'abrindo o navegador…';
-    this.browser = await connectBrowser(this.opts, (err) => this.log.warn(`não abriu o navegador (${this.opts.browserPath})`, err));
-    this.browser.on('disconnected', () => {
-      this.browser = undefined;
-      this.page = undefined;
-    });
-    this.page = await pageFor(this.browser, /stake\.com/, this.opts.startUrl);
-    // O script do Kasada precisa rodar antes da primeira consulta.
-    await sleep(5_000);
-  }
-
-  /** Conversa com a API (HTTP puro via impit ou, sem transporte, pela aba da página). */
+  /** Conversa com a API da Stake por HTTP puro (impit). */
   private async gql<T>(operationName: string, query: string, variables: Record<string, unknown>): Promise<T> {
-    let status: number;
-    let text: string;
-    if (this.opts.transport) {
-      const r = await this.opts.transport.post({ operationName, query, variables });
-      status = r.status;
-      text = r.text;
-    } else {
-      const r = (await this.page.evaluate(
-        async ({ operationName, query, variables }: { operationName: string; query: string; variables: Record<string, unknown> }) => {
-          const res = await fetch('/_api/v1/graphql', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-language': 'br', 'x-operation-name': operationName, 'x-operation-type': 'query' },
-            body: JSON.stringify({ query, variables, operationName }),
-          });
-          return { status: res.status, text: await res.text() };
-        },
-        { operationName, query, variables },
-      )) as { status: number; text: string };
-      status = r.status;
-      text = r.text;
-    }
+    const r = await this.opts.transport.post({ operationName, query, variables });
+    const status = r.status;
+    const text = r.text;
     if (status === 403 || status === 429) throw new KasadaBlockedError(`Stake recusou a consulta (HTTP ${status})`);
     if (status !== 200) throw new Error(status ? `HTTP ${status}` : text);
     const body = JSON.parse(text) as { data?: T; errors?: Array<{ message: string }> };
@@ -399,7 +351,6 @@ export class StakeBoostSource extends EventEmitter implements Source {
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
-        if (!this.opts.transport && (!this.browser || !this.page || this.page.isClosed())) await this.connect();
         if (startedAt - this.promosAt >= this.opts.promoIntervalMs) await this.refreshPromos();
         await this.refreshFixtures();
         this.offers = buildOffers(this.promos, this.fixtures, this.claimed, this.opts.siteUrl);
@@ -417,11 +368,7 @@ export class StakeBoostSource extends EventEmitter implements Source {
         this.detail = (err as Error).message;
         if (failures === 1 || failures % 10 === 0) this.log.warn(`falhou (${failures}x)`, err);
         // Recusa do anti-bot: renova a sessão (token do Kasada) antes de tentar de novo.
-        if (blocked) {
-          if (this.opts.transport) await this.opts.transport.reset();
-          else await this.page?.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-        }
-        if (!blocked && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;
+        if (blocked) await this.opts.transport.reset();
         await sleep(Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
       }
     }

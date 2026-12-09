@@ -3,7 +3,7 @@ import { backoffDelay, createLogger, sleep } from "../core/logger.js";
 import { Ewma } from "../core/Health.js";
 import { describeHttpError } from "./httpError.js";
 import { NetStats } from "./netStats.js";
-import type { StakePageResponse } from "./stakeBrowser.js";
+import type { StakePageResponse } from "./stakeHttp.js";
 import { hotEvents } from "../core/hotEvents.js";
 import {
   derivedQuoteFields,
@@ -92,7 +92,7 @@ export interface StakeOptions {
   tradPrematchMax?: number;
   /** Só pré-jogo que começa dentro desta janela (horas) */
   tradHorizonH?: number;
-  /** Consultas pela aba/HTTP da Stake (passa pelo anti-bot); sem ele, fetch direto */
+  /** Consultas por HTTP com fingerprint (impit) que passam pelo anti-bot; sem ele, fetch direto */
   transport?: StakeTransport;
 }
 
@@ -537,7 +537,7 @@ export class StakeSource implements Source {
     return data;
   }
 
-  /** Mesma consulta, feita pela aba da Stake no navegador. Numa recusa recarrega a aba e pausa 1 min. */
+  /** Mesma consulta por HTTP com fingerprint (impit). Numa recusa renova a sessão e pausa 1 min. */
   private async requestViaPage<T>(body: { query: string; operationName: string }): Promise<T> {
     const t = this.opts.transport!;
     const r = await t.post(body);
@@ -545,7 +545,7 @@ export class StakeSource implements Source {
     if (r.status === 403 || r.status === 429) {
       const retry = Number(r.retryAfter);
       this.pausedUntil = Math.max(this.pausedUntil, Date.now() + (retry > 0 ? retry * 1000 : 60_000));
-      this.detail = `Stake recusou a consulta pelo navegador (HTTP ${r.status}) · pausa até ${new Date(this.pausedUntil).toLocaleTimeString("pt-BR")}`;
+      this.detail = `Stake recusou a consulta (HTTP ${r.status}) · pausa até ${new Date(this.pausedUntil).toLocaleTimeString("pt-BR")}`;
       this.state = "degraded";
       void t.reset();
       throw new StakeBlockedError(this.detail);

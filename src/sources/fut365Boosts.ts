@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { Game, PromoListing, Source, SourceStatus } from '../types.js';
-import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
 import type { HttpClient } from './impit.js';
 import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
@@ -261,14 +260,14 @@ export function fut365Offers(boosts: Fut365Boost[], events: Fut365Event[], listi
   return offers;
 }
 
-export interface Fut365Options extends CdpBrowserOptions {
+export interface Fut365Options {
   siteUrl: string;
   intervalMs: number;
   /**
-   * browser = pela aba no navegador do bot; http = por HTTP puro com fingerprint (impit), sem
-   * navegador. A página inicial (com as Super Odds) responde direto; a API de eventos pode recusar.
+   * HTTP puro com fingerprint (impit), sem navegador. A página inicial (com as Super Odds)
+   * responde direto; a API de eventos pode recusar.
    */
-  http?: HttpClient;
+  http: HttpClient;
 }
 
 class ChallengeError extends Error {}
@@ -277,8 +276,6 @@ class ChallengeError extends Error {}
 export class Fut365BoostSource extends EventEmitter implements Source {
   readonly name = 'fut365';
   private stopped = true;
-  private browser?: Browser;
-  private page?: Page;
   private state: SourceStatus['state'] = 'idle';
   private detail?: string;
   private lastOkAt?: number;
@@ -304,47 +301,16 @@ export class Fut365BoostSource extends EventEmitter implements Source {
 
   async stop(): Promise<void> {
     this.stopped = true;
-    try {
-      await this.browser?.close();
-    } catch {
-      /* já desconectado */
-    }
-    this.browser = undefined;
-    this.page = undefined;
   }
 
-  private async connect(): Promise<void> {
-    this.browser = await connectBrowser(this.opts, (err) => this.log.warn(`não abriu o navegador (${this.opts.browserPath})`, err));
-    this.browser.on('disconnected', () => {
-      this.browser = undefined;
-      this.page = undefined;
-    });
-    this.page = await pageFor(this.browser, /fut365\.io/, `${this.opts.siteUrl}/`);
-    await sleep(5_000);
-  }
-
-  private get direct(): boolean {
-    return !!this.opts.http;
-  }
-
-  /** GET pela própria aba (mesma origem e cookies) ou, no modo direto, do próprio servidor. */
+  /** GET por HTTP puro com fingerprint (impit). */
   private async get(path: string): Promise<{ status: number; text: string }> {
-    if (this.direct) {
-      const r = await this.opts.http!.get(new URL(path, this.opts.siteUrl).href, {
-        accept: path.startsWith('/api/') ? 'application/json' : 'text/html',
-        'cache-control': 'no-cache',
-      });
-      this.net.record(r.status);
-      return { status: r.status, text: r.text };
-    }
-    return (await this.page.evaluate(async (u: string) => {
-      try {
-        const res = await fetch(u, { headers: { 'cache-control': 'no-cache' } });
-        return { status: res.status, text: await res.text() };
-      } catch (e) {
-        return { status: 0, text: String(e) };
-      }
-    }, path)) as { status: number; text: string };
+    const r = await this.opts.http.get(new URL(path, this.opts.siteUrl).href, {
+      accept: path.startsWith('/api/') ? 'application/json' : 'text/html',
+      'cache-control': 'no-cache',
+    });
+    this.net.record(r.status);
+    return { status: r.status, text: r.text };
   }
 
   private async scan(): Promise<void> {
@@ -362,10 +328,7 @@ export class Fut365BoostSource extends EventEmitter implements Source {
       await sleep(500);
       const r = await this.get(`/api/esportes/eventos?lista=favoritos&ids=${ids.join(',')}`);
       if (r.status === 200) events = (JSON.parse(r.text) as { events?: Fut365Event[] }).events ?? [];
-      else {
-        this.eventsBlocked = r.status;
-        if (!this.direct) this.log.warn(`eventos das Super Odds: HTTP ${r.status}`);
-      }
+      else this.eventsBlocked = r.status;
     }
     const offers = fut365Offers(boosts, events, listings, this.opts.siteUrl, now);
     this.listings = listings;
@@ -381,7 +344,6 @@ export class Fut365BoostSource extends EventEmitter implements Source {
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
-        if (!this.direct && (!this.browser || !this.page || this.page.isClosed())) await this.connect();
         await this.scan();
         failures = 0;
         this.lastOkAt = Date.now();
@@ -392,19 +354,11 @@ export class Fut365BoostSource extends EventEmitter implements Source {
         const challenge = err instanceof ChallengeError;
         this.state = challenge || failures >= 2 ? 'error' : 'degraded';
         this.detail = challenge
-          ? this.direct
-            ? 'a casa recusou a consulta; renove o fingerprint e, se persistir, use HTTP_PROXY_URL'
-            : 'Cloudflare pediu verificação: passe por ela na aba da fut365 no Edge do bot'
+          ? 'a casa recusou a consulta; renove o fingerprint e, se persistir, use HTTP_PROXY_URL'
           : (err as Error).message;
-        if (this.direct) {
-          if (challenge) await this.opts.http!.reset();
-          await sleep(challenge ? 30 * 60_000 : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
-          continue;
-        }
         if (failures === 1 || failures % 10 === 0) this.log.warn(`falhou (${failures}x)`, err);
-        if (challenge) await this.page?.goto(`${this.opts.siteUrl}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
-        if (!challenge && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;
-        await sleep(challenge ? 60_000 : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
+        if (challenge) await this.opts.http.reset();
+        await sleep(challenge ? 30 * 60_000 : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
       }
     }
   }

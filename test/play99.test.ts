@@ -183,7 +183,6 @@ test('br365 sem navegador: widget recusado (403) não impede a lista de promoç�
   const src = new Play99BoostSource({
     book: 'br365', siteUrl: base, apiBase: `${base}/api/widget/`, countsUrl: `${base}/counts`, promotionsPath: '/promos',
     integration: '24games2', sports: [66], superOddsSportId: 0, intervalMs: 60_000, maxDetails: 0, http: new HttpClient({ browser: '' }),
-    browserPath: 'nao-usado', cdpPort: 1, profileDir: 'nao-usado', startUrl: base,
   });
   const listings = new Promise<Array<{ id: string; odds: number }>>((r) => src.once('listings', r));
   src.start();

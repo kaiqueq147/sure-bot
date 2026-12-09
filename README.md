@@ -17,8 +17,8 @@ stake sugerida e links diretos. Há um motor de arbitragem por par de casas.
 └───────────────────────────────┘  │   │ odds em mem. │    │ aliases + Leven-  │    │ 1/o1 + 1/o2 < 1  │
 ┌───────────────────────────────┐  │   │ TTL/staleness│    │ shtein + tokens + │    │ taxas, confirma- │
 │ Thunderpick                   │  │   │ disponibili- │    │ siglas + horário  │    │ ção, fechamento  │
-│  Playwright (perfil persist.) │──┘   │ dade por casa│    │ (só quando o con- │    └────────┬─────────┘
-│   intercepta GET /api/matches │      └──────────────┘    │ junto de mercados │             │ eventos
+│  HTTP + fingerprint (impit)   │──┘   │ dade por casa│    │ (só quando o con- │    └────────┬─────────┘
+│   POST /api/matches           │      └──────────────┘    │ junto de mercados │             │ eventos
 │   + SignalR /ws/websockets    │  │                       │ muda)             │             ▼
 └───────────────────────────────┘  │                       └───────────────────┘    ┌──────────────────┐
 ┌───────────────────────────────┐  │
@@ -39,7 +39,7 @@ stake sugerida e links diretos. Há um motor de arbitragem por par de casas.
 | WebSocket com reconexão, heartbeat e watchdog | `src/core/ReconnectingWebSocket.ts` |
 | Estado das odds + staleness | `src/core/OddsStore.ts` |
 | Polymarket (Gamma + CLOB WS) | `src/sources/polymarket.ts` |
-| Thunderpick (Playwright + parser) | `src/sources/thunderpick.ts`, `src/sources/thunderpickExtract.ts` |
+| Thunderpick (HTTP impit + parser) | `src/sources/thunderpick.ts`, `src/sources/thunderpickExtract.ts` |
 | Duel e outras casas com Betby | `src/sources/betby.ts` |
 | Cloudbet | `src/sources/cloudbet.ts` |
 | Stake | `src/sources/stake.ts` |
@@ -61,23 +61,13 @@ arbitragens piscarem várias vezes por segundo. A liquidez exibida é o total do
 oficial (`fee = shares × feeRate × p × (1−p)`, com `feeRate` lido de cada mercado, hoje 0.05 em
 eSports) já é descontada da odd usada no cálculo.
 
-**Thunderpick.** Não há API pública. O Chromium headless recebe **403 do Cloudflare**, então a
-fonte abre um **navegador visível** com perfil persistente, que passa pelo desafio como qualquer
-usuário. Dentro dele são interceptados:
-
-- `POST https://thunderpick.io/api/matches` → snapshot completo (`data.upcoming` / `data.live`). Os `GET /api/matches?matchesIds=…` são partidas avulsas;
-- `wss://thunderpick.io/ws/websockets` (SignalR) → deltas de mercado em tempo real por `eventId` e `marketsHidden` (mercado suspenso).
-
-O snapshot é renovado a cada `THUNDERPICK_REFRESH_MS` sem recarregar a página. A fonte guarda as
-chamadas que trouxeram partidas (método, corpo e `content-type`) e as repete com `fetch` dentro da
-própria aba, com os cookies dela. Recarregar derrubava o WebSocket interno a cada ciclo. A página só
-é recarregada quando esse fetch falha ou a cada `THUNDERPICK_RELOAD_MS` (30 min).
-
-Não há técnicas de evasão (stealth, spoofing de TLS/fingerprint ou rotação de headers). Se o
-desafio aparecer, a fonte fica em estado `degraded` e espera até 5 minutos para ele ser resolvido
-na janela. Por padrão (`THUNDERPICK_OFFSCREEN=true`) a janela é aberta fora da área visível da
-tela, então não aparece nem atrapalha. Se um desafio interativo aparecer, rode uma vez com
-`THUNDERPICK_OFFSCREEN=false`, resolva na janela e o perfil persistente guarda a sessão.
+**Thunderpick.** Não há API pública e `fetch`/`curl` comuns levam **403 do Cloudflare** pelo
+fingerprint TLS/HTTP2. O padrão (`THUNDERPICK_MODE=http`) faz `POST https://thunderpick.io/api/matches`
+com os `THUNDERPICK_GAME_IDS` pelo transporte `impit` (imita um Chrome real): o Cloudflare só desafia
+o HTML, a API responde 200 sem navegador e sem login. A resposta traz o snapshot completo
+(`data.upcoming` / `data.live`). O ciclo repete a cada `THUNDERPICK_POLL_INTERVAL_MS` com backoff em
+caso de recusa (renovando o fingerprint). Se o IP do servidor for barrado por região/ASN, defina
+`HTTP_PROXY_URL`. `THUNDERPICK_MODE=poll` faz GET periódico em `THUNDERPICK_API_URL` (API/proxy próprio).
 
 **Duel.** O sportsbook da Duel é o white-label da **Betby** (`sptpub.com`). Ele consome um feed JSON
 público e versionado, que funciona direto do Node, sem navegador e sem Cloudflare:
@@ -94,9 +84,9 @@ vivo a cada 1s (payload pequeno) e todos os jogos a cada 3s. Mercados `<esporte>
 `.map_handicap` (`handicap=<linha da casa>`), `.total_maps` (`total=<linha>`) e `.map_winner`
 (`map=<n>`). Odds sem confirmação do feed por `CLOUDBET_STALE_MS` são descartadas.
 
-**Stake (aumentadas).** O padrão é `STAKE_BOOSTS_FEED=http`: a lista de promoções ENHANCED_PRICE é pública e sai pelo mesmo transporte `impit` (sem navegador, **sem login**). `STAKE_BOOSTS_FEED=browser` volta a usar a aba do navegador. Sem login, só o marcador "já usei" fica vazio; a lista e as odds funcionam igual. `HTTP_PROXY_URL` também vale aqui.
+**Stake (aumentadas).** A lista de promoções ENHANCED_PRICE é pública e sai pelo transporte `impit` (sem navegador, **sem login**). A lista e as odds funcionam sem login. `HTTP_PROXY_URL` também vale aqui.
 
-**Stake.** O padrão agora é `STAKE_FEED=http`: o bot consulta o GraphQL da Stake por HTTP puro, **sem abrir navegador**. Como `fetch`/`curl` levam 403 "ip-blocked" (o WAF da Cloudflare/Kasada barra pelo fingerprint TLS/HTTP2), o transporte usa o [`impit`](https://github.com/apify/impit) para imitar o fingerprint de um navegador real (TLS/JA3, HTTP2, cabeçalhos). Se o IP do servidor for bloqueado por região/ASN, defina `HTTP_PROXY_URL` com um proxy residencial/móvel. Alternativas: `STAKE_FEED=sportsbook` usa a [Sportsbook API oficial](https://sportsbook-api.stake.com/) (sem chave: ~4 consultas/h; com `SPORTSBOOK_API_KEY`: mais torneios); `STAKE_FEED=browser` usa a aba do navegador das aumentadas; `STAKE_FEED=graphql` faz fetch direto (precisa de `STAKE_ACCESS_TOKEN`). As cotações vencidas deixam de participar do cálculo de arbitragem.
+**Stake.** O padrão agora é `STAKE_FEED=http`: o bot consulta o GraphQL da Stake por HTTP puro, **sem abrir navegador**. Como `fetch`/`curl` levam 403 "ip-blocked" (o WAF da Cloudflare/Kasada barra pelo fingerprint TLS/HTTP2), o transporte usa o [`impit`](https://github.com/apify/impit) para imitar o fingerprint de um navegador real (TLS/JA3, HTTP2, cabeçalhos). Se o IP do servidor for bloqueado por região/ASN, defina `HTTP_PROXY_URL` com um proxy residencial/móvel. Alternativas: `STAKE_FEED=sportsbook` usa a [Sportsbook API oficial](https://sportsbook-api.stake.com/) (sem chave: ~4 consultas/h; com `SPORTSBOOK_API_KEY`: mais torneios); `STAKE_FEED=graphql` faz fetch direto (precisa de `STAKE_ACCESS_TOKEN`). As cotações vencidas deixam de participar do cálculo de arbitragem.
 
 Os mercados seguem os IDs do Sportradar: **186 = Winner** (outcome `4` = casa, `5` = fora; `b: 1` = bloqueado).
 A Betby também abre um WebSocket (`/api/v1/ws_new`), mas ele não envia odds para visitantes não
@@ -180,8 +170,8 @@ de probabilidade (o card avisa acima de `EV_WARN_PCT`, com consenso de uma únic
 
 ## Tratamento de falhas e staleness
 
-- **Reconexão:** backoff exponencial com jitter no WebSocket da Polymarket e no navegador da Thunderpick. Há um watchdog de inatividade (sem `PONG` ou sem dados, a conexão é derrubada e refeita).
-- **Casa indisponível:** quando o WS da Polymarket cai, o book local é descartado e a casa inteira é marcada indisponível até chegar um snapshot novo; nenhuma oportunidade usa odds dela nesse intervalo. O mesmo vale para o navegador da Thunderpick e para a Duel (após 3 falhas seguidas no feed, que é recarregado do zero quando volta).
+- **Reconexão:** backoff exponencial com jitter no WebSocket da Polymarket e nas consultas HTTP da Thunderpick (o fingerprint é renovado após uma recusa). Há um watchdog de inatividade (sem `PONG` ou sem dados, a conexão é derrubada e refeita).
+- **Casa indisponível:** quando o WS da Polymarket cai, o book local é descartado e a casa inteira é marcada indisponível até chegar um snapshot novo; nenhuma oportunidade usa odds dela nesse intervalo. O mesmo vale para a Thunderpick (quando a API recusa) e para a Duel (após 3 falhas seguidas no feed, que é recarregado do zero quando volta).
 - **TTL:** odds da Thunderpick sem atualização há mais de `THUNDERPICK_STALE_MS` são ignoradas.
 - **Variação rápida:** a oportunidade nasce como `Validando…` e só vira `Confirmada` depois de persistir por `CONFIRM_MS`. Quando a odd muda, o card pisca e a seta indica a direção. Quando a arbitragem some, o card mostra o motivo (odds mudaram, desatualizadas ou evento saiu do pareamento) e é removido após 12s.
 - **Mercado suspenso** (status ≠ 1 ou `marketsHidden`): é ignorado.
@@ -191,7 +181,6 @@ de probabilidade (o card avisa acima de `EV_WARN_PCT`, com consenso de uma únic
 
 ```bash
 npm install
-npx playwright install chromium   # só para a Thunderpick, no seu PC
 cp .env.example .env              # opcional
 npm run dev                       # http://localhost:3000
 npm run sim                       # odds sintéticas, sem acessar as casas
@@ -213,10 +202,10 @@ O painel exige login (cookie de sessão `HttpOnly`, assinado com HMAC; senhas co
 
 ## Deploy (Railway)
 
-O repositório já tem `Dockerfile` (Node 22, Chromium do Playwright e Xvfb) e `.railway/railway.ts` (infra como código: build por Dockerfile, volume em `/data`, uma réplica, healthcheck em `/health`, reinício em falha). Mudou algo nele? `railway config plan` e `railway config apply`.
+O repositório já tem `Dockerfile` (Node 22, sem navegador) e `.railway/railway.ts` (infra como código: build por Dockerfile, volume em `/data`, uma réplica, healthcheck em `/health`, reinício em falha). Mudou algo nele? `railway config plan` e `railway config apply`.
 
 1. Crie o serviço a partir do repositório. Não envie o `.env`: copie as variáveis no painel do serviço (**Variables**).
-2. **Monte um volume** (ex.: em `/data`). O disco do container é efêmero. Com o volume, `RAILWAY_VOLUME_MOUNT_PATH` aponta para ele e o servidor guarda ali `auth.db` (usuários), `sure-bot.db` (histórico) e o perfil do navegador. Sem volume, os usuários somem a cada deploy.
+2. **Monte um volume** (ex.: em `/data`). O disco do container é efêmero. Com o volume, `RAILWAY_VOLUME_MOUNT_PATH` aponta para ele e o servidor guarda ali `auth.db` (usuários) e `sure-bot.db` (histórico). Sem volume, os usuários somem a cada deploy.
 3. Defina pelo menos:
    - `AUTH_SECRET`: aleatório e longo. Gere com `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
    - `ADMIN_EMAIL` e `ADMIN_PASSWORD`: o primeiro administrador.
@@ -225,7 +214,7 @@ O repositório já tem `Dockerfile` (Node 22, Chromium do Playwright e Xvfb) e `
 
 **Escala:** rode **uma réplica só** e cresça na vertical (mais CPU/RAM). As odds ficam em memória e os bancos são SQLite num volume, que só monta em uma instância. Várias réplicas mostrariam painéis diferentes e disputariam o arquivo.
 
-**Fontes atrás de Cloudflare/Kasada** (Stake, aumentadas da Stake, 99play, br365, fut365, Thunderpick e aumentadas do Bingo em Casa) usam **HTTP puro com fingerprint de navegador** ([`impit`](https://github.com/apify/impit)): sem Chromium e sem login. `fetch`/`curl` levam 403 pelo fingerprint TLS/JA3+HTTP2; o impit imita um Chrome real. Se o IP do servidor for barrado por região/ASN, defina `HTTP_PROXY_URL` (residencial/móvel). Dá para voltar ao navegador por fonte (`*_FEED=browser` / `THUNDERPICK_MODE=browser`), mas o Chromium pesa na RAM. Polymarket, Duel, Cloudbet e Golazo seguem por API.
+**Fontes atrás de Cloudflare/Kasada** (Stake, aumentadas da Stake, 99play, br365, fut365, Thunderpick e aumentadas do Bingo em Casa) usam **HTTP puro com fingerprint de navegador** ([`impit`](https://github.com/apify/impit)): sem Chromium e sem login. `fetch`/`curl` levam 403 pelo fingerprint TLS/JA3+HTTP2; o impit imita um Chrome real. Se o IP do servidor for barrado por região/ASN, defina `HTTP_PROXY_URL` (residencial/móvel). Polymarket, Duel, Cloudbet e Golazo seguem por API.
 
 `GET /health` responde (sem login) assim que o processo escuta `0.0.0.0:$PORT`.
 

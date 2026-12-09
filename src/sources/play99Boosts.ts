@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { BookId, Game, PromoListing, Source, SourceStatus } from '../types.js';
-import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
 import { describeHttpError } from './httpError.js';
 import type { HttpClient } from './impit.js';
 import { NetStats } from './netStats.js';
@@ -397,7 +396,7 @@ export function applyBetCounts<T extends { id: string; betsLimit?: number; betsU
   return out;
 }
 
-export interface Play99Options extends CdpBrowserOptions {
+export interface Play99Options {
   /** Casa (play99, br365...) */
   book?: BookId;
   siteUrl: string;
@@ -416,14 +415,11 @@ export interface Play99Options extends CdpBrowserOptions {
   intervalMs: number;
   /** Máximo de jogos com aumentada cujos detalhes são buscados por varredura (~750 KB cada) */
   maxDetails: number;
-  /**
-   * browser = consultas pela aba da casa no navegador do bot; http = por HTTP puro com
-   * fingerprint (impit), do próprio servidor, sem navegador.
-   */
-  http?: HttpClient;
+  /** Cliente HTTP com fingerprint (impit): consulta a casa sem navegador. */
+  http: HttpClient;
 }
 
-/** Resposta crua de um pedido (pela aba ou direto do servidor). */
+/** Resposta crua de um pedido. */
 interface RawResponse {
   status: number;
   text: string;
@@ -433,7 +429,7 @@ interface RawResponse {
 
 class BlockedError extends Error {}
 
-/** Espera depois de um bloqueio no modo direto: insistir não libera o IP e só gera ruído na casa. */
+/** Espera depois de um bloqueio: insistir não libera o IP e só gera ruído na casa. */
 const DIRECT_BLOCKED_WAIT_MS = 30 * 60_000;
 
 /**
@@ -444,8 +440,6 @@ export class Play99BoostSource extends EventEmitter implements Source {
   private readonly book: BookId;
   private readonly label: string;
   private stopped = true;
-  private browser?: Browser;
-  private page?: Page;
   private state: SourceStatus['state'] = 'idle';
   private detail?: string;
   private lastOkAt?: number;
@@ -477,10 +471,6 @@ export class Play99BoostSource extends EventEmitter implements Source {
     };
   }
 
-  private get direct(): boolean {
-    return !!this.opts.http;
-  }
-
   start(): void {
     this.stopped = false;
     this.state = 'connecting';
@@ -489,58 +479,26 @@ export class Play99BoostSource extends EventEmitter implements Source {
 
   async stop(): Promise<void> {
     this.stopped = true;
-    try {
-      await this.browser?.close();
-    } catch {
-      /* já desconectado */
-    }
-    this.browser = undefined;
-    this.page = undefined;
-  }
-
-  private async connect(): Promise<void> {
-    this.browser = await connectBrowser(this.opts, (err) => this.log.warn(`não abriu o navegador (${this.opts.browserPath})`, err));
-    this.browser.on('disconnected', () => {
-      this.browser = undefined;
-      this.page = undefined;
-    });
-    const host = new URL(this.opts.siteUrl).hostname.replace(/^www\./, '').replace(/\./g, '\\.');
-    this.page = await pageFor(this.browser, new RegExp(host), `${this.opts.siteUrl}/sports`);
-    // O widget da Altenar inicializa a sessão (e o Cloudflare) antes da primeira consulta.
-    await sleep(8_000);
   }
 
   /**
-   * Pedido HTTP: pela aba da casa (mesma origem e cookies do widget) ou, no modo direto, do
-   * próprio servidor com os cabeçalhos que o widget manda (origem e referência do site).
+   * Pedido HTTP com fingerprint (impit), do próprio servidor, com os cabeçalhos que o widget
+   * manda (origem e referência do site).
    */
   private async request(url: string, init: { method?: string; body?: string } = {}): Promise<RawResponse> {
-    if (this.direct) {
-      const absolute = /^https?:/i.test(url) ? url : new URL(url, this.opts.siteUrl).href;
-      const method = init.method ?? 'GET';
-      const r = await this.opts.http!.request(method, absolute, {
-        headers: {
-          accept: 'application/json',
-          origin: this.opts.siteUrl,
-          referer: `${this.opts.siteUrl}/`,
-          ...(init.body ? { 'content-type': 'application/json' } : {}),
-        },
-        body: init.body,
-      });
-      this.net.record(r.status);
-      return { status: r.status, text: r.text, why: r.status >= 400 ? describeHttpError(r.status, undefined, r.text) : undefined };
-    }
-    return (await this.page.evaluate(
-      async ({ u, method, body }: { u: string; method: string; body?: string }) => {
-        try {
-          const res = await fetch(u, { method, body, headers: body ? { 'content-type': 'application/json' } : undefined });
-          return { status: res.status, text: await res.text() };
-        } catch (e) {
-          return { status: 0, text: String(e) };
-        }
+    const absolute = /^https?:/i.test(url) ? url : new URL(url, this.opts.siteUrl).href;
+    const method = init.method ?? 'GET';
+    const r = await this.opts.http.request(method, absolute, {
+      headers: {
+        accept: 'application/json',
+        origin: this.opts.siteUrl,
+        referer: `${this.opts.siteUrl}/`,
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
       },
-      { u: url, method: init.method ?? 'GET', body: init.body },
-    )) as RawResponse;
+      body: init.body,
+    });
+    this.net.record(r.status);
+    return { status: r.status, text: r.text, why: r.status >= 400 ? describeHttpError(r.status, undefined, r.text) : undefined };
   }
 
   /** Consulta a um método do widget da Altenar. */
@@ -560,10 +518,9 @@ export class Play99BoostSource extends EventEmitter implements Source {
     return JSON.parse(r.text) as T;
   }
 
-  /** Rota do próprio site (mesma origem da aba), ex.: a lista de promoções da br365. */
+  /** Rota do próprio site, ex.: a lista de promoções da br365. */
   private async native<T>(path: string): Promise<T> {
-    // Pela aba, o caminho relativo resolve no site; direto, precisa do endereço completo.
-    const r = await this.request(this.direct ? new URL(path, this.opts.siteUrl).href : path);
+    const r = await this.request(new URL(path, this.opts.siteUrl).href);
     if (r.status === 403 || r.status === 429 || r.status === 0) throw new BlockedError(`${path}: ${r.why ?? `HTTP ${r.status}`}`);
     if (r.status !== 200) throw new Error(`${path}: HTTP ${r.status}`);
     return JSON.parse(r.text) as T;
@@ -594,8 +551,8 @@ export class Play99BoostSource extends EventEmitter implements Source {
       for (const id of p.boostedEvents) boosted.add(id);
     };
     let specials = 0;
-    // Modo direto: o widget da Altenar pode recusar o IP do servidor; a lista de promoções do site
-    // (br365) ainda é lida e o painel mostra o bloqueio.
+    // O widget da Altenar pode recusar o IP do servidor; a lista de promoções do site (br365)
+    // ainda é lida e o painel mostra o bloqueio.
     let widgetBlocked: string | undefined;
     try {
       for (const sportId of this.opts.sports) {
@@ -634,7 +591,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
         }
       }
     } catch (err) {
-      if (!(err instanceof BlockedError) || !this.direct) throw err;
+      if (!(err instanceof BlockedError)) throw err;
       widgetBlocked = err.message;
     }
     if (this.opts.promotionsPath) {
@@ -669,7 +626,6 @@ export class Play99BoostSource extends EventEmitter implements Source {
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
-        if (!this.direct && (!this.browser || !this.page || this.page.isClosed())) await this.connect();
         await this.scan();
         failures = 0;
         this.lastOkAt = Date.now();
@@ -681,18 +637,12 @@ export class Play99BoostSource extends EventEmitter implements Source {
         this.state = failures >= 2 ? 'error' : 'degraded';
         this.detail = (err as Error).message;
         if (failures === 1 || failures % 10 === 0) this.log.warn(`falhou (${failures}x)`, err);
-        if (this.direct) {
-          // Bloqueio: renova o fingerprint e tenta de novo com calma.
-          if (blocked) {
-            await this.opts.http!.reset();
-            this.detail = `a casa recusou a consulta (${this.detail}); tente um proxy (HTTP_PROXY_URL) se persistir`;
-          }
-          await sleep(blocked ? DIRECT_BLOCKED_WAIT_MS : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
-          continue;
+        // Bloqueio: renova o fingerprint e tenta de novo com calma.
+        if (blocked) {
+          await this.opts.http.reset();
+          this.detail = `a casa recusou a consulta (${this.detail}); tente um proxy (HTTP_PROXY_URL) se persistir`;
         }
-        if (blocked) await this.page?.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
-        if (!blocked && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;
-        await sleep(Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
+        await sleep(blocked ? DIRECT_BLOCKED_WAIT_MS : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
       }
     }
   }
