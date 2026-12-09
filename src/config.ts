@@ -21,7 +21,8 @@ const list = (key: string, fallback: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim().replace(
+/** Pasta persistente: `DATA_DIR` (VPS) ou o volume do Railway. Bancos e perfis do navegador vão para ela. */
+const volume = (process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH)?.trim().replace(
   /[\\/]+$/,
   "",
 );
@@ -34,6 +35,13 @@ const dbPath =
 
 /** Produção: NODE_ENV=production ou rodando no Railway */
 const production = process.env.NODE_ENV === "production" || !!process.env.RAILWAY_ENVIRONMENT;
+/**
+ * Como as fontes que antes dependiam do navegador falam com as casas: `browser` (aba no navegador
+ * do bot) ou `direct` (do próprio servidor, sem navegador; o que a casa recusar ao IP do servidor
+ * aparece no painel de fontes). Cada fonte aceita a própria variável (PLAY99_TRANSPORT...).
+ */
+const transport = (key: string) => (env(key, env("SOURCES_TRANSPORT", "browser")) === "direct" ? "direct" : "browser") as "browser" | "direct";
+
 /** Pasta dos dados persistentes (no Railway, o volume) */
 const dataDir = volume || "data";
 
@@ -48,6 +56,8 @@ export const config = {
   port: num("PORT", 3000),
   host: env("HOST", "0.0.0.0"),
   simulator: process.argv.includes("--simulator") || bool("SIMULATOR", false),
+  /** Servidor sem navegador (SOURCES_TRANSPORT=direct): nada abre o navegador do bot */
+  noBrowser: env("SOURCES_TRANSPORT", "browser") === "direct",
 
   polymarket: {
     enabled: bool("POLYMARKET_ENABLED", true),
@@ -190,13 +200,20 @@ export const config = {
     enabled: bool("STAKE_ENABLED", true),
     apiUrl: env("STAKE_API_URL", "https://stake.com/_api/graphql"),
     /**
+     * http = GraphQL por HTTP puro com fingerprint de navegador (impit), sem abrir navegador;
      * browser = GraphQL pela aba da Stake no navegador das aumentadas (passa pelo anti-bot);
      * graphql = fetch direto (só com STAKE_ACCESS_TOKEN de sessão válida); sportsbook = API
      * pública sportsbook-api.stake.com (sem chave: ~4 consultas/hora)
      */
-    feed: env("STAKE_FEED", "browser"),
+    feed: env("STAKE_FEED", "http"),
     /** Intervalo mínimo entre duas consultas pela aba (ms) */
     browserGapMs: num("STAKE_BROWSER_GAP_MS", 400),
+    /** Perfil de navegador imitado no modo http (TLS/JA3/HTTP2). Vazio desliga a impersonação */
+    httpBrowser: env("STAKE_HTTP_BROWSER", "chrome131"),
+    /** Intervalo mínimo entre duas consultas no modo http (ms) */
+    httpGapMs: num("STAKE_HTTP_GAP_MS", 400),
+    /** Proxy (http/socks) para quando o IP do servidor é bloqueado; vazio = direto */
+    proxyUrl: env("STAKE_PROXY_URL"),
     sportsbookKey: env("SPORTSBOOK_API_KEY"),
     siteUrl: env("STAKE_SITE_URL", "https://stake.com"),
     lang: env("STAKE_LANG", "en"),
@@ -219,11 +236,14 @@ export const config = {
   },
 
   /**
-   * Odds aumentadas da Stake. A API exige o token do anti-bot (Kasada), calculado pelo navegador:
-   * o bot abre um navegador comum (Edge) com perfil próprio e consulta de dentro da página.
+   * Odds aumentadas da Stake. A API é protegida pelo Kasada; o padrão (`http`) consulta por HTTP
+   * puro com fingerprint de navegador (impit), sem navegador e sem login. `browser` usa a aba do
+   * navegador com perfil próprio.
    */
   stakeBoosts: {
     enabled: bool("STAKE_BOOSTS_ENABLED", true),
+    feed: env("STAKE_BOOSTS_FEED", "http"),
+    apiUrl: env("STAKE_BOOSTS_API_URL", "https://stake.com/_api/v1/graphql"),
     siteUrl: env("STAKE_BOOSTS_SITE_URL", "https://stake.com/pt"),
     browserPath: env("STAKE_BOOSTS_BROWSER", defaultBrowser),
     cdpPort: num("STAKE_BOOSTS_CDP_PORT", 9333),
@@ -253,6 +273,7 @@ export const config = {
     /** Esportes da Altenar: 66 futebol, 67 basquete, 68 tênis, 84 MMA, 71 boxe, 75 fut. americano, 76 beisebol */
     sports: list("PLAY99_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
     superOddsSportId: num("PLAY99_SUPER_ODDS_SPORT_ID", 115),
+    transport: transport("PLAY99_TRANSPORT"),
     intervalMs: num("PLAY99_INTERVAL_MS", 3 * 60_000),
     maxDetails: num("PLAY99_MAX_DETAILS", 10),
     commissionPct: num("PLAY99_COMMISSION_PCT", 0),
@@ -268,6 +289,7 @@ export const config = {
     promotionsPath: env("BR365_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games2"),
     sports: list("BR365_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
     superOddsSportId: num("BR365_SUPER_ODDS_SPORT_ID", 115),
+    transport: transport("BR365_TRANSPORT"),
     intervalMs: num("BR365_INTERVAL_MS", 3 * 60_000),
     maxDetails: num("BR365_MAX_DETAILS", 10),
     commissionPct: num("BR365_COMMISSION_PCT", 0),
@@ -278,6 +300,7 @@ export const config = {
     enabled: bool("FUT365_ENABLED", true),
     siteUrl: env("FUT365_SITE_URL", "https://fut365.io"),
     intervalMs: num("FUT365_INTERVAL_MS", 3 * 60_000),
+    transport: transport("FUT365_TRANSPORT"),
     commissionPct: num("FUT365_COMMISSION_PCT", 0),
   },
 
@@ -346,6 +369,21 @@ export const config = {
     maxStartDiffMs: num("MAX_START_DIFF_MS", 6 * 3600_000),
     /** Ao vivo: preço parado por este tempo enquanto a outra casa se mexe vira aviso de odd congelada (0 desliga) */
     frozenMs: num("ENGINE_FROZEN_MS", 30_000),
+  },
+
+  /** IA (API compatível com a Anthropic) que confirma pareamentos incertos */
+  llm: {
+    apiKey: env("LLM_API_KEY"),
+    baseUrl: env("LLM_BASE_URL", "https://api.refuseless.com").replace(/\/+$/, ""),
+    model: env("LLM_MODEL", "glm-5.3-abliterated"),
+    /** Liga a checagem de pares (padrão: ligada quando há chave) */
+    pairCheck: bool("LLM_PAIR_CHECK", !!env("LLM_API_KEY")),
+    /** Pares com score abaixo disso vão para a IA */
+    pairMaxScore: num("LLM_PAIR_MAX_SCORE", 0.9),
+    pairIntervalMs: num("LLM_PAIR_INTERVAL_MS", 30_000),
+    /** Quantos pares no máximo por rodada (limita custo e rate limit) */
+    pairMaxPerCycle: num("LLM_PAIR_MAX_PER_CYCLE", 5),
+    timeoutMs: num("LLM_TIMEOUT_MS", 60_000),
   },
 
   ev: {

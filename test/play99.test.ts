@@ -154,3 +154,50 @@ test('br365: "criar aposta" turbinada mostra as pernas com o mercado de cada uma
   assert.equal(p.market, 'Criar aposta (2 seleções) · Odds Turbinadas');
   assert.equal(p.selection, 'Chutes a Gol - Kadile: Mais de 0,5 + Chutes a Gol - Auklend: Mais de 0,5');
 });
+
+test('br365 sem navegador: widget recusado (403) não impede a lista de promoções do site; o painel mostra o bloqueio', async () => {
+  const { createServer } = await import('node:http');
+  const { Play99BoostSource } = await import('../src/sources/play99Boosts.js');
+  const start = new Date(Date.now() + 86_400_000).toISOString();
+  const promo = {
+    id: '1', title: 'Barcelona vs. Manchester City', price: 10, basePrice: 1.3077,
+    action: { selections: [{
+      odd: { id: 10, name: 'Sim', price: 10, preBoostedPrice: 1.3077, boostInfo: { id: 0, price: 10, endDate: start, isWelcome: false, betsLimit: 0 } },
+      market: { id: 11, name: 'Ambas equipes marcam', typeId: 29 },
+      event: { id: 18305577, name: 'Barcelona vs. Manchester City', sportId: 66, catId: 1133, champId: 16808, startDate: start },
+    }] },
+  };
+  const seen: string[] = [];
+  const srv = createServer((req, res) => {
+    seen.push(`${req.method} ${req.url?.split('?')[0]} origin=${req.headers.origin}`);
+    if (req.url?.startsWith('/api/widget/')) {
+      res.writeHead(403, { server: 'cloudflare', 'content-type': 'text/html' }).end('<title>Attention Required! | Cloudflare</title>');
+      return;
+    }
+    if (req.url?.startsWith('/promos')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [promo] }));
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{"itemCounts":{}}');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const src = new Play99BoostSource({
+    book: 'br365', siteUrl: base, apiBase: `${base}/api/widget/`, countsUrl: `${base}/counts`, promotionsPath: '/promos',
+    integration: '24games2', sports: [66], superOddsSportId: 0, intervalMs: 60_000, maxDetails: 0, transport: 'direct',
+    browserPath: 'nao-usado', cdpPort: 1, profileDir: 'nao-usado', startUrl: base,
+  });
+  const listings = new Promise<Array<{ id: string; odds: number }>>((r) => src.once('listings', r));
+  src.start();
+  try {
+    const list = await listings;
+    assert.equal(list.length, 1);
+    assert.equal(list[0].odds, 10);
+    const st = src.status();
+    assert.equal(st.state, 'connecting');
+    assert.match(String(st.detail), /widget da Altenar bloqueia o IP deste servidor/);
+    assert.match(String(st.detail), /Cloudflare/);
+    assert.ok(seen.some((s) => s.startsWith('GET /api/widget/GetUpcoming') && s.endsWith(`origin=${base}`)), 'cabeçalhos do widget (origem do site)');
+    assert.equal(st.blockedPerMin, 1);
+  } finally {
+    await src.stop();
+    srv.close();
+  }
+});

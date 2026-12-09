@@ -13,6 +13,9 @@ import { BoostEngine } from './engine/BoostEngine.js';
 import { ThreeWayEngine } from './engine/ThreeWayEngine.js';
 import { ValueScanner } from './engine/ValueScanner.js';
 import { pairKey, setPairBlocklist } from './matching/matcher.js';
+import { PairJudge } from './matching/pairJudge.js';
+import { LlmClient } from './core/llm.js';
+import { isAnchor } from './engine/ArbitrageEngine.js';
 import { startServer } from './server.js';
 import { AuthService } from './auth/AuthService.js';
 import { BetbySource } from './sources/betby.js';
@@ -23,10 +26,12 @@ import { SimulatorSource } from './sources/simulator.js';
 import { StakeSportsbookSource } from './sources/stakeSportsbook.js';
 import { StakeSource } from './sources/stake.js';
 import { StakePageTransport } from './sources/stakeBrowser.js';
+import { StakeHttpTransport } from './sources/stakeHttp.js';
 import { StakeBoostSource, type BoostOffer } from './sources/stakeBoosts.js';
 import { Play99BoostSource } from './sources/play99Boosts.js';
 import { BetbyBoostSource } from './sources/betbyBoosts.js';
 import { Fut365BoostSource } from './sources/fut365Boosts.js';
+import { UnavailableSource } from './sources/unavailable.js';
 import { ChuteSource } from './sources/chute.js';
 import { OddsTurboSource } from './sources/oddsturbo.js';
 import { ThunderpickSource } from './sources/thunderpick.js';
@@ -55,8 +60,12 @@ if (config.simulator) {
     books.push('polymarket');
   }
   if (config.thunderpick.enabled) {
-    sources.push(new ThunderpickSource(store, config.thunderpick));
-    books.push('thunderpick');
+    if (config.noBrowser && config.thunderpick.mode === 'browser') {
+      sources.push(new UnavailableSource('thunderpick', 'sem navegador: o Cloudflare da Thunderpick recusa o IP deste servidor. Com o IP liberado pela casa, use THUNDERPICK_MODE=poll e THUNDERPICK_API_URL'));
+    } else {
+      sources.push(new ThunderpickSource(store, config.thunderpick));
+      books.push('thunderpick');
+    }
   }
   if (config.duel.enabled) {
     sources.push(new BetbySource(store, config.duel));
@@ -72,8 +81,23 @@ if (config.simulator) {
     books.push('cloudbet');
   }
   if (config.stake.enabled) {
-    if (config.stake.feed === 'sportsbook') sources.push(new StakeSportsbookSource(store, config.stake));
-    else {
+    // Sem navegador, a Stake só pela API oficial de sportsbook (com a chave que a Stake fornece).
+    const feed = config.noBrowser && config.stake.feed === 'browser' ? 'sportsbook' : config.stake.feed;
+    if (feed === 'sportsbook' && config.noBrowser && !config.stake.sportsbookKey) {
+      sources.push(new UnavailableSource('stake', 'sem navegador, as odds da Stake vêm da API oficial (sportsbook-api.stake.com): defina SPORTSBOOK_API_KEY com a chave fornecida pela Stake'));
+    } else if (feed === 'sportsbook') sources.push(new StakeSportsbookSource(store, config.stake));
+    else if (feed === 'http') {
+      // HTTP puro imitando navegador (impit): passa pelo anti-bot sem abrir navegador.
+      const transport = new StakeHttpTransport({
+        url: config.stake.apiUrl,
+        lang: config.stake.lang,
+        browser: config.stake.httpBrowser,
+        minGapMs: config.stake.httpGapMs,
+        proxyUrl: config.stake.proxyUrl,
+        headers: config.stake.accessToken ? { 'x-access-token': config.stake.accessToken } : undefined,
+      });
+      sources.push(new StakeSource(store, { ...config.stake, transport }));
+    } else {
       // browser: mesma janela/perfil do navegador das aumentadas, na aba da Stake.
       const { browserPath, cdpPort, profileDir, startUrl } = config.stakeBoosts;
       const transport =
@@ -82,7 +106,7 @@ if (config.simulator) {
           : undefined;
       sources.push(new StakeSource(store, { ...config.stake, transport }));
     }
-    books.push('stake');
+    if (!(feed === 'sportsbook' && config.noBrowser && !config.stake.sportsbookKey)) books.push('stake');
   }
   if (config.golazo.enabled) {
     sources.push(new GolazoSource(store, config.golazo));
@@ -195,12 +219,28 @@ if (boostEnabled) {
   });
   arbSources.push(boostEngine);
   if (config.stakeBoosts.enabled) {
-    const boostSource = new StakeBoostSource(config.stakeBoosts);
-    boostSource.on('offers', (offers: BoostOffer[]) => {
-      boostEngine.setOffers(offers, 'stake');
-      setPromos('stake', offers.map(stakeListing));
-    });
-    sources.push(boostSource);
+    const addStakeBoosts = (transport?: StakeHttpTransport) => {
+      const boostSource = new StakeBoostSource({ ...config.stakeBoosts, transport });
+      boostSource.on('offers', (offers: BoostOffer[]) => {
+        boostEngine.setOffers(offers, 'stake');
+        setPromos('stake', offers.map(stakeListing));
+      });
+      sources.push(boostSource);
+    };
+    if (config.stakeBoosts.feed === 'http') {
+      // HTTP puro com fingerprint de navegador (impit): passa pelo Kasada, sem navegador e sem login.
+      addStakeBoosts(new StakeHttpTransport({
+        url: config.stakeBoosts.apiUrl,
+        lang: 'br',
+        browser: config.stake.httpBrowser,
+        minGapMs: config.stake.httpGapMs,
+        proxyUrl: config.stake.proxyUrl,
+      }));
+    } else if (config.noBrowser) {
+      sources.push(new UnavailableSource('stake_boost', 'sem navegador e STAKE_BOOSTS_FEED=browser: use STAKE_BOOSTS_FEED=http para consultar as aumentadas por API'));
+    } else {
+      addStakeBoosts();
+    }
   }
   if (config.play99.enabled) {
     // Mesmo navegador (porta/perfil) das aumentadas da Stake, numa aba própria.
@@ -224,7 +264,9 @@ if (boostEnabled) {
     fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
     sources.push(fut365);
   }
-  if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled) {
+  if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled && config.noBrowser) {
+    sources.push(new UnavailableSource('bingoemcasa_boost', 'sem navegador: as aumentadas da conta só aparecem logado no site; as múltiplas do dia seguem pela API'));
+  } else if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled) {
     const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
     const bc = config.bingoemcasa;
     const bingoBoosts = new BetbyBoostSource({
@@ -549,6 +591,37 @@ onPromos = () => {
 };
 // As fontes varrem a cada poucos minutos: reavalia a validade antes disso para tirar as que venceram.
 setInterval(() => onPromos(), 10_000);
+
+// IA confere os pareamentos incertos: os que ela disser que NÃO são o mesmo jogo viram "par errado"
+// (aparecem na lista do painel e dá para desfazer lá).
+if (config.llm.pairCheck && config.llm.apiKey) {
+  const llm = new LlmClient({ baseUrl: config.llm.baseUrl, apiKey: config.llm.apiKey, model: config.llm.model, timeoutMs: config.llm.timeoutMs });
+  const judge = new PairJudge(llm, { maxPerCycle: config.llm.pairMaxPerCycle }, (a, b, v) => {
+    const [x, y] = a.eventKey < b.eventKey ? [a.eventKey, b.eventKey] : [b.eventKey, a.eventKey];
+    if (blocked.has(pairKey(x, y))) return;
+    const label = `IA: ${a.eventName} × ${b.eventName}${v.reason ? ` (${v.reason})` : ''}`.slice(0, 300);
+    const entry: BlockedPair = { a: x, b: y, label, blockedAt: Date.now() };
+    blocked.set(pairKey(x, y), entry);
+    db?.blockPair(entry);
+    rematchAll();
+    server.broadcast({ type: 'blocked', items: [...blocked.values()] }, 'blocked');
+  });
+  const checkPairs = () => {
+    const candidates = [];
+    for (const p of engines.flatMap((e) => e.matchedPairs())) {
+      if (p.score >= config.llm.pairMaxScore) continue;
+      const a = store.get(p.leftKey);
+      const b = store.get(p.rightKey);
+      // Só o jogo (âncora): handicaps/totais herdam o pareamento dele.
+      if (!a || !b || !isAnchor(a) || !isAnchor(b)) continue;
+      candidates.push({ a, b, score: p.score });
+    }
+    judge.run(candidates).catch((err) => log.warn('checagem de pares pela IA falhou', err));
+  };
+  setInterval(checkPairs, config.llm.pairIntervalMs);
+  setTimeout(checkPairs, 15_000);
+  log.info(`IA confere pares com score < ${config.llm.pairMaxScore} (${config.llm.model} em ${config.llm.baseUrl})`);
+}
 
 setInterval(() => {
   const base = { type: 'sources', sources: sourceStatus(), health: health.list(), pairs: pairCount(), fx: fx.get() };

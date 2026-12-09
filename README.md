@@ -94,7 +94,9 @@ vivo a cada 1s (payload pequeno) e todos os jogos a cada 3s. Mercados `<esporte>
 `.map_handicap` (`handicap=<linha da casa>`), `.total_maps` (`total=<linha>`) e `.map_winner`
 (`map=<n>`). Odds sem confirmação do feed por `CLOUDBET_STALE_MS` são descartadas.
 
-**Stake.** O padrão é `STAKE_FEED=sportsbook`, que consulta a [Sportsbook API oficial](https://sportsbook-api.stake.com/). Sem chave, o bot monitora o primeiro torneio do primeiro esporte configurado e distribui as consultas de partidas em intervalos de 20 minutos para respeitar a cota pública de quatro consultas por hora. Para acompanhar mais torneios, configure `SPORTSBOOK_API_KEY` com a chave fornecida pela Stake. As cotações vencidas deixam de participar do cálculo de arbitragem. O conector GraphQL continua disponível com `STAKE_FEED=graphql` e `STAKE_API_URL`.
+**Stake (aumentadas).** O padrão é `STAKE_BOOSTS_FEED=http`: a lista de promoções ENHANCED_PRICE é pública e sai pelo mesmo transporte `impit` (sem navegador, **sem login**). `STAKE_BOOSTS_FEED=browser` volta a usar a aba do navegador. Sem login, só o marcador "já usei" fica vazio; a lista e as odds funcionam igual. `STAKE_PROXY_URL` também vale aqui.
+
+**Stake.** O padrão agora é `STAKE_FEED=http`: o bot consulta o GraphQL da Stake por HTTP puro, **sem abrir navegador**. Como `fetch`/`curl` levam 403 "ip-blocked" (o WAF da Cloudflare/Kasada barra pelo fingerprint TLS/HTTP2), o transporte usa o [`impit`](https://github.com/apify/impit) para imitar o fingerprint de um navegador real (TLS/JA3, HTTP2, cabeçalhos). Se o IP do servidor for bloqueado por região/ASN, defina `STAKE_PROXY_URL` com um proxy residencial/móvel. Alternativas: `STAKE_FEED=sportsbook` usa a [Sportsbook API oficial](https://sportsbook-api.stake.com/) (sem chave: ~4 consultas/h; com `SPORTSBOOK_API_KEY`: mais torneios); `STAKE_FEED=browser` usa a aba do navegador das aumentadas; `STAKE_FEED=graphql` faz fetch direto (precisa de `STAKE_ACCESS_TOKEN`). As cotações vencidas deixam de participar do cálculo de arbitragem.
 
 Os mercados seguem os IDs do Sportradar: **186 = Winner** (outcome `4` = casa, `5` = fora; `b: 1` = bloqueado).
 A Betby também abre um WebSocket (`/api/v1/ws_new`), mas ele não envia odds para visitantes não
@@ -223,7 +225,7 @@ O repositório já tem `Dockerfile` (Node 22, Chromium do Playwright e Xvfb) e `
 
 **Escala:** rode **uma réplica só** e cresça na vertical (mais CPU/RAM). As odds ficam em memória e os bancos são SQLite num volume, que só monta em uma instância. Várias réplicas mostrariam painéis diferentes e disputariam o arquivo.
 
-**Fontes que usam navegador** (Stake, 99play, br365, fut365 e Thunderpick) abrem o Chromium dentro do container sob Xvfb. Cloudflare e Kasada costumam bloquear IPs de datacenter, e no Railway ninguém consegue resolver um desafio "confirme que é humano". Se uma dessas fontes ficar presa em verificação (veja **Admin → Sistema**), desligue-a (`STAKE_BOOSTS_ENABLED=false`, `PLAY99_ENABLED=false`, `BR365_ENABLED=false`, `FUT365_ENABLED=false`, `THUNDERPICK_ENABLED=false`). Polymarket, Duel, Cloudbet e Golazo seguem por API. O Chromium também pesa na RAM: reserve ao menos 1–2 GB com as fontes de navegador ligadas.
+**Fontes que usam navegador** (99play, br365, fut365 e Thunderpick) abrem o Chromium dentro do container sob Xvfb. As **odds e as aumentadas da Stake** não precisam mais disso (`STAKE_FEED=http` e `STAKE_BOOSTS_FEED=http`). Cloudflare e Kasada costumam bloquear IPs de datacenter, e no Railway ninguém consegue resolver um desafio "confirme que é humano". Se uma dessas fontes ficar presa em verificação (veja **Admin → Sistema**), desligue-a (`PLAY99_ENABLED=false`, `BR365_ENABLED=false`, `FUT365_ENABLED=false`, `THUNDERPICK_ENABLED=false`). Polymarket, Duel, Cloudbet e Golazo seguem por API. O Chromium também pesa na RAM: reserve ao menos 1–2 GB com as fontes de navegador ligadas.
 
 `GET /health` responde (sem login) assim que o processo escuta `0.0.0.0:$PORT`.
 

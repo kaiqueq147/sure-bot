@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { BookId, Game, PromoListing, Source, SourceStatus } from '../types.js';
 import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
+import { BROWSER_UA, describeHttpError } from './httpError.js';
+import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
 
 /**
@@ -413,9 +415,26 @@ export interface Play99Options extends CdpBrowserOptions {
   intervalMs: number;
   /** Máximo de jogos com aumentada cujos detalhes são buscados por varredura (~750 KB cada) */
   maxDetails: number;
+  /**
+   * browser = consultas pela aba da casa no navegador do bot; direct = do próprio servidor, sem
+   * navegador (funciona quando a casa/Altenar libera o IP do servidor; até lá só a lista de
+   * promoções do site, se houver, é lida).
+   */
+  transport?: 'browser' | 'direct';
+}
+
+/** Resposta crua de um pedido (pela aba ou direto do servidor). */
+interface RawResponse {
+  status: number;
+  text: string;
+  /** Resumo do erro (quem bloqueou e por quê) para o painel de fontes */
+  why?: string;
 }
 
 class BlockedError extends Error {}
+
+/** Espera depois de um bloqueio no modo direto: insistir não libera o IP e só gera ruído na casa. */
+const DIRECT_BLOCKED_WAIT_MS = 30 * 60_000;
 
 /**
  * Eventos: `offers` (BoostOffer[], vão para o BoostEngine) e `listings` (PromoListing[], aba Promoções).
@@ -432,6 +451,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
   private lastOkAt?: number;
   private offers: BoostOffer[] = [];
   private listings: PromoListing[] = [];
+  private readonly net = new NetStats();
   private readonly log;
 
   constructor(private readonly opts: Play99Options) {
@@ -453,7 +473,12 @@ export class Play99BoostSource extends EventEmitter implements Source {
       quotes: this.listings.length,
       lastMessageAt: this.lastOkAt,
       detail: this.detail,
+      ...this.net.fields(),
     };
+  }
+
+  private get direct(): boolean {
+    return this.opts.transport === 'direct';
   }
 
   start(): void {
@@ -485,7 +510,46 @@ export class Play99BoostSource extends EventEmitter implements Source {
     await sleep(8_000);
   }
 
-  /** Consulta feita pela própria aba da casa (mesma origem/cookies do widget). */
+  /**
+   * Pedido HTTP: pela aba da casa (mesma origem e cookies do widget) ou, no modo direto, do
+   * próprio servidor com os cabeçalhos que o widget manda (origem e referência do site).
+   */
+  private async request(url: string, init: { method?: string; body?: string } = {}): Promise<RawResponse> {
+    if (this.direct) {
+      try {
+        const res = await fetch(url, {
+          method: init.method ?? 'GET',
+          body: init.body,
+          headers: {
+            accept: 'application/json',
+            origin: this.opts.siteUrl,
+            referer: `${this.opts.siteUrl}/`,
+            'user-agent': BROWSER_UA,
+            ...(init.body ? { 'content-type': 'application/json' } : {}),
+          },
+          signal: AbortSignal.timeout(30_000),
+        });
+        this.net.record(res.status);
+        const text = await res.text();
+        return { status: res.status, text, why: res.ok ? undefined : describeHttpError(res.status, res.headers, text) };
+      } catch (e) {
+        return { status: 0, text: String(e) };
+      }
+    }
+    return (await this.page.evaluate(
+      async ({ u, method, body }: { u: string; method: string; body?: string }) => {
+        try {
+          const res = await fetch(u, { method, body, headers: body ? { 'content-type': 'application/json' } : undefined });
+          return { status: res.status, text: await res.text() };
+        } catch (e) {
+          return { status: 0, text: String(e) };
+        }
+      },
+      { u: url, method: init.method ?? 'GET', body: init.body },
+    )) as RawResponse;
+  }
+
+  /** Consulta a um método do widget da Altenar. */
   private async get<T>(method: string, params: Record<string, string | number> = {}): Promise<T> {
     const q = new URLSearchParams({
       culture: 'pt-BR',
@@ -496,31 +560,17 @@ export class Play99BoostSource extends EventEmitter implements Source {
       countryCode: 'BR',
       ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
     });
-    const url = `${this.opts.apiBase}${method}?${q}`;
-    const r = (await this.page.evaluate(async (u: string) => {
-      try {
-        const res = await fetch(u);
-        return { status: res.status, text: await res.text() };
-      } catch (e) {
-        return { status: 0, text: String(e) };
-      }
-    }, url)) as { status: number; text: string };
-    if (r.status === 403 || r.status === 429 || r.status === 0) throw new BlockedError(`${method}: HTTP ${r.status}`);
+    const r = await this.request(`${this.opts.apiBase}${method}?${q}`);
+    if (r.status === 403 || r.status === 429 || r.status === 0) throw new BlockedError(`${method}: ${r.why ?? `HTTP ${r.status}`}`);
     if (r.status !== 200) throw new Error(`${method}: HTTP ${r.status}`);
     return JSON.parse(r.text) as T;
   }
 
   /** Rota do próprio site (mesma origem da aba), ex.: a lista de promoções da br365. */
   private async native<T>(path: string): Promise<T> {
-    const r = (await this.page.evaluate(async (u: string) => {
-      try {
-        const res = await fetch(u);
-        return { status: res.status, text: await res.text() };
-      } catch (e) {
-        return { status: 0, text: String(e) };
-      }
-    }, path)) as { status: number; text: string };
-    if (r.status === 403 || r.status === 429 || r.status === 0) throw new BlockedError(`${path}: HTTP ${r.status}`);
+    // Pela aba, o caminho relativo resolve no site; direto, precisa do endereço completo.
+    const r = await this.request(this.direct ? new URL(path, this.opts.siteUrl).href : path);
+    if (r.status === 403 || r.status === 429 || r.status === 0) throw new BlockedError(`${path}: ${r.why ?? `HTTP ${r.status}`}`);
     if (r.status !== 200) throw new Error(`${path}: HTTP ${r.status}`);
     return JSON.parse(r.text) as T;
   }
@@ -528,17 +578,10 @@ export class Play99BoostSource extends EventEmitter implements Source {
   /** Apostas já feitas em cada aumentada (id da promoção -> quantidade). */
   private async betCounts(ids: string[]): Promise<Record<string, number>> {
     if (!ids.length) return {};
-    const r = (await this.page.evaluate(
-      async ({ url, ids, integration }: { url: string; ids: number[]; integration: string }) => {
-        try {
-          const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ integration, itemIds: ids }) });
-          return { status: res.status, text: await res.text() };
-        } catch (e) {
-          return { status: 0, text: String(e) };
-        }
-      },
-      { url: this.opts.countsUrl, ids: ids.map(Number).filter((n) => n > 0), integration: this.opts.integration },
-    )) as { status: number; text: string };
+    const r = await this.request(this.opts.countsUrl, {
+      method: 'POST',
+      body: JSON.stringify({ integration: this.opts.integration, itemIds: ids.map(Number).filter((n) => n > 0) }),
+    });
     if (r.status !== 200) {
       this.log.warn(`contador de apostas das aumentadas: HTTP ${r.status}`);
       return {};
@@ -556,25 +599,49 @@ export class Play99BoostSource extends EventEmitter implements Source {
       for (const l of p.listings) listings.set(l.id, l);
       for (const id of p.boostedEvents) boosted.add(id);
     };
-    for (const sportId of this.opts.sports) {
-      if (this.stopped) return;
-      add(parseAltenarList(await this.get<AltenarList>('GetUpcoming', { sportId, eventCount: 0 }), site, Date.now(), this.book));
-      await sleep(500);
-    }
-    add(parseAltenarList(await this.get<AltenarList>('GetPopularBets'), site, Date.now(), this.book));
-    let details = 0;
-    for (const eventId of boosted) {
-      if (this.stopped || details++ >= this.opts.maxDetails) break;
-      await sleep(500);
-      try {
-        for (const l of parseAltenarDetails(await this.get<AltenarDetails>('GetEventDetails', { eventId }), site, Date.now(), this.book)) {
-          // A lista principal já tem a mesma aumentada com o mercado completo (cobrível).
-          if (![...listings.values()].some((x) => x.selection === l.selection && x.eventName === l.eventName && x.odds === l.odds)) listings.set(l.id, l);
-        }
-      } catch (err) {
-        if (err instanceof BlockedError) throw err;
-        this.log.warn(`detalhes do jogo ${eventId} falharam`, err);
+    let specials = 0;
+    // Modo direto: o widget da Altenar pode recusar o IP do servidor; a lista de promoções do site
+    // (br365) ainda é lida e o painel mostra o bloqueio.
+    let widgetBlocked: string | undefined;
+    try {
+      for (const sportId of this.opts.sports) {
+        if (this.stopped) return;
+        add(parseAltenarList(await this.get<AltenarList>('GetUpcoming', { sportId, eventCount: 0 }), site, Date.now(), this.book));
+        await sleep(500);
       }
+      add(parseAltenarList(await this.get<AltenarList>('GetPopularBets'), site, Date.now(), this.book));
+      let details = 0;
+      for (const eventId of boosted) {
+        if (this.stopped || details++ >= this.opts.maxDetails) break;
+        await sleep(500);
+        try {
+          for (const l of parseAltenarDetails(await this.get<AltenarDetails>('GetEventDetails', { eventId }), site, Date.now(), this.book)) {
+            // A lista principal já tem a mesma aumentada com o mercado completo (cobrível).
+            if (![...listings.values()].some((x) => x.selection === l.selection && x.eventName === l.eventName && x.odds === l.odds)) listings.set(l.id, l);
+          }
+        } catch (err) {
+          if (err instanceof BlockedError) throw err;
+          this.log.warn(`detalhes do jogo ${eventId} falharam`, err);
+        }
+      }
+      if (this.opts.superOddsSportId) {
+        await sleep(500);
+        const menu = await this.get<{ categories?: Array<{ id: number; champIds?: number[] }>; sports?: Array<{ id: number; catIds?: number[] }> }>(
+          'GetClickableSportMenu',
+          { period: 0 },
+        );
+        const catIds = new Set(menu.sports?.find((s) => s.id === this.opts.superOddsSportId)?.catIds ?? []);
+        const champIds = (menu.categories ?? []).filter((c) => catIds.has(c.id)).flatMap((c) => c.champIds ?? []);
+        if (champIds.length) {
+          await sleep(500);
+          const sup = parseSuperOdds(await this.get<AltenarList>('GetOutrightEvents', { eventCount: 0, sportId: 0, champIds: champIds.join(',') }), site, Date.now(), this.book);
+          specials = sup.length;
+          for (const l of sup) listings.set(l.id, l);
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof BlockedError) || !this.direct) throw err;
+      widgetBlocked = err.message;
     }
     if (this.opts.promotionsPath) {
       await sleep(500);
@@ -589,22 +656,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
         this.log.warn('lista de promoções do site falhou', err);
       }
     }
-    let specials = 0;
-    if (this.opts.superOddsSportId) {
-      await sleep(500);
-      const menu = await this.get<{ categories?: Array<{ id: number; champIds?: number[] }>; sports?: Array<{ id: number; catIds?: number[] }> }>(
-        'GetClickableSportMenu',
-        { period: 0 },
-      );
-      const catIds = new Set(menu.sports?.find((s) => s.id === this.opts.superOddsSportId)?.catIds ?? []);
-      const champIds = (menu.categories ?? []).filter((c) => catIds.has(c.id)).flatMap((c) => c.champIds ?? []);
-      if (champIds.length) {
-        await sleep(500);
-        const sup = parseSuperOdds(await this.get<AltenarList>('GetOutrightEvents', { eventCount: 0, sportId: 0, champIds: champIds.join(',') }), site, Date.now(), this.book);
-        specials = sup.length;
-        for (const l of sup) listings.set(l.id, l);
-      }
-    }
+    if (widgetBlocked && !listings.size) throw new BlockedError(widgetBlocked);
     // Aumentadas com limite de apostas: some quem esgotou (o site também esconde).
     const limited = [...new Set([...listings.values()].filter((l) => l.betsLimit || l.welcome).map((l) => promoIdOf(l.id)))];
     const counts = await this.betCounts(limited).catch(() => ({}) as Record<string, number>);
@@ -615,6 +667,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
     const boosts = this.listings.length - specials;
     const gone = listings.size - this.listings.length;
     this.detail = `${boosts} aumentadas (${this.offers.length} em mercado principal${gone ? `, ${gone} esgotadas ocultas` : ''}) · ${specials} Super Odds`;
+    if (widgetBlocked) this.detail += ` · só a lista de promoções do site: o widget da Altenar bloqueia o IP deste servidor (${widgetBlocked})`;
   }
 
   private async loop(): Promise<void> {
@@ -622,7 +675,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
-        if (!this.browser || !this.page || this.page.isClosed()) await this.connect();
+        if (!this.direct && (!this.browser || !this.page || this.page.isClosed())) await this.connect();
         await this.scan();
         failures = 0;
         this.lastOkAt = Date.now();
@@ -634,6 +687,12 @@ export class Play99BoostSource extends EventEmitter implements Source {
         this.state = failures >= 2 ? 'error' : 'degraded';
         this.detail = (err as Error).message;
         if (failures === 1 || failures % 10 === 0) this.log.warn(`falhou (${failures}x)`, err);
+        if (this.direct) {
+          // Bloqueio de IP não passa sozinho: tenta de novo com calma (a casa pode liberar o IP).
+          if (blocked) this.detail = `a casa bloqueia o IP deste servidor; peça a liberação do IP para usar sem navegador (${this.detail})`;
+          await sleep(blocked ? DIRECT_BLOCKED_WAIT_MS : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
+          continue;
+        }
         if (blocked) await this.page?.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
         if (!blocked && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;
         await sleep(Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));

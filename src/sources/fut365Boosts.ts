@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { Game, PromoListing, Source, SourceStatus } from '../types.js';
 import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
+import { BROWSER_UA } from './httpError.js';
+import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
 
 /**
@@ -262,6 +264,12 @@ export function fut365Offers(boosts: Fut365Boost[], events: Fut365Event[], listi
 export interface Fut365Options extends CdpBrowserOptions {
   siteUrl: string;
   intervalMs: number;
+  /**
+   * browser = pela aba no navegador do bot; direct = do próprio servidor, sem navegador. A página
+   * inicial (com as Super Odds) responde direto; a API de eventos pode recusar o IP, e aí as Super
+   * Odds só vão para a lista (sem montar sure).
+   */
+  transport?: 'browser' | 'direct';
 }
 
 class ChallengeError extends Error {}
@@ -276,6 +284,9 @@ export class Fut365BoostSource extends EventEmitter implements Source {
   private detail?: string;
   private lastOkAt?: number;
   private listings: PromoListing[] = [];
+  /** Status da API de eventos quando ela recusa (as Super Odds ficam só na lista) */
+  private eventsBlocked?: number;
+  private readonly net = new NetStats();
   private readonly log = createLogger('fut365');
 
   constructor(private readonly opts: Fut365Options) {
@@ -283,7 +294,7 @@ export class Fut365BoostSource extends EventEmitter implements Source {
   }
 
   status(): SourceStatus {
-    return { book: 'fut365', state: this.state, quotes: this.listings.length, lastMessageAt: this.lastOkAt, detail: this.detail };
+    return { book: 'fut365', state: this.state, quotes: this.listings.length, lastMessageAt: this.lastOkAt, detail: this.detail, ...this.net.fields() };
   }
 
   start(): void {
@@ -313,8 +324,24 @@ export class Fut365BoostSource extends EventEmitter implements Source {
     await sleep(5_000);
   }
 
-  /** GET pela própria aba (mesma origem e cookies, inclusive a liberação do Cloudflare). */
+  private get direct(): boolean {
+    return this.opts.transport === 'direct';
+  }
+
+  /** GET pela própria aba (mesma origem e cookies) ou, no modo direto, do próprio servidor. */
   private async get(path: string): Promise<{ status: number; text: string }> {
+    if (this.direct) {
+      try {
+        const res = await fetch(new URL(path, this.opts.siteUrl), {
+          headers: { 'user-agent': BROWSER_UA, accept: path.startsWith('/api/') ? 'application/json' : 'text/html', 'cache-control': 'no-cache' },
+          signal: AbortSignal.timeout(30_000),
+        });
+        this.net.record(res.status);
+        return { status: res.status, text: await res.text() };
+      } catch (e) {
+        return { status: 0, text: String(e) };
+      }
+    }
     return (await this.page.evaluate(async (u: string) => {
       try {
         const res = await fetch(u, { headers: { 'cache-control': 'no-cache' } });
@@ -335,11 +362,15 @@ export class Fut365BoostSource extends EventEmitter implements Source {
     // Mercado completo dos jogos com Super Odd de uma seleção (para cobrir o vencedor).
     const ids = [...new Set(boosts.filter((b) => !b.builder && b.picks.length === 1).map((b) => b.eventId))].slice(0, 100);
     let events: Fut365Event[] = [];
+    this.eventsBlocked = undefined;
     if (ids.length) {
       await sleep(500);
       const r = await this.get(`/api/esportes/eventos?lista=favoritos&ids=${ids.join(',')}`);
       if (r.status === 200) events = (JSON.parse(r.text) as { events?: Fut365Event[] }).events ?? [];
-      else this.log.warn(`eventos das Super Odds: HTTP ${r.status}`);
+      else {
+        this.eventsBlocked = r.status;
+        if (!this.direct) this.log.warn(`eventos das Super Odds: HTTP ${r.status}`);
+      }
     }
     const offers = fut365Offers(boosts, events, listings, this.opts.siteUrl, now);
     this.listings = listings;
@@ -347,6 +378,7 @@ export class Fut365BoostSource extends EventEmitter implements Source {
     this.emit('listings', listings);
     const builders = listings.filter((l) => l.kind === 'special').length;
     this.detail = `${listings.length} Super Odds (${builders} combinadas com aposta máx., ${offers.length} em mercado principal)`;
+    if (this.eventsBlocked) this.detail += ` · API de eventos recusa o IP deste servidor (HTTP ${this.eventsBlocked}): sem montar sure até a casa liberar`;
   }
 
   private async loop(): Promise<void> {
@@ -354,7 +386,7 @@ export class Fut365BoostSource extends EventEmitter implements Source {
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
-        if (!this.browser || !this.page || this.page.isClosed()) await this.connect();
+        if (!this.direct && (!this.browser || !this.page || this.page.isClosed())) await this.connect();
         await this.scan();
         failures = 0;
         this.lastOkAt = Date.now();
@@ -365,8 +397,14 @@ export class Fut365BoostSource extends EventEmitter implements Source {
         const challenge = err instanceof ChallengeError;
         this.state = challenge || failures >= 2 ? 'error' : 'degraded';
         this.detail = challenge
-          ? 'Cloudflare pediu verificação: passe por ela na aba da fut365 no Edge do bot'
+          ? this.direct
+            ? 'o Cloudflare da casa recusa o IP deste servidor; peça a liberação do IP para usar sem navegador'
+            : 'Cloudflare pediu verificação: passe por ela na aba da fut365 no Edge do bot'
           : (err as Error).message;
+        if (this.direct) {
+          await sleep(challenge ? 30 * 60_000 : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
+          continue;
+        }
         if (failures === 1 || failures % 10 === 0) this.log.warn(`falhou (${failures}x)`, err);
         if (challenge) await this.page?.goto(`${this.opts.siteUrl}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
         if (!challenge && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;

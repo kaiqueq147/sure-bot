@@ -13,6 +13,8 @@ import { BetbySource } from '../src/sources/betby.js';
 import { CloudbetSource } from '../src/sources/cloudbet.js';
 import { PolymarketSource } from '../src/sources/polymarket.js';
 import { StakeSource } from '../src/sources/stake.js';
+import { StakeHttpTransport } from '../src/sources/stakeHttp.js';
+import { StakeSportsbookSource } from '../src/sources/stakeSportsbook.js';
 import { ThunderpickSource } from '../src/sources/thunderpick.js';
 import type { BookId, Source } from '../src/types.js';
 
@@ -23,12 +25,24 @@ const want = (book: BookId, byDefault = true) =>
   picked.length ? picked.includes(book) : byDefault || args.includes('--all');
 
 const store = new OddsStore();
+const stakeSource = (): Source => {
+  if (config.stake.feed === 'sportsbook') return new StakeSportsbookSource(store, config.stake);
+  if (config.stake.feed !== 'http') return new StakeSource(store, config.stake);
+  const transport = new StakeHttpTransport({
+    url: config.stake.apiUrl,
+    lang: config.stake.lang,
+    browser: config.stake.httpBrowser,
+    minGapMs: config.stake.httpGapMs,
+    proxyUrl: config.stake.proxyUrl,
+  });
+  return new StakeSource(store, { ...config.stake, transport });
+};
 const factories: Array<[BookId, () => Source]> = [
   ['polymarket', () => new PolymarketSource(store, config.polymarket)],
   ['thunderpick', () => new ThunderpickSource(store, config.thunderpick)],
   ['duel', () => new BetbySource(store, config.duel)],
   ['cloudbet', () => new CloudbetSource(store, config.cloudbet)],
-  ['stake', () => new StakeSource(store, config.stake)],
+  ['stake', stakeSource],
 ];
 const sources = factories
   .filter(([book]) => want(book, book !== 'thunderpick'))

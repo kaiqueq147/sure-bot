@@ -3,7 +3,7 @@ import { backoffDelay, createLogger, sleep } from "../core/logger.js";
 import { Ewma } from "../core/Health.js";
 import { describeHttpError } from "./httpError.js";
 import { NetStats } from "./netStats.js";
-import type { StakePageTransport } from "./stakeBrowser.js";
+import type { StakePageResponse } from "./stakeBrowser.js";
 import { hotEvents } from "../core/hotEvents.js";
 import {
   derivedQuoteFields,
@@ -71,6 +71,11 @@ interface Tracked {
   live: boolean;
 }
 
+export interface StakeTransport {
+  post(body: { query: string; operationName: string; variables?: Record<string, unknown> }): Promise<StakePageResponse>;
+  reset(): Promise<void>;
+}
+
 export interface StakeOptions {
   apiUrl: string;
   siteUrl: string;
@@ -87,8 +92,8 @@ export interface StakeOptions {
   tradPrematchMax?: number;
   /** Só pré-jogo que começa dentro desta janela (horas) */
   tradHorizonH?: number;
-  /** Consultas pela aba da Stake no navegador (passa pelo anti-bot); sem ele, fetch direto */
-  transport?: StakePageTransport;
+  /** Consultas pela aba/HTTP da Stake (passa pelo anti-bot); sem ele, fetch direto */
+  transport?: StakeTransport;
 }
 
 export const STAKE_SPORTS: Record<string, Game> = {

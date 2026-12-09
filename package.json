@@ -17,6 +17,7 @@
     "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
+    "impit": "^0.14.10",
     "playwright": "^1.64.0",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",

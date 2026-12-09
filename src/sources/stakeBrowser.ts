@@ -57,14 +57,14 @@ export class StakePageTransport {
     }
   }
 
-  post(body: { query: string; operationName: string }): Promise<StakePageResponse> {
+  post(body: { query: string; operationName: string; variables?: Record<string, unknown> }): Promise<StakePageResponse> {
     const run = async (): Promise<StakePageResponse> => {
       await this.ensure();
       const wait = this.lastAt + this.opts.minGapMs - Date.now();
       if (wait > 0) await sleep(wait);
       this.lastAt = Date.now();
       return (await this.page.evaluate(
-        async ({ path, lang, body }: { path: string; lang: string; body: { query: string; operationName: string } }) => {
+        async ({ path, lang, body }: { path: string; lang: string; body: { query: string; operationName: string; variables?: Record<string, unknown> } }) => {
           try {
             const res = await fetch(path, {
               method: 'POST',
