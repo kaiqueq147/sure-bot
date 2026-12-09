@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { bookName } from '../core/books.js';
 import type { OddsStore } from '../core/OddsStore.js';
 import { drawLabel, marketLabel } from '../core/markets.js';
 import type { MatchPair } from '../matching/matcher.js';
@@ -28,7 +29,7 @@ const REOPEN_GRACE_MS = 15_000;
  * Margem 1/casa + 1/empate + 1/fora < 1 = lucro garantido com três apostas.
  * Cada perna fica numa casa diferente (nunca duas apostas na mesma casa).
  *
- * Lay na Polymarket: back de um resultado numa casa + "Não" desse resultado na Polymarket
+ * Lay (Polymarket, Golazo): back de um resultado numa casa + "Não" desse resultado em outra
  * (o "Não" cobre os outros dois). Margem 1/back + 1/lay < 1 = lucro garantido com duas apostas.
  *
  * Mesma API de eventos do ArbitrageEngine: `opportunity` (Opportunity) e `closed` (id, reason).
@@ -110,19 +111,9 @@ export class ThreeWayEngine extends EventEmitter {
       // Referência para nomes/horário: um membro na orientação do grupo.
       const ref = (fresh.find((m) => !m.flip) ?? fresh[0]).q;
 
-      // 3 pernas, uma casa diferente para cada resultado (os membros do grupo já são de casas distintas).
-      const picks = this.bestDistinct(members);
-      if (picks) {
-        const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
-        const pct = profitPct(margin);
-        if (margin < 1 && pct >= this.opts.minProfitPct) {
-          const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
-          alive.add(id);
-          this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
-        }
-      }
-
-      // 2 pernas: back do resultado em uma casa + lay ("Não") dele na Polymarket.
+      // 2 pernas: back do resultado em uma casa + lay ("Não") dele em outra (Polymarket, Golazo).
+      // O lay vem primeiro: com lay lucrativo no grupo, ele substitui o 3 vias (sem perna no empate).
+      let hasLay = false;
       for (const o of OUTCOMES) {
         const layId = `lay:${g.id}:${o}`;
         groupIds.add(layId);
@@ -145,7 +136,20 @@ export class ThreeWayEngine extends EventEmitter {
         const pct = profitPct(best.margin);
         if (pct < this.opts.minProfitPct) continue;
         alive.add(layId);
+        hasLay = true;
         this.upsert(layId, g.id, g.score, ref, [best.back, best.lay], best.quotes, best.margin, pct, now);
+      }
+
+      // 3 pernas (com o empate), uma casa diferente para cada resultado: só sem lay lucrativo.
+      const picks = hasLay ? null : this.bestDistinct(members);
+      if (picks) {
+        const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
+        const pct = profitPct(margin);
+        if (margin < 1 && pct >= this.opts.minProfitPct) {
+          const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
+          alive.add(id);
+          this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
+        }
       }
     }
 
@@ -181,7 +185,7 @@ export class ThreeWayEngine extends EventEmitter {
     return OUTCOMES.map((o, i) => ({ o, m: members[best!.idx[i]], eff: eff[best!.idx[i]][i] }));
   }
 
-  /** Perna lay: compra do "Não" do resultado na Polymarket (ganha com os outros dois resultados). */
+  /** Perna lay: o "Não" do resultado (Polymarket, Golazo): ganha com os outros dois resultados. */
   private layLeg(q: Quote, o: Outcome, flip: boolean, odds: number, ref: Quote): Leg {
     const side = sideOf(o, flip);
     return {
@@ -255,7 +259,7 @@ export class ThreeWayEngine extends EventEmitter {
     if (ref.startTime && ref.startTime <= now) warnings.push('Jogo ao vivo: um gol muda as odds em segundos.');
     const layLeg = legs.find((l) => l.lay);
     if (layLeg) {
-      warnings.push(`Lay na Polymarket: compre o "Não" do mercado "${layLeg.selection.replace(/^Não — /, '')}" (ganha com qualquer outro resultado).`);
+      warnings.push(`Lay na ${bookName(layLeg.book)}: aposte no "Não" de "${layLeg.selection.replace(/^Não — /, '')}" (ganha com qualquer outro resultado).`);
     }
     legs.forEach((lg, i) => {
       const peers = quotes.filter((q, j) => j !== i && q.key !== quotes[i].key);

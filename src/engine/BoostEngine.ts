@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { bookName } from '../core/books.js';
 import type { OddsStore } from '../core/OddsStore.js';
 import { drawLabel, WINNER } from '../core/markets.js';
 import { matchQuotes, type MatchOptions } from '../matching/matcher.js';
@@ -35,14 +36,13 @@ interface Pick {
 /**
  * Arbitragem com odd aumentada: a seleção turbinada na Stake contra a melhor odd de cada um dos
  * outros resultados em outras casas pareadas, cada perna numa casa diferente (nunca a própria casa
- * da aumentada). No 1X2 também tenta o lay: o "Não" do resultado aumentado na Polymarket.
+ * da aumentada). No 1X2 também tenta o lay: o "Não" do resultado aumentado (Polymarket, Golazo).
  * A perna aumentada leva `stakeCap` (aposta máxima da promoção, limitada também pelo retorno
  * máximo), e o painel encolhe a banca para caber.
  *
  * Mesma API de eventos dos outros motores: `opportunity` (Opportunity) e `closed` (id, reason).
  */
 /** Nome da casa nos avisos */
-const BOOK_NAME: Partial<Record<BookId, string>> = { stake: 'Stake', play99: '99play', br365: 'BR365', fut365: 'fut365', chute: 'Chute da Sorte', oddsturbo: 'OddsTurbo' };
 const bookOf = (o: BoostOffer): BookId => o.book ?? 'stake';
 /** Jogo da casa da aumentada (os ids de jogo só são únicos dentro da casa) */
 const fixtureKey = (o: BoostOffer) => `${bookOf(o)}:${o.fixtureId}`;
@@ -253,7 +253,9 @@ export class BoostEngine extends EventEmitter {
       if (others.length === 2) {
         for (const a of cands[0]) for (const b of cands[1]) tryCombo([a, b], ordered([a, b]));
       }
-      // Lay na Polymarket: o "Não" do resultado aumentado cobre sozinho os outros dois (1X2).
+      // Lay (Polymarket, Golazo): o "Não" do resultado aumentado cobre sozinho os outros dois (1X2).
+      // Com lay lucrativo, ele tem prioridade sobre a cobertura com o empate.
+      let bestLay: typeof best;
       if (o.outcomes.length === 3 && boosted.role !== 'other') {
         for (const { c, q } of covers) {
           if (!isThreeWay(q)) continue;
@@ -267,9 +269,11 @@ export class BoostEngine extends EventEmitter {
             depth: side === 'A' ? q.depthLayA : side === 'B' ? q.depthLayB : q.depthLayDraw,
           };
           const pick: Pick = { odds, eff: leg.effectiveOdds, leg, score: c.score };
-          tryCombo([pick], [boostLeg, leg]);
+          const margin = 1 / boostLeg.effectiveOdds + 1 / leg.effectiveOdds;
+          if (leg.book !== book && (!bestLay || margin < bestLay.margin)) bestLay = { legs: [boostLeg, leg], margin, score: c.score };
         }
       }
+      if (bestLay && bestLay.margin < 1) best = bestLay;
       if (!best) continue;
       const { legs, margin, score } = best;
       if (margin >= 1) continue;
@@ -297,7 +301,7 @@ export class BoostEngine extends EventEmitter {
     const firstSeen = prev?.firstSeen ?? now;
     const status = now - firstSeen >= this.opts.confirmMs ? 'confirmed' : 'pending';
     const book = bookOf(o);
-    const name = BOOK_NAME[book] ?? book;
+    const name = bookName(book);
     const boost: BoostInfo = {
       book,
       promoId: o.promoId,
@@ -330,7 +334,7 @@ export class BoostEngine extends EventEmitter {
     if (o.maxStake === undefined) warnings.push(`A ${name} não informa a aposta máxima da aumentada: confira no bilhete antes de cobrir.`);
     if (score < 0.9) warnings.push(`Correspondência de times incerta (score ${score.toFixed(2)}).`);
     const lay = legs.find((l) => l.lay);
-    if (lay) warnings.push(`Lay na Polymarket: compre o "Não" de "${lay.selection.replace(/^Não — /, '')}" (ganha com qualquer outro resultado).`);
+    if (lay) warnings.push(`Lay na ${bookName(lay.book)}: aposte no "Não" de "${lay.selection.replace(/^Não — /, '')}" (ganha com qualquer outro resultado).`);
     const opp: Opportunity = {
       id,
       pairId: `boost:${fixtureKey(o)}`,

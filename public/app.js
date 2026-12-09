@@ -338,7 +338,16 @@ function setConn(kind, text) {
 }
 
 function handle(msg) {
+  apply(msg);
+  updateEmpty();
+}
+
+/** Aplica uma mensagem do servidor. `batch` = várias mensagens agrupadas numa janela de ~200 ms. */
+function apply(msg) {
   switch (msg.type) {
+    case 'batch':
+      msg.items.forEach(apply);
+      break;
     case 'snapshot': {
       const ids = new Set(msg.opportunities.map((o) => o.id));
       for (const [id, entry] of state.opps) if (!ids.has(id)) removeCard(id, entry);
@@ -385,7 +394,6 @@ function handle(msg) {
       renderHealth(msg.health);
       break;
   }
-  updateEmpty();
 }
 
 // ------------------------------------------------------------------ status
@@ -964,7 +972,7 @@ function renderCard(entry, prev) {
   opp.legs.forEach((leg, i) => {
     const box = rows[i];
     box.style.setProperty('--book', BOOKS[leg.book]?.color ?? '#3b82f6');
-    // Lay: compra do "Não" da seleção na Polymarket (ganha com qualquer outro resultado).
+    // Lay: o "Não" da seleção (Polymarket, Golazo): ganha com qualquer outro resultado.
     $('.book', box).textContent = `${BOOK_LABEL[leg.book] ?? leg.book}${leg.lay ? ' · lay (Não)' : ''}`;
     box.classList.toggle('lay', !!leg.lay);
     const oddsBox = $('.quote-price', box);

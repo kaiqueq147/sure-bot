@@ -404,7 +404,7 @@ const server = startServer({
       db?.blockPair(entry);
       log.info(`par bloqueado: ${entry.label}`);
       rematchAll();
-      server.broadcast({ type: 'blocked', items: [...blocked.values()] });
+      server.broadcast({ type: 'blocked', items: [...blocked.values()] }, 'blocked');
       return { ok: true, persisted: !!db };
     },
     unblock: (body) => {
@@ -415,7 +415,7 @@ const server = startServer({
       const [x, y] = a < b ? [a, b] : [b, a];
       db?.unblockPair(x, y);
       rematchAll();
-      server.broadcast({ type: 'blocked', items: [...blocked.values()] });
+      server.broadcast({ type: 'blocked', items: [...blocked.values()] }, 'blocked');
       return { ok: true, removed: true };
     },
     clear: () => {
@@ -437,7 +437,7 @@ const LOG_FORGET_MS = 10 * 60_000;
 const logged = new Map<string, { maxProfit: number; at: number }>();
 for (const engine of arbSources) {
   engine.on('opportunity', (opp: Opportunity) => {
-    server.broadcast({ type: 'opportunity', opportunity: withAges(opp) });
+    server.broadcast({ type: 'opportunity', opportunity: withAges(opp) }, `opp:${opp.id}`);
     refreshHotEvents();
     if (opp.status !== 'confirmed') return;
     db?.recordDetected({
@@ -457,7 +457,7 @@ for (const engine of arbSources) {
     log.info(`ARB +${opp.profitPct.toFixed(2)}% ${opp.eventName}${market} | ${legs}`);
   });
   engine.on('closed', (id: string, reason: string) => {
-    server.broadcast({ type: 'closed', id, reason });
+    server.broadcast({ type: 'closed', id, reason }, `opp:${id}`);
     refreshHotEvents();
     db?.closeDetected(id, reason);
   });
@@ -486,7 +486,22 @@ const evSignature = (bet: ValueBet) =>
     if (k === 'warnings') return (v as string[]).map((w) => w.replace(/há \d+s/, 'há'));
     return v;
   });
+/**
+ * O scanner pode mudar várias vezes por segundo: o painel recebe no máximo um delta por
+ * `EV_PUSH_MS`, calculado sobre a lista mais recente (as mudanças intermediárias se fundem).
+ */
+const EV_PUSH_MS = 1_000;
+let evLatest: ValueBet[] | undefined;
+let evTimer: NodeJS.Timeout | undefined;
 valueScanner.on('changed', (raw: ValueBet[]) => {
+  evLatest = raw;
+  evTimer ??= setTimeout(pushEv, EV_PUSH_MS);
+});
+function pushEv(): void {
+  evTimer = undefined;
+  const raw = evLatest;
+  evLatest = undefined;
+  if (!raw) return;
   const items = withPairing(raw);
   const upsert: ValueBet[] = [];
   const ids = new Set<string>();
@@ -500,7 +515,7 @@ valueScanner.on('changed', (raw: ValueBet[]) => {
   const remove = [...evSent.keys()].filter((id) => !ids.has(id));
   for (const id of remove) evSent.delete(id);
   if (upsert.length || remove.length) server.broadcast({ type: 'ev-delta', upsert, remove });
-});
+}
 valueScanner.start();
 
 // A lista de promoções é pequena e muda a cada varredura das fontes (minutos): vai inteira.
@@ -510,7 +525,7 @@ onPromos = () => {
   const sig = JSON.stringify(list, (k, v) => (k === 'updatedAt' ? undefined : v));
   if (sig === promosSig) return;
   promosSig = sig;
-  server.broadcast({ type: 'promos', promos: list });
+  server.broadcast({ type: 'promos', promos: list }, 'promos');
 };
 // As fontes varrem a cada poucos minutos: reavalia a validade antes disso para tirar as que venceram.
 setInterval(() => onPromos(), 10_000);

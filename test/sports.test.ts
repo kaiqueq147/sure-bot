@@ -229,3 +229,58 @@ test('ttlMs do quote substitui a TTL da casa (pré-jogo buscado com menos frequ�
   assert.equal(store.isFresh(prematch, now), true, 'com ttlMs o pré-jogo de 60s ainda vale');
   assert.equal(store.isFresh({ ...prematch, updatedAt: now - 140_000 }, now), false);
 });
+
+test('lay da Golazo: "Não" do 1X2 cobre o back de outra casa, com o limite do livro e aviso com o nome da casa', async () => {
+  const store = new OddsStore();
+  const engines = [new ArbitrageEngine(store, engineOpts, 'stake', 'golazo')];
+  const three = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), engineOpts);
+  store.upsert(quote({ key: 'stake:1', book: 'stake', teamA: 'Como', teamB: 'Real Betis', oddsA: 2.75, oddsB: 2.6, oddsDraw: 3.5 }));
+  // A Golazo lista o Betis primeiro: o "Não Como" é o layB dela.
+  store.upsert(quote({
+    key: 'golazo:g1', book: 'golazo', teamA: 'Real Betis', teamB: 'Como', oddsA: 2.68, oddsB: 2.59, oddsDraw: 3.92,
+    layA: 1.568, layB: 1.65, layDraw: 1.327, maxStakeLayB: 120,
+  }));
+  await flush();
+  three.evaluate();
+  const lay = three.list().find((o) => o.id.startsWith('lay:'))!;
+  assert.ok(lay, 'back Como na Stake + Não Como na Golazo');
+  assert.deepEqual(lay.legs.map((l) => `${l.book}:${l.side}:${l.lay ? 'lay' : 'back'}@${l.odds}`), ['stake:A:back@2.75', 'golazo:B:lay@1.65']);
+  assert.equal(lay.legs[1].selection, 'Não — Como');
+  assert.equal(lay.legs[1].maxStake, 120);
+  assert.ok(Math.abs(lay.margin - (1 / 2.75 + 1 / 1.65)) < 1e-9);
+  assert.ok(lay.warnings.some((w) => w.startsWith('Lay na Golazo:')));
+  for (const e of engines) e.stop();
+  three.stop();
+});
+
+test('3 vias: com lay lucrativo, sugere o lay e não a perna do empate', async () => {
+  const store = new OddsStore();
+  const engines = [
+    new ArbitrageEngine(store, engineOpts, 'stake', 'golazo'),
+    new ArbitrageEngine(store, engineOpts, 'stake', 'cloudbet'),
+    new ArbitrageEngine(store, engineOpts, 'cloudbet', 'golazo'),
+  ];
+  const three = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), engineOpts);
+  store.upsert(quote({ key: 'stake:1', book: 'stake', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.9, oddsB: 2.4, oddsDraw: 4.2 }));
+  store.upsert(quote({ key: 'cloudbet:1', book: 'cloudbet', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.5, oddsB: 3.6, oddsDraw: 3.0 }));
+  // 3 vias daria 1/2,9 + 1/3,9 + 1/3,6 = 0,879, mas o lay (1/2,9 + 1/1,62 = 0,962) tem prioridade.
+  store.upsert(quote({
+    key: 'golazo:1', book: 'golazo', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.5, oddsB: 3.4, oddsDraw: 3.9,
+    layA: 1.62, layB: 1.3, layDraw: 1.2,
+  }));
+  await flush();
+  three.evaluate();
+  const list = three.list();
+  assert.equal(list.filter((o) => o.legs.length === 3).length, 0, 'sem 3 vias com empate');
+  assert.ok(list.every((o) => !o.legs.some((l) => l.side === 'D' && !l.lay)), 'nenhuma perna no empate');
+  const lay = list.find((o) => o.id.startsWith('lay:'))!;
+  assert.deepEqual(lay.legs.map((l) => `${l.book}:${l.side}:${l.lay ? 'lay' : 'back'}@${l.odds}`), ['stake:A:back@2.9', 'golazo:A:lay@1.62']);
+
+  // Sem lay lucrativo, o 3 vias volta.
+  store.upsert(quote({ key: 'golazo:1', book: 'golazo', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.5, oddsB: 3.4, oddsDraw: 3.9, layA: 1.4, layB: 1.3, layDraw: 1.2 }));
+  await flush();
+  three.evaluate();
+  assert.equal(three.list().filter((o) => o.legs.length === 3).length, 1);
+  for (const e of engines) e.stop();
+  three.stop();
+});

@@ -1,6 +1,7 @@
 import type { OddsStore } from '../core/OddsStore.js';
 import { backoffDelay, createLogger, sleep } from '../core/logger.js';
 import { derivedQuoteFields, isHalfLine, WINNER } from '../core/markets.js';
+import { JsonClient } from './http.js';
 import { NetStats } from './netStats.js';
 import type { Game, MarketSpec, Quote, Source, SourceStatus } from '../types.js';
 
@@ -36,9 +37,10 @@ export interface GolazoGame {
   participants: Array<{ id: string; homeAway: 'home' | 'away'; displayName?: string; longName?: string }>;
   homeMoneylines?: GolazoOrder[];
   awayMoneylines?: GolazoOrder[];
-  homeMoneylines1x2?: { homeYes?: GolazoOrder[] };
-  awayMoneylines1x2?: { awayYes?: GolazoOrder[] };
-  draw1x2?: { drawYes?: GolazoOrder[] };
+  /** 1X2: `*Yes` = o resultado acontece; `*No` = lay (ganha com qualquer um dos outros dois) */
+  homeMoneylines1x2?: { homeYes?: GolazoOrder[]; homeNo?: GolazoOrder[] };
+  awayMoneylines1x2?: { awayYes?: GolazoOrder[]; awayNo?: GolazoOrder[] };
+  draw1x2?: { drawYes?: GolazoOrder[]; drawNo?: GolazoOrder[] };
   homeSpreads?: Record<string, GolazoOrder[]>;
   awaySpreads?: Record<string, GolazoOrder[]>;
   over?: Record<string, GolazoOrder[]>;
@@ -134,6 +136,10 @@ export interface GolazoOdds {
   a: Best | null;
   b: Best | null;
   draw?: Best | null;
+  /** Lay do 1X2 (o "Não" de casa, empate e fora) */
+  layA?: Best | null;
+  layB?: Best | null;
+  layDraw?: Best | null;
 }
 
 /** Linhas como vêm nas chaves ("-2.5", "0.25"). */
@@ -145,7 +151,17 @@ export function golazoMarkets(g: GolazoGame, game: Game): GolazoOdds[] {
     const home = best(g.homeMoneylines1x2?.homeYes);
     const away = best(g.awayMoneylines1x2?.awayYes);
     const draw = best(g.draw1x2?.drawYes);
-    if (home || away || draw) out.push({ spec: WINNER, a: home, b: away, draw });
+    if (home || away || draw) {
+      out.push({
+        spec: WINNER,
+        a: home,
+        b: away,
+        draw,
+        layA: best(g.homeMoneylines1x2?.homeNo),
+        layB: best(g.awayMoneylines1x2?.awayNo),
+        layDraw: best(g.draw1x2?.drawNo),
+      });
+    }
   } else {
     const home = best(g.homeMoneylines);
     const away = best(g.awayMoneylines);
@@ -175,11 +191,11 @@ export class GolazoSource implements Source {
   readonly name = 'golazo';
   private readonly log = createLogger('golazo');
   private readonly net = new NetStats();
+  private readonly http: JsonClient;
   private stopped = true;
   private state: SourceStatus['state'] = 'idle';
   private detail?: string;
   private lastOkAt?: number;
-  private latencyMs?: number;
   /** esporte -> chaves publicadas por ele (cada busca só poda as próprias) */
   private readonly keysBySport = new Map<string, Set<string>>();
   private readonly published = new Map<string, string>();
@@ -188,7 +204,15 @@ export class GolazoSource implements Source {
   constructor(
     private readonly store: OddsStore,
     private readonly opts: GolazoOptions,
-  ) {}
+  ) {
+    // A chave só vai para a API da Golazo (api.4casters.io), nunca para outro lugar.
+    this.http = new JsonClient({
+      headers: { authorization: opts.apiKey },
+      timeoutMs: 60_000,
+      net: this.net,
+      label: () => 'Golazo',
+    });
+  }
 
   start(): void {
     if (!this.opts.apiKey) {
@@ -204,6 +228,7 @@ export class GolazoSource implements Source {
 
   stop(): void {
     this.stopped = true;
+    this.http.close();
   }
 
   status(): SourceStatus {
@@ -213,7 +238,7 @@ export class GolazoSource implements Source {
       quotes: this.store.count('golazo'),
       lastMessageAt: this.lastOkAt,
       detail: this.detail,
-      latencyMs: this.latencyMs,
+      latencyMs: this.http.latencyMs ?? undefined,
       ...this.net.fields(),
     };
   }
@@ -255,21 +280,7 @@ export class GolazoSource implements Source {
     u.searchParams.set('leagueRequested', 'ALL');
     u.searchParams.set('limit', '500');
     u.searchParams.set('lines', 'main');
-    const t0 = Date.now();
-    const res = await fetch(u, {
-      headers: { authorization: this.opts.apiKey, accept: 'application/json' },
-      signal: AbortSignal.timeout(60_000),
-    });
-    this.net.record(res.status);
-    if (!res.ok) {
-      const err = new Error(`HTTP ${res.status}`) as Error & { status?: number; retryAfterMs?: number };
-      err.status = res.status;
-      const ra = Number(res.headers.get('retry-after'));
-      if (res.status === 429) err.retryAfterMs = Number.isFinite(ra) && ra > 0 ? ra * 1000 : 60_000;
-      throw err;
-    }
-    const body = (await res.json()) as { data?: { games?: GolazoGame[] } };
-    this.latencyMs = Date.now() - t0;
+    const body = await this.http.get<{ data?: { games?: GolazoGame[] } }>(u);
     return body.data?.games ?? [];
   }
 
@@ -293,7 +304,8 @@ export class GolazoSource implements Source {
         const fields = derivedQuoteFields(eventKey, m.spec, teamA, teamB, game);
         keys.add(fields.key);
         const draw = m.draw !== undefined ? m.draw : undefined;
-        const sig = `${m.a?.odds}|${m.a?.max}|${m.b?.odds}|${m.b?.max}|${draw?.odds}|${draw?.max}|${g.live}`;
+        const lays = [m.layA, m.layB, m.layDraw].map((x) => `${x?.odds}/${x?.max}`).join('|');
+        const sig = `${m.a?.odds}|${m.a?.max}|${m.b?.odds}|${m.b?.max}|${draw?.odds}|${draw?.max}|${lays}|${g.live}`;
         const prev = this.store.get(fields.key);
         if (prev && this.published.get(fields.key) === sig) {
           prev.updatedAt = now;
@@ -321,6 +333,13 @@ export class GolazoSource implements Source {
         if (m.draw !== undefined) {
           q.oddsDraw = m.draw?.odds ?? null;
           q.maxStakeDraw = m.draw?.max;
+          // Lay: o "Não" de um resultado cobre sozinho os outros dois (2 pernas em vez de 3).
+          q.layA = m.layA?.odds ?? null;
+          q.layB = m.layB?.odds ?? null;
+          q.layDraw = m.layDraw?.odds ?? null;
+          q.maxStakeLayA = m.layA?.max;
+          q.maxStakeLayB = m.layB?.max;
+          q.maxStakeLayDraw = m.layDraw?.max;
         }
         this.store.upsert(q);
       }

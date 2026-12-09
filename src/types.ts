@@ -101,7 +101,7 @@ export interface Quote {
   depthA?: DepthLevel[];
   depthB?: DepthLevel[];
   /**
-   * Lay na Polymarket (1X2 em três Sim/Não): odd de comprar o "Não" de cada resultado. "Não A" paga
+   * Lay no 1X2 (Polymarket: três Sim/Não; Golazo: `homeNo`/`drawNo`/`awayNo`): odd de comprar o "Não" de cada resultado. "Não A" paga
    * se der empate ou B, então cobre sozinho os outros dois resultados. Ausente nas demais casas.
    */
   layA?: number | null;

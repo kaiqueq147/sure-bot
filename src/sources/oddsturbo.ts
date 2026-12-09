@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { OddsStore } from '../core/OddsStore.js';
 import { backoffDelay, createLogger, sleep } from '../core/logger.js';
 import { derivedQuoteFields, isHalfLine, WINNER } from '../core/markets.js';
+import { JsonClient } from './http.js';
 import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
 import type { Game, MarketSpec, PromoListing, Quote, Source, SourceStatus } from '../types.js';
@@ -389,11 +390,12 @@ export class OddsTurboSource extends EventEmitter implements Source {
   readonly name = 'oddsturbo';
   private readonly log = createLogger('oddsturbo');
   private readonly net = new NetStats();
+  /** Conexões reaproveitadas, gzip e pedido condicional: listas sem mudança voltam em 304, sem corpo. */
+  private readonly http: JsonClient;
   private stopped = true;
   private state: SourceStatus['state'] = 'idle';
   private detail?: string;
   private lastOkAt?: number;
-  private latencyMs?: number;
   private readonly keys: Record<Feed, Set<string>> = { prematch: new Set(), live: new Set() };
   private readonly published = new Map<string, string>();
   private next = { prematch: 0, live: 0, promos: 0 };
@@ -405,6 +407,14 @@ export class OddsTurboSource extends EventEmitter implements Source {
     private readonly opts: OddsTurboOptions,
   ) {
     super();
+    this.http = new JsonClient({
+      base: opts.apiBase,
+      headers: { 'user-agent': 'hero-sures/1.0' },
+      timeoutMs: 30_000,
+      net: this.net,
+      // As páginas do pré-jogo (`depois=`) e os detalhes das partidas mudam de URL: guarda mais.
+      maxCached: 256,
+    });
   }
 
   start(): void {
@@ -415,6 +425,7 @@ export class OddsTurboSource extends EventEmitter implements Source {
 
   stop(): void {
     this.stopped = true;
+    this.http.close();
   }
 
   status(): SourceStatus {
@@ -424,28 +435,13 @@ export class OddsTurboSource extends EventEmitter implements Source {
       quotes: this.store.count('oddsturbo'),
       lastMessageAt: this.lastOkAt,
       detail: this.detail,
-      latencyMs: this.latencyMs,
+      latencyMs: this.http.latencyMs ?? undefined,
       ...this.net.fields(),
     };
   }
 
-  private async get<T>(path: string): Promise<T> {
-    const t0 = Date.now();
-    const res = await fetch(`${this.opts.apiBase}${path}`, {
-      headers: { accept: 'application/json', 'user-agent': 'hero-sures/1.0' },
-      signal: AbortSignal.timeout(30_000),
-    });
-    this.net.record(res.status);
-    if (!res.ok) {
-      const err = new Error(`${path.split('?')[0]}: HTTP ${res.status}`) as Error & { status?: number; retryAfterMs?: number };
-      err.status = res.status;
-      const ra = Number(res.headers.get('retry-after'));
-      if (res.status === 429) err.retryAfterMs = Number.isFinite(ra) && ra > 0 ? ra * 1000 : 60_000;
-      throw err;
-    }
-    const body = (await res.json()) as T;
-    this.latencyMs = Date.now() - t0;
-    return body;
+  private get<T>(path: string): Promise<T> {
+    return this.http.get<T>(path);
   }
 
   private async tick(now: number): Promise<boolean> {

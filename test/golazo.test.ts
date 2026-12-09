@@ -62,3 +62,15 @@ test('luta: vencedor de 2 vias pelas moneylines', () => {
   assert.equal(win.a!.odds, 1.678);
   assert.equal(win.b!.odds, 2.405);
 });
+
+test('futebol: lay do 1X2 pelos *No (melhor odd e liquidez nela)', () => {
+  const g = base({
+    homeMoneylines1x2: { homeYes: [o(159, 60)], homeNo: [o(-164.5, 1974), o(-170, 50)] },
+    awayMoneylines1x2: { awayYes: [o(168, 58)], awayNo: [o(-176, 99)] },
+    draw1x2: { drawYes: [o(292, 183)], drawNo: [o(-306, 50)] },
+  });
+  const win = golazoMarkets(g, 'soccer').find((x) => x.spec.type === 'winner')!;
+  assert.deepEqual(win.layA, { odds: 1.608, max: 1974 });
+  assert.deepEqual(win.layB, { odds: 1.568, max: 99 });
+  assert.deepEqual(win.layDraw, { odds: 1.327, max: 50 });
+});
