@@ -4,7 +4,30 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createLogger, sleep } from '../core/logger.js';
 import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
-import type { BookId, PromoListing, Source, SourceStatus } from '../types.js';
+import type { BookId, Game, PromoListing, Source, SourceStatus } from '../types.js';
+import { BETBY_SPORT_IDS, BETBY_TRADITIONAL_SPORT_IDS } from './betby.js';
+import type { HttpClient } from './impit.js';
+
+const gameOfSport = (sport?: string): Game | undefined =>
+  sport ? BETBY_SPORT_IDS[sport] ?? BETBY_TRADITIONAL_SPORT_IDS[sport] : undefined;
+const floor2 = (x: number) => Math.floor(x * 100 + 1e-6) / 100;
+
+const MARKET_NAMES: Record<string, string> = {
+  '1': '1X2', '186': 'Vencedor', '219': 'Vencedor', '251': 'Vencedor',
+  '11': 'Empate anula', '29': 'Ambas marcam', '18': 'Total', '225': 'Total', '189': 'Total', '258': 'Total',
+  '16': 'Handicap', '223': 'Handicap', '187': 'Handicap', '256': 'Handicap',
+};
+const marketName = (id: string) => MARKET_NAMES[id] ?? `Mercado ${id}`;
+
+/** Rótulo da seleção pelos ids padrão (1/4 casa, 2 empate, 3/5 fora, 12 mais, 13 menos, 1714/1715 hcp). */
+function outcomeLabel(marketId: string, outcomeId: string, home: string, away: string): string {
+  if (outcomeId === '1' || outcomeId === '4' || outcomeId === '1714') return home;
+  if (outcomeId === '3' || outcomeId === '5' || outcomeId === '1715') return away;
+  if (outcomeId === '2') return 'Empate';
+  if (outcomeId === '12') return 'Mais';
+  if (outcomeId === '13') return 'Menos';
+  return `${marketName(marketId)} ${outcomeId}`;
+}
 
 /**
  * Odds aumentadas de uma casa Betby (Bingo em Casa) lidas da aba logada no navegador do bot.
@@ -174,6 +197,13 @@ export interface BetbyBoostOptions extends CdpBrowserOptions {
   intervalMs: number;
   /** Onde guardar as respostas candidatas do widget (para ajustar o leitor) */
   samplesDir: string;
+  /** Modo HTTP: base da API Betby, marca, idioma e URL da lista pública de banners */
+  apiBase?: string;
+  brandId?: string;
+  lang?: string;
+  bannersUrl?: string;
+  /** Cliente HTTP com fingerprint (impit); sem ele, lê a aba logada */
+  http?: HttpClient;
 }
 
 const MAX_SAMPLES = 30;
@@ -181,6 +211,7 @@ const MAX_SAMPLES = 30;
 const LISTEN_MS = 20_000;
 
 class LoginError extends Error {}
+class KasadaBlockedError extends Error {}
 
 /** Aba da casa mesmo depois da troca de domínio (bingoemcasa17.com, bingoemcasa18.com...). */
 export function siteHost(siteUrl: string): RegExp {
@@ -242,6 +273,80 @@ export class BetbyBoostSource extends EventEmitter implements Source {
     this.page = await pageFor(this.browser, siteHost(this.opts.siteUrl), this.sportsUrl);
   }
 
+  /** GET com nova tentativa: a API da Betby recusa rajadas com 403. */
+  private async getJson<T>(url: string): Promise<T> {
+    const origin = new URL(this.opts.siteUrl).origin;
+    for (let i = 0; i < 5; i++) {
+      const r = await this.opts.http!.get(url, { origin, referer: `${this.opts.siteUrl}/` });
+      if (r.status === 200) return JSON.parse(r.text) as T;
+      if (r.status !== 403 && r.status !== 429 && r.status !== 0) throw new Error(`HTTP ${r.status}`);
+      await sleep(1_500 * (i + 1));
+    }
+    throw new KasadaBlockedError('a API da Betby recusou a consulta (HTTP 403)');
+  }
+
+  /** Aumentadas pela lista pública de banners (sem login), resolvidas contra o snapshot. */
+  private async scanHttp(): Promise<void> {
+    const bc = this.opts;
+    if (!bc.bannersUrl || !bc.apiBase || !bc.brandId) throw new Error('modo http sem bannersUrl/apiBase/brandId');
+    const banners = await this.getJson<Record<string, Record<string, unknown>>>(
+      bc.bannersUrl,
+    );
+    const entries: Array<{ details?: { event_id?: string; market_id?: string; specifiers?: string; outcome_id?: string; multiplier?: string }; restrictions?: string[]; images?: unknown }> = [];
+    for (const section of Object.values(banners)) {
+      if (!section || typeof section !== 'object') continue;
+      for (const list of Object.values(section)) if (Array.isArray(list)) entries.push(...(list as typeof entries));
+    }
+    const boosted = entries.filter((e) => (e as { view?: string }).view === 'boosted_odds' && e.details?.event_id && e.details.outcome_id);
+
+    const events: Record<string, { desc?: Record<string, any>; markets?: Record<string, Record<string, Record<string, { k?: string }>>> }> = {};
+    if (boosted.length) {
+      for (const type of ['prematch', 'live']) {
+        try {
+          const manifest = await this.getJson<{ version: number }>(`${bc.apiBase}/${type}/brand/${bc.brandId}/${bc.lang}/0`);
+          const block = await this.getJson<{ events?: typeof events }>(`${bc.apiBase}/${type}/brand/${bc.brandId}/${bc.lang}/${manifest.version}`);
+          Object.assign(events, block.events ?? {});
+        } catch (err) {
+          if (err instanceof KasadaBlockedError) throw err;
+          this.log.warn(`snapshot ${type} falhou`, err);
+        }
+      }
+    }
+
+    const now = Date.now();
+    const prices: Array<{ source: string; b: BoostedPrice }> = [];
+    for (const e of boosted) {
+      const d = e.details!;
+      const ev = events[d.event_id!];
+      const base = Number(ev?.markets?.[d.market_id ?? '']?.[d.specifiers ?? '']?.[d.outcome_id!]?.k);
+      const mult = Number(d.multiplier);
+      const desc = ev?.desc;
+      const [home, away] = (desc?.competitors ?? []).map((c: { name?: string }) => c?.name);
+      const start = Number(desc?.scheduled) > 0 ? Number(desc?.scheduled) * 1000 : undefined;
+      if (!(base > 1) || !(mult > 1) || !home || !away || (start && start <= now)) continue;
+      const label = outcomeLabel(d.market_id ?? '', d.outcome_id!, home, away);
+      prices.push({
+        source: new URL(bc.bannersUrl).pathname,
+        b: {
+          path: `${d.event_id}:${d.market_id}:${d.specifiers ?? ''}:${d.outcome_id}`,
+          eventName: `${home} vs ${away}`,
+          market: marketName(d.market_id ?? ''),
+          selection: label,
+          startTime: start,
+          odds: floor2(base * mult),
+          baseOdds: base,
+        },
+      });
+    }
+    const listings = prices.flatMap(({ source, b }) => betbyBoostListings(bc.book, source, [b], `${bc.siteUrl}${bc.sportsPath}`, now));
+    const unique = [...new Map(listings.map((l) => [l.id, l])).values()];
+    this.listings = unique;
+    this.emit('offers', []);
+    this.emit('listings', unique);
+    this.detail = `${unique.length} aumentadas (lista pública, sem login)`;
+  }
+
+
   /** Recarrega o sportsbook e lê as respostas JSON do widget por `LISTEN_MS`. */
   private async scan(): Promise<void> {
     const page = this.page;
@@ -301,8 +406,11 @@ export class BetbyBoostSource extends EventEmitter implements Source {
     while (!this.stopped) {
       const startedAt = Date.now();
       try {
-        if (!this.browser || !this.page || this.page.isClosed()) await this.connect();
-        await this.scan();
+        if (this.opts.http) await this.scanHttp();
+        else {
+          if (!this.browser || !this.page || this.page.isClosed()) await this.connect();
+          await this.scan();
+        }
         this.waitingLogin = false;
         failures = 0;
         this.lastOkAt = Date.now();
@@ -322,7 +430,8 @@ export class BetbyBoostSource extends EventEmitter implements Source {
           ? 'Faça login na sua conta da casa na aba dela no navegador do bot; as aumentadas aparecem sozinhas depois'
           : (err as Error).message;
         if (!login && (failures === 1 || failures % 10 === 0)) this.log.warn(`falhou (${failures}x)`, err);
-        if (!login && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;
+        if (err instanceof KasadaBlockedError) await this.opts.http?.reset();
+        if (!login && !this.opts.http && this.browser && !(await cdpUp(this.opts.cdpPort))) this.browser = undefined;
         await sleep(login ? 60_000 : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
       }
     }

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { Game, PromoListing, Source, SourceStatus } from '../types.js';
 import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
-import { BROWSER_UA } from './httpError.js';
+import type { HttpClient } from './impit.js';
 import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
 
@@ -265,11 +265,10 @@ export interface Fut365Options extends CdpBrowserOptions {
   siteUrl: string;
   intervalMs: number;
   /**
-   * browser = pela aba no navegador do bot; direct = do próprio servidor, sem navegador. A página
-   * inicial (com as Super Odds) responde direto; a API de eventos pode recusar o IP, e aí as Super
-   * Odds só vão para a lista (sem montar sure).
+   * browser = pela aba no navegador do bot; http = por HTTP puro com fingerprint (impit), sem
+   * navegador. A página inicial (com as Super Odds) responde direto; a API de eventos pode recusar.
    */
-  transport?: 'browser' | 'direct';
+  http?: HttpClient;
 }
 
 class ChallengeError extends Error {}
@@ -325,22 +324,18 @@ export class Fut365BoostSource extends EventEmitter implements Source {
   }
 
   private get direct(): boolean {
-    return this.opts.transport === 'direct';
+    return !!this.opts.http;
   }
 
   /** GET pela própria aba (mesma origem e cookies) ou, no modo direto, do próprio servidor. */
   private async get(path: string): Promise<{ status: number; text: string }> {
     if (this.direct) {
-      try {
-        const res = await fetch(new URL(path, this.opts.siteUrl), {
-          headers: { 'user-agent': BROWSER_UA, accept: path.startsWith('/api/') ? 'application/json' : 'text/html', 'cache-control': 'no-cache' },
-          signal: AbortSignal.timeout(30_000),
-        });
-        this.net.record(res.status);
-        return { status: res.status, text: await res.text() };
-      } catch (e) {
-        return { status: 0, text: String(e) };
-      }
+      const r = await this.opts.http!.get(new URL(path, this.opts.siteUrl).href, {
+        accept: path.startsWith('/api/') ? 'application/json' : 'text/html',
+        'cache-control': 'no-cache',
+      });
+      this.net.record(r.status);
+      return { status: r.status, text: r.text };
     }
     return (await this.page.evaluate(async (u: string) => {
       try {
@@ -398,10 +393,11 @@ export class Fut365BoostSource extends EventEmitter implements Source {
         this.state = challenge || failures >= 2 ? 'error' : 'degraded';
         this.detail = challenge
           ? this.direct
-            ? 'o Cloudflare da casa recusa o IP deste servidor; peça a liberação do IP para usar sem navegador'
+            ? 'a casa recusou a consulta; renove o fingerprint e, se persistir, use HTTP_PROXY_URL'
             : 'Cloudflare pediu verificação: passe por ela na aba da fut365 no Edge do bot'
           : (err as Error).message;
         if (this.direct) {
+          if (challenge) await this.opts.http!.reset();
           await sleep(challenge ? 30 * 60_000 : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
           continue;
         }

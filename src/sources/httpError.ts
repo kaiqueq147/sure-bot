@@ -7,11 +7,11 @@ export const BROWSER_UA =
  * se é desafio anti-bot e o título/trecho da página. Em produção é o que diferencia bloqueio de
  * região, de IP de datacenter ou queda da casa.
  */
-export function describeHttpError(status: number, headers: Headers, body: string): string {
+export function describeHttpError(status: number, headers: Headers | undefined, body: string): string {
   const parts = [`HTTP ${status}`];
-  const server = headers.get('server');
+  const server = headers?.get('server');
   if (server) parts.push(`servidor ${server}`);
-  if (headers.get('cf-mitigated') === 'challenge') parts.push('desafio da Cloudflare');
+  if (headers?.get('cf-mitigated') === 'challenge') parts.push('desafio da Cloudflare');
   const title = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(body)?.[1]?.trim();
   const snippet = title ?? body.replace(/\s+/g, ' ').trim().slice(0, 120);
   if (snippet) parts.push(`"${snippet}"`);

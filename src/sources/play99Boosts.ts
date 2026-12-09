@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
 import type { BookId, Game, PromoListing, Source, SourceStatus } from '../types.js';
 import { cdpUp, connectBrowser, pageFor, type Browser, type CdpBrowserOptions, type Page } from './cdpBrowser.js';
-import { BROWSER_UA, describeHttpError } from './httpError.js';
+import { describeHttpError } from './httpError.js';
+import type { HttpClient } from './impit.js';
 import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
 
@@ -416,11 +417,10 @@ export interface Play99Options extends CdpBrowserOptions {
   /** Máximo de jogos com aumentada cujos detalhes são buscados por varredura (~750 KB cada) */
   maxDetails: number;
   /**
-   * browser = consultas pela aba da casa no navegador do bot; direct = do próprio servidor, sem
-   * navegador (funciona quando a casa/Altenar libera o IP do servidor; até lá só a lista de
-   * promoções do site, se houver, é lida).
+   * browser = consultas pela aba da casa no navegador do bot; http = por HTTP puro com
+   * fingerprint (impit), do próprio servidor, sem navegador.
    */
-  transport?: 'browser' | 'direct';
+  http?: HttpClient;
 }
 
 /** Resposta crua de um pedido (pela aba ou direto do servidor). */
@@ -478,7 +478,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
   }
 
   private get direct(): boolean {
-    return this.opts.transport === 'direct';
+    return !!this.opts.http;
   }
 
   start(): void {
@@ -516,25 +516,19 @@ export class Play99BoostSource extends EventEmitter implements Source {
    */
   private async request(url: string, init: { method?: string; body?: string } = {}): Promise<RawResponse> {
     if (this.direct) {
-      try {
-        const res = await fetch(url, {
-          method: init.method ?? 'GET',
-          body: init.body,
-          headers: {
-            accept: 'application/json',
-            origin: this.opts.siteUrl,
-            referer: `${this.opts.siteUrl}/`,
-            'user-agent': BROWSER_UA,
-            ...(init.body ? { 'content-type': 'application/json' } : {}),
-          },
-          signal: AbortSignal.timeout(30_000),
-        });
-        this.net.record(res.status);
-        const text = await res.text();
-        return { status: res.status, text, why: res.ok ? undefined : describeHttpError(res.status, res.headers, text) };
-      } catch (e) {
-        return { status: 0, text: String(e) };
-      }
+      const absolute = /^https?:/i.test(url) ? url : new URL(url, this.opts.siteUrl).href;
+      const method = init.method ?? 'GET';
+      const r = await this.opts.http!.request(method, absolute, {
+        headers: {
+          accept: 'application/json',
+          origin: this.opts.siteUrl,
+          referer: `${this.opts.siteUrl}/`,
+          ...(init.body ? { 'content-type': 'application/json' } : {}),
+        },
+        body: init.body,
+      });
+      this.net.record(r.status);
+      return { status: r.status, text: r.text, why: r.status >= 400 ? describeHttpError(r.status, undefined, r.text) : undefined };
     }
     return (await this.page.evaluate(
       async ({ u, method, body }: { u: string; method: string; body?: string }) => {
@@ -688,8 +682,11 @@ export class Play99BoostSource extends EventEmitter implements Source {
         this.detail = (err as Error).message;
         if (failures === 1 || failures % 10 === 0) this.log.warn(`falhou (${failures}x)`, err);
         if (this.direct) {
-          // Bloqueio de IP não passa sozinho: tenta de novo com calma (a casa pode liberar o IP).
-          if (blocked) this.detail = `a casa bloqueia o IP deste servidor; peça a liberação do IP para usar sem navegador (${this.detail})`;
+          // Bloqueio: renova o fingerprint e tenta de novo com calma.
+          if (blocked) {
+            await this.opts.http!.reset();
+            this.detail = `a casa recusou a consulta (${this.detail}); tente um proxy (HTTP_PROXY_URL) se persistir`;
+          }
           await sleep(blocked ? DIRECT_BLOCKED_WAIT_MS : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
           continue;
         }

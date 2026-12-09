@@ -27,6 +27,7 @@ import { StakeSportsbookSource } from './sources/stakeSportsbook.js';
 import { StakeSource } from './sources/stake.js';
 import { StakePageTransport } from './sources/stakeBrowser.js';
 import { StakeHttpTransport } from './sources/stakeHttp.js';
+import { HttpClient } from './sources/impit.js';
 import { StakeBoostSource, type BoostOffer } from './sources/stakeBoosts.js';
 import { Play99BoostSource } from './sources/play99Boosts.js';
 import { BetbyBoostSource } from './sources/betbyBoosts.js';
@@ -41,6 +42,9 @@ const log = createLogger('main');
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const store = new OddsStore();
+/** Cliente HTTP com fingerprint de navegador para as casas atrás de Cloudflare/Kasada. */
+const httpClient = (label: string) =>
+  new HttpClient({ browser: config.http.browser, proxyUrl: config.http.proxyUrl, minGapMs: config.http.gapMs }, label);
 store.setTtl('thunderpick', config.thunderpick.staleMs);
 store.setTtl('cloudbet', config.cloudbet.staleMs);
 store.setTtl('stake', config.stake.staleMs);
@@ -60,10 +64,10 @@ if (config.simulator) {
     books.push('polymarket');
   }
   if (config.thunderpick.enabled) {
-    if (config.noBrowser && config.thunderpick.mode === 'browser') {
-      sources.push(new UnavailableSource('thunderpick', 'sem navegador: o Cloudflare da Thunderpick recusa o IP deste servidor. Com o IP liberado pela casa, use THUNDERPICK_MODE=poll e THUNDERPICK_API_URL'));
+    if (config.thunderpick.mode === 'browser' && config.noBrowser) {
+      sources.push(new UnavailableSource('thunderpick', 'sem navegador: use THUNDERPICK_MODE=http para consultar a API da Thunderpick por HTTP'));
     } else {
-      sources.push(new ThunderpickSource(store, config.thunderpick));
+      sources.push(new ThunderpickSource(store, { ...config.thunderpick, http: config.thunderpick.mode === 'http' ? httpClient('thunderpick') : undefined }));
       books.push('thunderpick');
     }
   }
@@ -91,9 +95,9 @@ if (config.simulator) {
       const transport = new StakeHttpTransport({
         url: config.stake.apiUrl,
         lang: config.stake.lang,
-        browser: config.stake.httpBrowser,
-        minGapMs: config.stake.httpGapMs,
-        proxyUrl: config.stake.proxyUrl,
+        browser: config.http.browser,
+        minGapMs: config.http.gapMs,
+        proxyUrl: config.http.proxyUrl,
         headers: config.stake.accessToken ? { 'x-access-token': config.stake.accessToken } : undefined,
       });
       sources.push(new StakeSource(store, { ...config.stake, transport }));
@@ -232,9 +236,9 @@ if (boostEnabled) {
       addStakeBoosts(new StakeHttpTransport({
         url: config.stakeBoosts.apiUrl,
         lang: 'br',
-        browser: config.stake.httpBrowser,
-        minGapMs: config.stake.httpGapMs,
-        proxyUrl: config.stake.proxyUrl,
+        browser: config.http.browser,
+        minGapMs: config.http.gapMs,
+        proxyUrl: config.http.proxyUrl,
       }));
     } else if (config.noBrowser) {
       sources.push(new UnavailableSource('stake_boost', 'sem navegador e STAKE_BOOSTS_FEED=browser: use STAKE_BOOSTS_FEED=http para consultar as aumentadas por API'));
@@ -243,30 +247,50 @@ if (boostEnabled) {
     }
   }
   if (config.play99.enabled) {
-    // Mesmo navegador (porta/perfil) das aumentadas da Stake, numa aba própria.
+    // feed http = widget da Altenar por HTTP com fingerprint (impit); browser = aba própria.
     const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
-    const play99 = new Play99BoostSource({ ...config.play99, browserPath, cdpPort, profileDir, startUrl: `${config.play99.siteUrl}/sports` });
+    const play99 = new Play99BoostSource({
+      ...config.play99,
+      browserPath,
+      cdpPort,
+      profileDir,
+      startUrl: `${config.play99.siteUrl}/sports`,
+      http: config.play99.feed === 'http' ? httpClient('play99') : undefined,
+    });
     play99.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'play99'));
     play99.on('listings', (list: PromoListing[]) => setPromos('play99', list));
     sources.push(play99);
   }
   if (config.br365.enabled) {
     const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
-    const br365 = new Play99BoostSource({ ...config.br365, book: 'br365', browserPath, cdpPort, profileDir, startUrl: `${config.br365.siteUrl}/sports` });
+    const br365 = new Play99BoostSource({
+      ...config.br365,
+      book: 'br365',
+      browserPath,
+      cdpPort,
+      profileDir,
+      startUrl: `${config.br365.siteUrl}/sports`,
+      http: config.br365.feed === 'http' ? httpClient('br365') : undefined,
+    });
     br365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'br365'));
     br365.on('listings', (list: PromoListing[]) => setPromos('br365', list));
     sources.push(br365);
   }
   if (config.fut365.enabled) {
     const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
-    const fut365 = new Fut365BoostSource({ ...config.fut365, browserPath, cdpPort, profileDir, startUrl: `${config.fut365.siteUrl}/` });
+    const fut365 = new Fut365BoostSource({
+      ...config.fut365,
+      browserPath,
+      cdpPort,
+      profileDir,
+      startUrl: `${config.fut365.siteUrl}/`,
+      http: config.fut365.feed === 'http' ? httpClient('fut365') : undefined,
+    });
     fut365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'fut365'));
     fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
     sources.push(fut365);
   }
-  if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled && config.noBrowser) {
-    sources.push(new UnavailableSource('bingoemcasa_boost', 'sem navegador: as aumentadas da conta só aparecem logado no site; as múltiplas do dia seguem pela API'));
-  } else if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled) {
+  if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled) {
     const { browserPath, cdpPort, profileDir } = config.stakeBoosts;
     const bc = config.bingoemcasa;
     const bingoBoosts = new BetbyBoostSource({
@@ -279,6 +303,11 @@ if (boostEnabled) {
       cdpPort,
       profileDir,
       startUrl: `${bc.siteUrl}${bc.sportsPath}`,
+      apiBase: bc.apiBase,
+      brandId: bc.brandId,
+      lang: bc.lang,
+      bannersUrl: bc.boostsBannersUrl || `${bc.promoApi.replace(/\/api\/v1$/, '/api/v2')}/promo/banners/brand/${bc.brandId}/${bc.promoLang}`,
+      http: bc.boostsFeed === 'http' ? httpClient('bingoemcasa_boost') : undefined,
     });
     bingoBoosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'bingoemcasa_boost'));
     bingoBoosts.on('listings', (list: PromoListing[]) => setPromos('bingoemcasa_boost', list));

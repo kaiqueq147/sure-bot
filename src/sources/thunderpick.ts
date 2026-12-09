@@ -8,11 +8,16 @@ import { detectGame } from '../matching/normalize.js';
 import { NetStats } from './netStats.js';
 import type { Game, Quote, Source, SourceStatus } from '../types.js';
 import { extractThunderpick, parseWsFrame, slugify, type LineMarket, type ParsedMatch } from './thunderpickExtract.js';
+import type { HttpClient } from './impit.js';
 
 export interface ThunderpickOptions {
-  mode: 'browser' | 'poll';
+  mode: 'browser' | 'poll' | 'http';
   pageUrls: string[];
   apiUrl: string;
+  /** gameIds do POST /api/matches no modo http */
+  gameIds?: number[];
+  /** Cliente HTTP com fingerprint (impit) no modo http */
+  http?: HttpClient;
   pollIntervalMs: number;
   responseFilter: RegExp;
   matchUrlTemplate: string;
@@ -86,7 +91,9 @@ export class ThunderpickSource implements Source {
 
   start(): void {
     this.stopped = false;
-    if (this.opts.mode === 'poll') {
+    if (this.opts.mode === 'http' && this.opts.http) {
+      void this.runHttp();
+    } else if (this.opts.mode === 'poll') {
       if (!this.opts.apiUrl) throw new Error('THUNDERPICK_MODE=poll exige THUNDERPICK_API_URL');
       void this.runPolling();
     } else {
@@ -472,6 +479,46 @@ export class ThunderpickSource implements Source {
    * GET direto do Node. Observação: o Cloudflare costuma responder 403 a clientes fora do
    * navegador; este modo só é útil com um endpoint/proxy próprio que você controle.
    */
+  /**
+   * HTTP puro (impit): POST /api/matches com os gameIds. O Cloudflare só desafia a página/HTML;
+   * a API responde 200 com o fingerprint de navegador, sem navegador e sem login.
+   */
+  private async runHttp(): Promise<void> {
+    const gameIds = this.opts.gameIds?.length ? this.opts.gameIds : [6, 3, 4, 32, 23, 1, 2, 39, 41];
+    const pageUrl = this.opts.pageUrls[0] ?? `${ORIGIN}/esports`;
+    let failures = 0;
+    this.state = 'connecting';
+    while (!this.stopped) {
+      const startedAt = Date.now();
+      const r = await this.opts.http!.post(this.opts.apiUrl, JSON.stringify({ gameIds }), {
+        origin: ORIGIN,
+        referer: `${ORIGIN}/esports`,
+      });
+      this.net.record(r.status);
+      if (r.status === 200) {
+        try {
+          const found = this.ingest(JSON.parse(r.text), pageUrl, 'http /api/matches');
+          this.latency.add(Date.now() - startedAt);
+          this.store.setAvailable('thunderpick', true);
+          this.state = 'connected';
+          this.detail = `API · ${this.store.count('thunderpick')} odds${found ? '' : ' · sem jogos agora'}`;
+          failures = 0;
+        } catch (err) {
+          failures++;
+          this.state = 'degraded';
+          this.detail = (err as Error).message;
+        }
+      } else {
+        failures++;
+        this.state = failures >= 2 ? 'error' : 'degraded';
+        this.detail = `HTTP ${r.status}`;
+        if (r.status === 403 || r.status === 429) await this.opts.http!.reset();
+        this.store.setAvailable('thunderpick', false);
+      }
+      await sleep(failures ? backoffDelay(failures - 1, this.opts.pollIntervalMs, 60_000) : this.opts.pollIntervalMs);
+    }
+  }
+
   private async runPolling(): Promise<void> {
     let attempt = 0;
     this.state = 'connecting';

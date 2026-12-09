@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
 import { BoostEngine } from '../src/engine/BoostEngine.js';
 import { applyBetCounts, parseAltenarDetails, parseAltenarList, parseNativePromos, parseSuperOdds, type AltenarList, type NativePromo } from '../src/sources/play99Boosts.js';
+import { HttpClient } from '../src/sources/impit.js';
 
 const SITE = 'https://99play.io';
 const NOW = Date.parse('2026-12-07T21:00:00Z');
@@ -181,7 +182,7 @@ test('br365 sem navegador: widget recusado (403) não impede a lista de promoç�
   const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
   const src = new Play99BoostSource({
     book: 'br365', siteUrl: base, apiBase: `${base}/api/widget/`, countsUrl: `${base}/counts`, promotionsPath: '/promos',
-    integration: '24games2', sports: [66], superOddsSportId: 0, intervalMs: 60_000, maxDetails: 0, transport: 'direct',
+    integration: '24games2', sports: [66], superOddsSportId: 0, intervalMs: 60_000, maxDetails: 0, http: new HttpClient({ browser: '' }),
     browserPath: 'nao-usado', cdpPort: 1, profileDir: 'nao-usado', startUrl: base,
   });
   const listings = new Promise<Array<{ id: string; odds: number }>>((r) => src.once('listings', r));

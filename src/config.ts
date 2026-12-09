@@ -42,12 +42,23 @@ const production = process.env.NODE_ENV === "production" || !!process.env.RAILWA
  */
 const transport = (key: string) => (env(key, env("SOURCES_TRANSPORT", "browser")) === "direct" ? "direct" : "browser") as "browser" | "direct";
 
+/** `browser` = aba do navegador; qualquer outro valor = HTTP puro com fingerprint (impit). */
+const feedOf = (key: string) => (env(key, env("SOURCES_TRANSPORT", "http")) === "browser" ? "browser" : "http") as "browser" | "http";
+
+/**
+ * Fontes atrás de Cloudflare/Kasada passam por HTTP puro imitando navegador (impit). `HTTP_BROWSER`
+ * escolhe o fingerprint; `HTTP_PROXY_URL` (residencial/móvel) cobre bloqueio por IP de datacenter.
+ */
+const httpBrowser = env("HTTP_BROWSER", "chrome131");
+const httpProxy = env("HTTP_PROXY_URL");
+const httpGap = num("HTTP_GAP_MS", 500);
+
 /** Pasta dos dados persistentes (no Railway, o volume) */
 const dataDir = volume || "data";
 
 /**
- * Navegador das fontes que precisam de uma página aberta (Stake, 99play, br365, fut365). No
- * Windows, o Edge; no Linux (container do Railway), vazio = o Chromium do Playwright.
+ * Navegador de fallback (modo `browser`) das fontes que podem abrir uma página. No Windows, o Edge;
+ * no Linux (container do Railway), vazio = o Chromium do Playwright.
  */
 const defaultBrowser = process.platform === "win32" ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : "";
 
@@ -57,7 +68,14 @@ export const config = {
   host: env("HOST", "0.0.0.0"),
   simulator: process.argv.includes("--simulator") || bool("SIMULATOR", false),
   /** Servidor sem navegador (SOURCES_TRANSPORT=direct): nada abre o navegador do bot */
-  noBrowser: env("SOURCES_TRANSPORT", "browser") === "direct",
+  noBrowser: env("SOURCES_TRANSPORT", "http") !== "browser",
+
+  /** Impersonação HTTP compartilhada pelas casas atrás de Cloudflare/Kasada */
+  http: {
+    browser: httpBrowser,
+    proxyUrl: httpProxy,
+    gapMs: httpGap,
+  },
 
   polymarket: {
     enabled: bool("POLYMARKET_ENABLED", true),
@@ -81,9 +99,12 @@ export const config = {
 
   thunderpick: {
     enabled: bool("THUNDERPICK_ENABLED", true),
-    mode: env("THUNDERPICK_MODE", "browser") as "browser" | "poll",
+    /** http (padrão) = POST /api/matches por HTTP puro (impit); browser = navegador; poll = API manual */
+    mode: env("THUNDERPICK_MODE", "http") as "browser" | "poll" | "http",
     pageUrls: list("THUNDERPICK_PAGE_URLS", "https://thunderpick.io/esports"),
-    apiUrl: env("THUNDERPICK_API_URL"),
+    apiUrl: env("THUNDERPICK_API_URL", "https://thunderpick.io/api/matches"),
+    /** gameIds do POST /api/matches no modo http (1 ow,2 sc2,3 lol,4 dota2,6 cs2,23 r6,32 valorant,39 aov,41 mlbb) */
+    gameIds: list("THUNDERPICK_GAME_IDS", "6,3,4,32,23,1,2,39,41").map(Number).filter((n) => n > 0),
     pollIntervalMs: num("THUNDERPICK_POLL_INTERVAL_MS", 3_000),
     responseFilter: new RegExp(
       env("THUNDERPICK_RESPONSE_FILTER", "thunderpick"),
@@ -131,9 +152,11 @@ export const config = {
     liveIntervalMs: num("BINGOEMCASA_LIVE_INTERVAL_MS", 1_000),
     prematchIntervalMs: num("BINGOEMCASA_PREMATCH_INTERVAL_MS", 3_000),
     /**
-     * Aumentadas: só aparecem com a conta logada (o feed público não traz). Lidas da aba da casa no
-     * navegador do bot; até o login, a fonte só avisa no painel de fontes.
+     * Aumentadas: no modo http vêm da lista pública de banners (`/api/v2/promo/banners`,
+     * view=boosted_odds) resolvida contra o snapshot, sem login. browser = aba logada.
      */
+    boostsFeed: feedOf("BINGOEMCASA_BOOSTS_FEED"),
+    boostsBannersUrl: env("BINGOEMCASA_BOOSTS_BANNERS_URL", ""),
     /** Widget de promoções da Betby (público): "Múltipla do dia" com multiplicador */
     promoApi: env("BINGOEMCASA_PROMO_API", "https://api-j-c7818b61-624.sptpub.com/api/v1"),
     promoLang: env("BINGOEMCASA_PROMO_LANG", "pt-BR"),
@@ -208,12 +231,6 @@ export const config = {
     feed: env("STAKE_FEED", "http"),
     /** Intervalo mínimo entre duas consultas pela aba (ms) */
     browserGapMs: num("STAKE_BROWSER_GAP_MS", 400),
-    /** Perfil de navegador imitado no modo http (TLS/JA3/HTTP2). Vazio desliga a impersonação */
-    httpBrowser: env("STAKE_HTTP_BROWSER", "chrome131"),
-    /** Intervalo mínimo entre duas consultas no modo http (ms) */
-    httpGapMs: num("STAKE_HTTP_GAP_MS", 400),
-    /** Proxy (http/socks) para quando o IP do servidor é bloqueado; vazio = direto */
-    proxyUrl: env("STAKE_PROXY_URL"),
     sportsbookKey: env("SPORTSBOOK_API_KEY"),
     siteUrl: env("STAKE_SITE_URL", "https://stake.com"),
     lang: env("STAKE_LANG", "en"),
@@ -273,7 +290,7 @@ export const config = {
     /** Esportes da Altenar: 66 futebol, 67 basquete, 68 tênis, 84 MMA, 71 boxe, 75 fut. americano, 76 beisebol */
     sports: list("PLAY99_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
     superOddsSportId: num("PLAY99_SUPER_ODDS_SPORT_ID", 115),
-    transport: transport("PLAY99_TRANSPORT"),
+    feed: feedOf("PLAY99_FEED"),
     intervalMs: num("PLAY99_INTERVAL_MS", 3 * 60_000),
     maxDetails: num("PLAY99_MAX_DETAILS", 10),
     commissionPct: num("PLAY99_COMMISSION_PCT", 0),
@@ -289,7 +306,7 @@ export const config = {
     promotionsPath: env("BR365_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games2"),
     sports: list("BR365_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
     superOddsSportId: num("BR365_SUPER_ODDS_SPORT_ID", 115),
-    transport: transport("BR365_TRANSPORT"),
+    feed: feedOf("BR365_FEED"),
     intervalMs: num("BR365_INTERVAL_MS", 3 * 60_000),
     maxDetails: num("BR365_MAX_DETAILS", 10),
     commissionPct: num("BR365_COMMISSION_PCT", 0),
@@ -300,7 +317,7 @@ export const config = {
     enabled: bool("FUT365_ENABLED", true),
     siteUrl: env("FUT365_SITE_URL", "https://fut365.io"),
     intervalMs: num("FUT365_INTERVAL_MS", 3 * 60_000),
-    transport: transport("FUT365_TRANSPORT"),
+    feed: feedOf("FUT365_FEED"),
     commissionPct: num("FUT365_COMMISSION_PCT", 0),
   },
 
