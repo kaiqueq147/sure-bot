@@ -11,6 +11,7 @@ const BOOKS = {
   fut365: { label: 'fut365', color: '#84cc16' },
   chute: { label: 'Chute da Sorte', color: '#facc15' },
   oddsturbo: { label: 'OddsTurbo', color: '#f4511e' },
+  bingoemcasa: { label: 'Bingo em Casa', color: '#f2793d' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 const BOOK_LABEL = Object.fromEntries(Object.entries(BOOKS).map(([k, v]) => [k, v.label]));
@@ -59,7 +60,7 @@ const CLOSED_TTL_MS = 12_000;
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmtMoney = (v) => `$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Casas que operam em reais: o valor da aposta aparece em R$ (convertido da banca em dólar). */
-const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL' };
+const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL' };
 const fmtBRL = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Valor (em dólar, como a banca) na moeda da casa. */
 const fmtBookMoney = (book, usd) => (BOOK_CURRENCY[book] === 'BRL' ? fmtBRL(usd * state.usdBrl) : fmtMoney(usd));
@@ -81,6 +82,16 @@ const FILTER_FIELDS = {
   },
 };
 const searchable = (value) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** Casas escolhidas para alertar (localStorage); ausente = todas. */
+function readAlertBooks() {
+  try {
+    const raw = localStorage.getItem('alertBooks');
+    return raw == null ? null : new Set(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
 
 const state = {
   /** Cotação do dólar (vem do servidor); usada para mostrar em R$ as apostas das casas brasileiras */
@@ -107,6 +118,10 @@ const state = {
   maxTopOdds: Number(localStorage.getItem('maxTopOdds') ?? 0),
   onlyPrematch: false,
   sound: localStorage.getItem('sound') === '1',
+  /** Casas que disparam alerta (null = todas) */
+  alertBooks: readAlertBooks(),
+  /** Alertar quando aparece uma aumentada/Super Odd nova (das casas escolhidas) */
+  alertPromos: localStorage.getItem('alertPromos') !== '0',
   /** Idade das odds das pernas: chave do quote → [visto em, preço mudou em] */
   ages: {},
   /** Aposta máxima aceita por casa (casa → $); casa ausente = sem limite */
@@ -637,7 +652,7 @@ function upsert(opp) {
   scheduleSort();
   if (isNew) scheduleHistory();
 
-  if (opp.status === 'confirmed' && !wasConfirmed && passesFilter(opp) && shouldAlert(opp.id)) alertUser(opp);
+  if (opp.status === 'confirmed' && !wasConfirmed && passesFilter(opp) && oppAlertable(opp) && shouldAlert(opp.id)) alertUser(opp);
 }
 
 /** Uma oportunidade que pisca (some e volta) só alerta de novo depois de ALERT_REPEAT_MS. */
@@ -1149,7 +1164,7 @@ function upsertEv(bet, { silent = false } = {}) {
   entry.el.hidden = !(inCategory(bet.game) && passesEvFilter(bet) && matchesSearch(bet));
   scheduleSort();
   if (isNew) scheduleHistory();
-  if (isNew && !silent && passesEvFilter(bet) && shouldAlert(bet.id)) alertEv(bet);
+  if (isNew && !silent && passesEvFilter(bet) && alertOn(bet.books[0]?.book) && shouldAlert(bet.id)) alertEv(bet);
 }
 
 const FROZEN_RE = /há \d+s/;
@@ -1664,8 +1679,16 @@ state.promoSearch = '';
 /** Só mostra aumentadas que sobem a odd pelo menos isso (%); Super Odds não têm odd normal e sempre entram. */
 state.promoMinBoost = Number(localStorage.getItem('promoMinBoost') ?? 10) || 0;
 
+/** Promoções já vistas (a primeira lista recebida não alerta: só o que aparecer depois). */
+let promoSeen = null;
 function setPromos(list) {
   state.promos = list;
+  const fresh = promoSeen ? list.filter((p) => !promoSeen.has(p.id)) : [];
+  promoSeen = new Set([...(promoSeen ?? []), ...list.map((p) => p.id)]);
+  if (state.alertPromos && fresh.length) {
+    const good = new Set(goodPromos().map((p) => p.id));
+    for (const p of fresh) if (good.has(p.id) && alertOn(p.book) && shouldAlert(`promo:${p.id}`)) alertPromo(p);
+  }
   if (state.tab === 'promo') renderPromos();
   updateEmpty();
 }
@@ -1870,6 +1893,72 @@ function alertUser(opp) {
       tag: opp.id,
     });
   }
+}
+
+/** A casa está entre as escolhidas para alertar. */
+const alertOn = (book) => !state.alertBooks || state.alertBooks.has(book);
+/** Sure alerta se alguma perna (ou a casa da aumentada) for de uma casa escolhida. */
+const oppAlertable = (opp) => opp.legs.some((l) => alertOn(l.book)) || (!!opp.boost && alertOn(opp.boost.book));
+
+function alertPromo(p) {
+  if (state.sound) beep();
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    const gain = p.boostPct != null ? ` (+${p.boostPct.toFixed(0)}%)` : '';
+    new Notification(`⚡ ${BOOK_LABEL[p.book] ?? p.book}: nova ${p.kind === 'special' ? 'promoção' : 'aumentada'}${gain}`, {
+      body: `${p.eventName}\n${p.selection} @ ${p.baseOdds ? `${fmtOdds(p.baseOdds)} → ` : ''}${fmtOdds(p.odds)}`,
+      tag: `promo:${p.id}`,
+    });
+  }
+}
+
+/** Casas que aparecem na escolha de alertas. */
+const ALERT_BOOK_IDS = Object.keys(BOOKS).filter((b) => b !== 'simulator' && b !== 'stake_boost');
+function bindAlertBooks() {
+  const box = $('#alert-books');
+  const save = () => {
+    if (state.alertBooks && state.alertBooks.size === ALERT_BOOK_IDS.length) state.alertBooks = null;
+    if (state.alertBooks) localStorage.setItem('alertBooks', JSON.stringify([...state.alertBooks]));
+    else localStorage.removeItem('alertBooks');
+  };
+  const render = () => {
+    box.replaceChildren(
+      ...ALERT_BOOK_IDS.map((b) => {
+        const label = document.createElement('label');
+        label.className = 'check';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = alertOn(b);
+        input.addEventListener('change', () => {
+          state.alertBooks ??= new Set(ALERT_BOOK_IDS);
+          if (input.checked) state.alertBooks.add(b);
+          else state.alertBooks.delete(b);
+          save();
+        });
+        const dot = document.createElement('i');
+        dot.className = 'book-dot';
+        dot.style.background = BOOKS[b].color;
+        label.append(input, dot, BOOKS[b].label);
+        return label;
+      }),
+    );
+  };
+  $('#alert-books-all').addEventListener('click', () => {
+    state.alertBooks = null;
+    save();
+    render();
+  });
+  $('#alert-books-none').addEventListener('click', () => {
+    state.alertBooks = new Set();
+    save();
+    render();
+  });
+  const promos = $('#alert-promos');
+  promos.checked = state.alertPromos;
+  promos.addEventListener('change', () => {
+    state.alertPromos = promos.checked;
+    localStorage.setItem('alertPromos', promos.checked ? '1' : '0');
+  });
+  render();
 }
 
 let audioCtx;
@@ -2125,6 +2214,7 @@ function initControls() {
     if (state.sound) beep();
   });
 
+  bindAlertBooks();
   const notifyBtn = $('#notify-btn');
   if (!('Notification' in window)) notifyBtn.hidden = true;
   else if (Notification.permission === 'granted') $('span', notifyBtn).textContent = 'Notificações ativas';

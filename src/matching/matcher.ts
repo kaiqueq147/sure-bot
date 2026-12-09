@@ -93,6 +93,18 @@ function near(b: Bucket | undefined, startTime: number | undefined, maxDiff: num
   return [...b.timed.slice(from, to), ...b.untimed];
 }
 
+/** Jogo simulado por computador (Simulated Reality League, virtuais): não é a partida real de mesmo nome. */
+const SIMULATED = /simulated reality|\bsrl\b|\bvirtual\b|\(sim\)/i;
+/** Categoria de base (sub-17 a sub-23, Youth League): não é o time profissional de mesmo nome. */
+const YOUTH = /\bu-?(1[5-9]|2[0-3])\b|\bsub-?(1[5-9]|2[0-3])\b|youth league|\bprimavera\b/i;
+const tagText = (q: Quote) => `${q.eventName} ${q.league ?? ''} ${q.teamA} ${q.teamB}`;
+/** Um lado é simulado ou de base e o outro não: mesmos nomes, jogos diferentes. */
+export function categoryMismatch(l: Quote, r: Quote): boolean {
+  const a = tagText(l);
+  const b = tagText(r);
+  return SIMULATED.test(a) !== SIMULATED.test(b) || YOUTH.test(a) !== YOUTH.test(b);
+}
+
 /** Score de correspondência entre dois eventos, considerando as duas orientações possíveis. */
 export function scoreEvents(l: Quote, r: Quote, minTeam = 0.7): { score: number; swapped: boolean } | null {
   // O jogo liga as regras de nome de esportes tradicionais ('other' de uma casa herda o da outra).
@@ -139,6 +151,7 @@ export function matchQuotes(left: Quote[], right: Quote[], opts: MatchOptions): 
     for (const r of pool) {
       if (!gamesCompatible(l.game, r.game)) continue;
       if (isBlocked(l.eventKey, r.eventKey)) continue;
+      if (categoryMismatch(l, r)) continue;
       let startPenalty = 0;
       if (l.startTime && r.startTime) {
         const diff = Math.abs(l.startTime - r.startTime);

@@ -78,6 +78,13 @@ button, summary, input[type='checkbox'] { accent-color: var(--accent); }
 }
 .alerts:not([open]) .alerts-menu { display: none; }
 .alerts-menu label { padding: 5px; font-size: 13px; cursor: pointer; }
+.alert-books { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
+.alert-books-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted, #9fb0cc); }
+.alert-books-head span { flex: 1; }
+.alert-books-head button { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; }
+.alert-books-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; max-height: min(50vh, 320px); overflow-y: auto; }
+.alert-books-list label { display: flex; align-items: center; gap: 6px; padding: 4px 5px; white-space: nowrap; }
+.alert-books-list .book-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .health-btn { font-size: 12px; font-weight: 650; }
 .health-btn .ui { width: 13px; height: 13px; background: currentColor; }
 .health-panel { margin-bottom: 16px; }

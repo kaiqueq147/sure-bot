@@ -77,6 +77,8 @@ export interface BetbyOptions {
   apiBase: string;
   brandId: string;
   siteUrl: string;
+  /** Rota da página de esportes no site (o widget abre o jogo por `?bt-path=`) */
+  sportsPath?: string;
   lang: string;
   liveIntervalMs: number;
   prematchIntervalMs: number;
@@ -550,10 +552,9 @@ export class BetbySource implements Source {
     const sport = this.sports.get(desc.sport);
     const [home, away] = desc.competitors;
     // A rota do widget só funciona via `bt-path`; o caminho direto (/soccer/...) dá 404 ao abrir a página.
+    const sports = `${this.opts.siteUrl}${this.opts.sportsPath ?? '/sports'}`;
     const url =
-      sport && category && tournament
-        ? `${this.opts.siteUrl}/sports?bt-path=/${sport.slug}/${category.slug}/${tournament.slug}/${desc.slug}-${id}`
-        : `${this.opts.siteUrl}/sports`;
+      sport && category && tournament ? `${sports}?bt-path=/${sport.slug}/${category.slug}/${tournament.slug}/${desc.slug}-${id}` : sports;
     return {
       book: this.opts.book,
       marketId: id,

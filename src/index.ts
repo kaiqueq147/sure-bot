@@ -61,6 +61,10 @@ if (config.simulator) {
     sources.push(new BetbySource(store, config.duel));
     books.push('duel');
   }
+  if (config.bingoemcasa.enabled) {
+    sources.push(new BetbySource(store, config.bingoemcasa));
+    books.push('bingoemcasa');
+  }
   if (config.cloudbet.enabled) {
     sources.push(new CloudbetSource(store, config.cloudbet));
     books.push('cloudbet');
@@ -107,6 +111,7 @@ const commissionPct: Record<BookId, number> = {
   fut365: config.fut365.commissionPct,
   chute: config.chute.commissionPct,
   oddsturbo: config.oddsturbo.commissionPct,
+  bingoemcasa: config.bingoemcasa.commissionPct,
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.

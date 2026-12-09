@@ -90,3 +90,19 @@ test('par bloqueado não é pareado; desbloquear volta a parear', () => {
     setPairBlocklist();
   }
 });
+
+test('jogo simulado ou de base não pareia com o profissional de mesmo nome', async () => {
+  const { categoryMismatch } = await import('../src/matching/matcher.js');
+  const base = { market: { type: 'winner' as const }, book: 'cloudbet' as const, marketId: 'm', game: 'soccer' as const, oddsA: 2, oddsB: 2, url: '', updatedAt: 0 };
+  const ev = (key: string, eventName: string, league: string, teamA = 'Arsenal', teamB = 'Real Madrid'): Quote => ({ ...base, key, eventKey: key, eventName, league, teamA, teamB });
+  const pro = ev('a', 'Arsenal vs Real Madrid - Champions League', 'Champions League');
+  const u19 = ev('b', 'Arsenal vs Real Madrid - U19 UEFA Youth League', 'U19 UEFA Youth League');
+  const srl = ev('c', 'Arsenal FC vs Real Madrid - Simulated Reality League UCL', 'Simulated Reality League UCL', 'Arsenal FC');
+  const pro2 = ev('d', 'Arsenal FC vs Real Madrid CF - UEFA Champions League', 'UEFA Champions League', 'Arsenal FC', 'Real Madrid CF');
+  const u19b = ev('e', 'Arsenal U19 vs Real Madrid U19', 'UEFA Youth League', 'Arsenal U19', 'Real Madrid U19');
+  assert.equal(categoryMismatch(pro, u19), true);
+  assert.equal(categoryMismatch(u19, srl), true);
+  assert.equal(categoryMismatch(pro, srl), true);
+  assert.equal(categoryMismatch(pro, pro2), false);
+  assert.equal(categoryMismatch(u19, u19b), false);
+});

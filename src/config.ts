@@ -106,6 +106,23 @@ export const config = {
     commissionPct: num("DUEL_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Bingo em Casa (sportsbook Betby, o mesmo widget da Duel): odds pelo feed público da Betby.
+   * O site troca de domínio (bingoemcasa17 -> 18...): ajuste BINGOEMCASA_SITE_URL se mudar.
+   */
+  bingoemcasa: {
+    enabled: bool("BINGOEMCASA_ENABLED", true),
+    book: "bingoemcasa" as const,
+    apiBase: env("BINGOEMCASA_API_BASE", "https://api-a-c7818b61-600.sptpub.com/api/v4"),
+    brandId: env("BINGOEMCASA_BRAND_ID", "2653178116142407687"),
+    siteUrl: env("BINGOEMCASA_SITE_URL", "https://www.bingoemcasa18.com"),
+    sportsPath: env("BINGOEMCASA_SPORTS_PATH", "/pt-BR/sportsbook"),
+    lang: env("BINGOEMCASA_LANG", "en"),
+    liveIntervalMs: num("BINGOEMCASA_LIVE_INTERVAL_MS", 1_000),
+    prematchIntervalMs: num("BINGOEMCASA_PREMATCH_INTERVAL_MS", 3_000),
+    commissionPct: num("BINGOEMCASA_COMMISSION_PCT", 0),
+  },
+
   cloudbet: {
     enabled: bool("CLOUDBET_ENABLED", true),
     apiBase: env(
