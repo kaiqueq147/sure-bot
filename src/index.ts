@@ -26,6 +26,8 @@ import { StakePageTransport } from './sources/stakeBrowser.js';
 import { StakeBoostSource, type BoostOffer } from './sources/stakeBoosts.js';
 import { Play99BoostSource } from './sources/play99Boosts.js';
 import { Fut365BoostSource } from './sources/fut365Boosts.js';
+import { ChuteSource } from './sources/chute.js';
+import { OddsTurboSource } from './sources/oddsturbo.js';
 import { ThunderpickSource } from './sources/thunderpick.js';
 import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
 
@@ -37,6 +39,8 @@ store.setTtl('thunderpick', config.thunderpick.staleMs);
 store.setTtl('cloudbet', config.cloudbet.staleMs);
 store.setTtl('stake', config.stake.staleMs);
 store.setTtl('golazo', config.golazo.staleMs);
+store.setTtl('chute', config.chute.staleMs);
+store.setTtl('oddsturbo', config.oddsturbo.staleMs);
 
 const sources: Source[] = [];
 const books: BookId[] = [];
@@ -79,6 +83,17 @@ if (config.simulator) {
     books.push('golazo');
   }
 }
+/** Chute da Sorte: odds no motor de sure; as Super Odds entram mais abaixo (com o motor de aumentadas). */
+const chute = !config.simulator && config.chute.enabled ? new ChuteSource(store, { ...config.chute, boosts: true }) : null;
+if (chute) {
+  sources.push(chute);
+  books.push('chute');
+}
+const oddsturbo = !config.simulator && config.oddsturbo.enabled ? new OddsTurboSource(store, { ...config.oddsturbo, promos: true }) : null;
+if (oddsturbo) {
+  sources.push(oddsturbo);
+  books.push('oddsturbo');
+}
 
 const commissionPct: Record<BookId, number> = {
   polymarket: config.polymarket.commissionPct,
@@ -90,6 +105,8 @@ const commissionPct: Record<BookId, number> = {
   play99: config.play99.commissionPct,
   br365: config.br365.commissionPct,
   fut365: config.fut365.commissionPct,
+  chute: config.chute.commissionPct,
+  oddsturbo: config.oddsturbo.commissionPct,
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.
@@ -159,7 +176,7 @@ const stakeListing = (o: BoostOffer): PromoListing => ({
   url: o.url,
   updatedAt: o.updatedAt,
 });
-const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled);
+const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled || !!chute || !!oddsturbo);
 if (boostEnabled) {
   const boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
@@ -167,7 +184,7 @@ if (boostEnabled) {
     commissionPct,
     match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
     siteUrl: config.stakeBoosts.siteUrl,
-    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000),
+    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000),
   });
   arbSources.push(boostEngine);
   if (config.stakeBoosts.enabled) {
@@ -199,6 +216,14 @@ if (boostEnabled) {
     fut365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'fut365'));
     fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
     sources.push(fut365);
+  }
+  if (chute) {
+    chute.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'chute'));
+    chute.on('listings', (list: PromoListing[]) => setPromos('chute', list));
+  }
+  if (oddsturbo) {
+    oddsturbo.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'oddsturbo'));
+    oddsturbo.on('listings', (list: PromoListing[]) => setPromos('oddsturbo', list));
   }
 }
 

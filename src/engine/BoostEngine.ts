@@ -42,7 +42,7 @@ interface Pick {
  * Mesma API de eventos dos outros motores: `opportunity` (Opportunity) e `closed` (id, reason).
  */
 /** Nome da casa nos avisos */
-const BOOK_NAME: Partial<Record<BookId, string>> = { stake: 'Stake', play99: '99play', br365: 'BR365', fut365: 'fut365' };
+const BOOK_NAME: Partial<Record<BookId, string>> = { stake: 'Stake', play99: '99play', br365: 'BR365', fut365: 'fut365', chute: 'Chute da Sorte', oddsturbo: 'OddsTurbo' };
 const bookOf = (o: BoostOffer): BookId => o.book ?? 'stake';
 /** Jogo da casa da aumentada (os ids de jogo só são únicos dentro da casa) */
 const fixtureKey = (o: BoostOffer) => `${bookOf(o)}:${o.fixtureId}`;

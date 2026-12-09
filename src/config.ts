@@ -252,6 +252,39 @@ export const config = {
     commissionPct: num("FUT365_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Chute da Sorte (br-chutedasorte.com, plataforma própria; integração autorizada por escrito pelo
+   * operador): odds para sure (pré-jogo e ao vivo) e Super Odds. A API responde direto ao servidor.
+   */
+  chute: {
+    enabled: bool("CHUTE_ENABLED", true),
+    siteUrl: env("CHUTE_SITE_URL", "https://br-chutedasorte.com"),
+    apiBase: env("CHUTE_API_BASE", "https://br-chutedasorte.com"),
+    /** Varredura completa do pré-jogo (~11 páginas de 100 jogos) */
+    prematchIntervalMs: num("CHUTE_PREMATCH_INTERVAL_MS", 60_000),
+    liveIntervalMs: num("CHUTE_LIVE_INTERVAL_MS", 5_000),
+    boostsIntervalMs: num("CHUTE_BOOSTS_INTERVAL_MS", 60_000),
+    /** Pausa mínima entre duas requisições */
+    gapMs: num("CHUTE_GAP_MS", 1_000),
+    /** Validade das odds ao vivo */
+    staleMs: num("CHUTE_STALE_MS", 30_000),
+    commissionPct: num("CHUTE_COMMISSION_PCT", 0),
+  },
+
+  /** OddsTurbo (oddsturbo.com, plataforma Solutiplay): odds para sure, turbinadas e Super Odds, direto pela API do site */
+  oddsturbo: {
+    enabled: bool("ODDSTURBO_ENABLED", true),
+    siteUrl: env("ODDSTURBO_SITE_URL", "https://oddsturbo.com"),
+    apiBase: env("ODDSTURBO_API_BASE", "https://oddsturbo.com"),
+    /** Lista completa do pré-jogo (~500 KB por busca) */
+    prematchIntervalMs: num("ODDSTURBO_PREMATCH_INTERVAL_MS", 60_000),
+    liveIntervalMs: num("ODDSTURBO_LIVE_INTERVAL_MS", 5_000),
+    promosIntervalMs: num("ODDSTURBO_PROMOS_INTERVAL_MS", 60_000),
+    gapMs: num("ODDSTURBO_GAP_MS", 1_000),
+    staleMs: num("ODDSTURBO_STALE_MS", 30_000),
+    commissionPct: num("ODDSTURBO_COMMISSION_PCT", 0),
+  },
+
   /** Login do painel e painel de admin */
   auth: {
     /** Desligar só em uso local: sem login, o painel e a API ficam abertos para quem alcançar a porta */
