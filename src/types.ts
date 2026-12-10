@@ -1,4 +1,4 @@
-export type BookId = 'polymarket' | 'thunderpick' | 'duel' | 'cloudbet' | 'stake' | 'golazo' | 'play99' | 'br365' | 'fut365' | 'chute' | 'oddsturbo' | 'bingoemcasa';
+export type BookId = 'polymarket' | 'thunderpick' | 'duel' | 'cloudbet' | 'stake' | 'golazo' | 'play99' | 'br365' | 'fut365' | 'chute' | 'oddsturbo' | 'bingoemcasa' | 'betarobet';
 
 export type Game =
   | 'cs2'

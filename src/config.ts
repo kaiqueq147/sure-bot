@@ -138,6 +138,27 @@ export const config = {
     commissionPct: num("BINGOEMCASA_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Betarobet (betarobet.com, sportsbook Betby, mesmo widget da Duel): odds pelo feed público da
+   * Betby, sem login. O brand_id vem de `GET https://api.evoxgames.com/sportsbook/betby`.
+   */
+  betarobet: {
+    enabled: bool("BETAROBET_ENABLED", true),
+    book: "betarobet" as const,
+    apiBase: env("BETAROBET_API_BASE", "https://api-a-c7818b61-600.sptpub.com/api/v4"),
+    brandId: env("BETAROBET_BRAND_ID", "2734127888596078596"),
+    siteUrl: env("BETAROBET_SITE_URL", "https://betarobet.com"),
+    sportsPath: env("BETAROBET_SPORTS_PATH", "/sports"),
+    lang: env("BETAROBET_LANG", "en"),
+    liveIntervalMs: num("BETAROBET_LIVE_INTERVAL_MS", 1_000),
+    prematchIntervalMs: num("BETAROBET_PREMATCH_INTERVAL_MS", 3_000),
+    /** Múltipla do dia do widget de promoções da Betby (hoje a marca não publica nenhuma) */
+    promoApi: env("BETAROBET_PROMO_API", "https://api-j-c7818b61-624.sptpub.com/api/v1"),
+    promoLang: env("BETAROBET_PROMO_LANG", "pt-BR"),
+    promoIntervalMs: num("BETAROBET_PROMO_INTERVAL_MS", 3 * 60_000),
+    commissionPct: num("BETAROBET_COMMISSION_PCT", 0),
+  },
+
   cloudbet: {
     enabled: bool("CLOUDBET_ENABLED", true),
     apiBase: env(

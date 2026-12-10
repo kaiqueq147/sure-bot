@@ -13,6 +13,7 @@ const BOOKS = {
   chute: { label: 'Chute da Sorte', color: '#facc15' },
   oddsturbo: { label: 'OddsTurbo', color: '#f4511e' },
   bingoemcasa: { label: 'Bingo em Casa', color: '#f2793d' },
+  betarobet: { label: 'Betarobet', color: '#7c3aed' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 const BOOK_LABEL = Object.fromEntries(Object.entries(BOOKS).map(([k, v]) => [k, v.label]));
@@ -61,7 +62,7 @@ const CLOSED_TTL_MS = 12_000;
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmtMoney = (v) => `$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Casas que operam em reais: o valor da aposta aparece em R$ (convertido da banca em dólar). */
-const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL' };
+const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', betarobet: 'BRL' };
 const fmtBRL = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Valor (em dólar, como a banca) na moeda da casa. */
 const fmtBookMoney = (book, usd) => (BOOK_CURRENCY[book] === 'BRL' ? fmtBRL(usd * state.usdBrl) : fmtMoney(usd));

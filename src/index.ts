@@ -75,6 +75,10 @@ if (config.simulator) {
     sources.push(new BetbySource(store, { ...config.bingoemcasa, onPromos: (list) => setPromos('bingoemcasa', list) }));
     books.push('bingoemcasa');
   }
+  if (config.betarobet.enabled) {
+    sources.push(new BetbySource(store, { ...config.betarobet, onPromos: (list) => setPromos('betarobet', list) }));
+    books.push('betarobet');
+  }
   if (config.cloudbet.enabled) {
     sources.push(new CloudbetSource(store, config.cloudbet));
     books.push('cloudbet');
@@ -134,6 +138,7 @@ const commissionPct: Record<BookId, number> = {
   chute: config.chute.commissionPct,
   oddsturbo: config.oddsturbo.commissionPct,
   bingoemcasa: config.bingoemcasa.commissionPct,
+  betarobet: config.betarobet.commissionPct,
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.
