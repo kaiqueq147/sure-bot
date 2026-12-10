@@ -272,7 +272,7 @@ body > .masthead { margin-left: -224px; }
 }
 .workspace-head::before {
   content: ''; position: absolute; inset: 0; z-index: -1; opacity: .17;
-  background: url('/hero-sures.png') no-repeat 59% 42% / 165px;
+  background: url('/hero-sures-330.webp') no-repeat 59% 42% / 165px;
   mix-blend-mode: screen; pointer-events: none;
   mask-image: radial-gradient(circle 80px at 59% 50%, black 50%, transparent);
 }

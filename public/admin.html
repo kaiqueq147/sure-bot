@@ -10,14 +10,18 @@
     <link rel="manifest" href="/favicon.webmanifest" />
     <meta name="theme-color" content="#070f20" />
     <title>Admin · Hero Sures</title>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Fonte fora do caminho crítico: a página pinta com a fonte do sistema e troca quando chegar. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" /></noscript>
     <link rel="stylesheet" href="/login.css" />
     <link rel="stylesheet" href="/admin.css" />
   </head>
   <body class="admin-page">
     <header class="admin-top">
       <a class="admin-brand" href="/" aria-label="Voltar ao painel">
-        <img src="/hero-sures.png" width="38" height="38" alt="" />
+        <img src="/hero-sures-112.png" width="38" height="38" alt="" />
         <span><strong>Hero <span>Sures</span></strong><small>Administração</small></span>
       </a>
       <div class="admin-top-actions">

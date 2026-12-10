@@ -6,7 +6,8 @@ import type { BookId, Quote } from '../types.js';
  *
  * Eventos:
  *  - `update` (quote): preço mudou
- *  - `keys`: conjunto de mercados mudou (entrou/saiu) — dispara novo matching
+ *  - `keys` (book?): conjunto de mercados da casa mudou (entrou/saiu) — dispara novo matching;
+ *    sem casa = todas (ex.: lista de pares bloqueados mudou)
  *  - `availability` (book, available)
  */
 export class OddsStore extends EventEmitter {
@@ -24,7 +25,7 @@ export class OddsStore extends EventEmitter {
     quote.changedAt = prev && prev !== quote && samePrice(prev, quote) ? (prev.changedAt ?? prev.updatedAt) : quote.updatedAt;
     const isNew = !prev;
     this.quotes.set(quote.key, quote);
-    if (isNew) this.emit('keys');
+    if (isNew) this.emit('keys', quote.book);
     this.emit('update', quote);
   }
 
@@ -39,7 +40,8 @@ export class OddsStore extends EventEmitter {
   }
 
   remove(key: string): void {
-    if (this.quotes.delete(key)) this.emit('keys');
+    const prev = this.quotes.get(key);
+    if (prev && this.quotes.delete(key)) this.emit('keys', prev.book);
   }
 
   get(key: string): Quote | undefined {

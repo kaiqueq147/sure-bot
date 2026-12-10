@@ -15,9 +15,26 @@ export interface EngineOptions {
   commissionPct: Partial<Record<BookId, number>>;
   /** Ao vivo: preço parado por este tempo enquanto a outra casa se mexe = odd congelada (0 desliga) */
   frozenMs?: number;
+  /**
+   * Intervalo mínimo entre dois repareamentos (ms). Com milhares de eventos, as fontes trazem
+   * mercados novos o tempo todo e cada repareamento custa centenas de ms de CPU: sem teto, os
+   * motores ocupam o event loop e o painel demora a responder. Padrão 0 (sem teto).
+   */
+  rematchGapMs?: number;
+}
+
+/** Mesmos pares, na mesma ordem, com a mesma orientação e score. */
+function samePairs(a: readonly MatchPair[], b: readonly MatchPair[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].swapped !== b[i].swapped || a[i].score !== b[i].score) return false;
+  }
+  return true;
 }
 
 const DEFAULT_FROZEN_MS = 30_000;
+/** Espera após a primeira mudança de mercados, para juntar a rajada de uma varredura da fonte. */
+const REMATCH_DEBOUNCE_MS = 500;
 
 const log = createLogger('engine');
 const REOPEN_GRACE_MS = 15_000;
@@ -76,6 +93,7 @@ export class ArbitrageEngine extends EventEmitter {
   private readonly recentlyClosed = new Map<string, { firstSeen: number; at: number }>();
   private evalScheduled = false;
   private rematchTimer?: NodeJS.Timeout;
+  private lastRematchAt = 0;
   private sweepTimer?: NodeJS.Timeout;
 
   constructor(
@@ -85,9 +103,20 @@ export class ArbitrageEngine extends EventEmitter {
     private readonly right: BookId = 'thunderpick',
   ) {
     super();
-    store.on('update', () => this.scheduleEvaluate());
-    store.on('availability', () => this.scheduleEvaluate());
-    store.on('keys', () => this.scheduleRematch());
+    // Um motor por par de casas: ticks e mercados das outras casas não mudam nada aqui.
+    store.on('update', (q: Quote) => {
+      if (this.involves(q.book)) this.scheduleEvaluate();
+    });
+    store.on('availability', (book: BookId) => {
+      if (this.involves(book)) this.scheduleEvaluate();
+    });
+    store.on('keys', (book?: BookId) => {
+      if (book === undefined || this.involves(book)) this.scheduleRematch();
+    });
+  }
+
+  private involves(book: BookId): boolean {
+    return book === this.left || book === this.right;
   }
 
   start(): void {
@@ -98,6 +127,7 @@ export class ArbitrageEngine extends EventEmitter {
   stop(): void {
     clearInterval(this.sweepTimer);
     clearTimeout(this.rematchTimer);
+    this.rematchTimer = undefined;
   }
 
   list(): Opportunity[] {
@@ -128,13 +158,23 @@ export class ArbitrageEngine extends EventEmitter {
     }).length;
   }
 
-  /** Rematching é caro (O(n·m)); só roda quando o conjunto de mercados muda, com debounce. */
+  /**
+   * Rematching é caro (O(n·m)); só roda quando o conjunto de mercados muda. A primeira mudança
+   * agenda um repareamento e as seguintes entram nele: sob fluxo contínuo de mercados novos ele
+   * ainda roda (um debounce que reinicia a cada mudança poderia nunca rodar), no máximo um por
+   * `rematchGapMs`.
+   */
   private scheduleRematch(): void {
-    clearTimeout(this.rematchTimer);
-    this.rematchTimer = setTimeout(() => this.rematch(), 500);
+    if (this.rematchTimer) return;
+    const wait = Math.max(REMATCH_DEBOUNCE_MS, this.lastRematchAt + (this.opts.rematchGapMs ?? 0) - Date.now());
+    this.rematchTimer = setTimeout(() => {
+      this.rematchTimer = undefined;
+      this.rematch();
+    }, wait);
   }
 
   private rematch(): void {
+    this.lastRematchAt = Date.now();
     const before = this.pairs.length;
     const left = this.store.byBook(this.left);
     const right = this.store.byBook(this.right);
@@ -143,7 +183,11 @@ export class ArbitrageEngine extends EventEmitter {
       right.filter(isAnchor),
       { threshold: this.opts.matchThreshold, maxStartDiffMs: this.opts.maxStartDiffMs },
     );
-    this.pairs = [...winners, ...derivedPairs(winners, left, right)];
+    const next = [...winners, ...derivedPairs(winners, left, right)];
+    // Pareamento igual ao anterior: mantém o mesmo array, e quem montou grupos a partir dele
+    // (ValueScanner, ThreeWayEngine) não precisa refazer nada.
+    if (samePairs(this.pairs, next)) return;
+    this.pairs = next;
     if (this.pairs.length !== before) {
       log.info(`${winners.length} eventos pareados entre ${this.left} e ${this.right} (${this.pairs.length - winners.length} mercados de handicap/total/mapa)`);
     }

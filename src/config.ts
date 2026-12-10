@@ -365,6 +365,8 @@ export const config = {
     maxStartDiffMs: num("MAX_START_DIFF_MS", 6 * 3600_000),
     /** Ao vivo: preço parado por este tempo enquanto a outra casa se mexe vira aviso de odd congelada (0 desliga) */
     frozenMs: num("ENGINE_FROZEN_MS", 30_000),
+    /** Intervalo mínimo entre repareamentos de cada motor: segura a CPU com milhares de eventos */
+    rematchGapMs: num("REMATCH_GAP_MS", 5_000),
   },
 
   /** IA (API compatível com a Anthropic) que confirma pareamentos incertos */

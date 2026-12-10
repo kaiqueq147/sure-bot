@@ -21,6 +21,8 @@ export interface ThreeWayOptions {
 const DEFAULT_FROZEN_MS = 30_000;
 const REOPEN_GRACE_MS = 15_000;
 
+type ThreeWayGroup = { id: string; score: number; members: Array<{ key: string; flip: boolean }> };
+
 /**
  * Arbitragem de 3 vias: 1X2 do futebol (âncora) e `result3` (1X2 de período, tempo regulamentar).
  * Para cada mercado pareado entre as casas (pares dos motores de 2 vias, âncoras e derivados),
@@ -73,9 +75,18 @@ export class ThreeWayEngine extends EventEmitter {
     });
   }
 
+  /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
+  private groupsFor?: { pairs: readonly MatchPair[]; groups: ThreeWayGroup[] };
+
   /** Grupos de mercados de 3 vias em 2+ casas (1X2 âncora ou `result3` derivado). */
-  private groups(): Array<{ id: string; score: number; members: Array<{ key: string; flip: boolean }> }> {
-    const threeWay = this.pairs().filter((p) => {
+  private groups(): ThreeWayGroup[] {
+    const pairs = this.pairs();
+    if (this.groupsFor?.pairs !== pairs) this.groupsFor = { pairs, groups: this.buildThreeWayGroups(pairs) };
+    return this.groupsFor.groups;
+  }
+
+  private buildThreeWayGroups(pairs: readonly MatchPair[]): ThreeWayGroup[] {
+    const threeWay = pairs.filter((p) => {
       const l = this.store.get(p.leftKey);
       const r = this.store.get(p.rightKey);
       return !!l && !!r && isThreeWay(l) && isThreeWay(r);

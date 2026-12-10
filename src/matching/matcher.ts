@@ -39,7 +39,17 @@ interface Bucket {
   common?: Set<string>;
 }
 
-const keysOf = (q: Quote) => sportKeys([q.teamA, q.teamB], q.game);
+/** Chaves de nome por evento: os mesmos nomes voltam a cada repareamento, normaliza uma vez só. */
+const keysCache = new Map<string, string[]>();
+const keysOf = (q: Quote): string[] => {
+  const id = `${q.game}\u0000${q.teamA}\u0000${q.teamB}`;
+  let keys = keysCache.get(id);
+  if (!keys) {
+    if (keysCache.size > 100_000) keysCache.clear();
+    keysCache.set(id, (keys = sportKeys([q.teamA, q.teamB], q.game)));
+  }
+  return keys;
+};
 
 /**
  * Candidatos de esporte tradicional: só eventos que compartilham uma chave de nome e estão na

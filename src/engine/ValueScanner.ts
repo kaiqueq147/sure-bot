@@ -79,6 +79,8 @@ export class ValueScanner extends EventEmitter {
   private signature = '';
   private timer?: NodeJS.Timeout;
   private scheduled = false;
+  /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
+  private groupsFor?: { pairs: readonly MatchPair[]; groups: EventGroup[] };
 
   constructor(
     private readonly store: OddsStore,
@@ -102,8 +104,8 @@ export class ValueScanner extends EventEmitter {
   }
 
   /**
-   * Ticks chegam em rajadas; no máximo uma varredura a cada 100ms (imperceptível no painel e
-   * evita reenviar a lista inteira de EV dezenas de vezes por segundo com a Polymarket agitada).
+   * Ticks chegam em rajadas; no máximo uma varredura a cada 500ms. O painel recebe o EV no
+   * máximo uma vez por segundo, então varrer mais vezes só ocupava o event loop.
    */
   private schedule(): void {
     if (this.scheduled) return;
@@ -111,7 +113,16 @@ export class ValueScanner extends EventEmitter {
     setTimeout(() => {
       this.scheduled = false;
       this.scan();
-    }, 100);
+    }, 500);
+  }
+
+  /** `buildGroups` percorre todos os pares de todos os motores: refaz só quando a lista muda. */
+  private groups(): EventGroup[] {
+    const pairs = this.pairs();
+    if (this.groupsFor?.pairs !== pairs) {
+      this.groupsFor = { pairs, groups: buildGroups(pairs, (k) => this.store.get(k)?.book) };
+    }
+    return this.groupsFor.groups;
   }
 
   private trackOpening(q: Quote): { a: number; b: number; d?: number } {
@@ -127,8 +138,7 @@ export class ValueScanner extends EventEmitter {
     for (const key of this.opening.keys()) if (!this.store.get(key)) this.opening.delete(key);
 
     const next = new Map<string, ValueBet>();
-    const groups = buildGroups(this.pairs(), (k) => this.store.get(k)?.book);
-    for (const g of groups) {
+    for (const g of this.groups()) {
       const fresh = g.members
         .map((m) => ({ ...m, q: this.store.get(m.key)! }))
         .filter((m) => m.q && this.store.isFresh(m.q, now));

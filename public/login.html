@@ -10,14 +10,18 @@
     <link rel="manifest" href="/favicon.webmanifest" />
     <meta name="theme-color" content="#070f20" />
     <title>Entrar · Hero Sures</title>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Fonte fora do caminho crítico: a página pinta com a fonte do sistema e troca quando chegar. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" /></noscript>
     <link rel="stylesheet" href="/login.css" />
   </head>
   <body class="auth-page">
     <main class="auth-shell">
       <section class="auth-card" aria-labelledby="auth-title">
         <header class="auth-brand">
-          <img src="/hero-sures.png" width="56" height="56" alt="" />
+          <img src="/hero-sures-112.png" width="56" height="56" alt="" />
           <div>
             <strong>Hero <span>Sures</span></strong>
             <small>Monitor de odds</small>

@@ -12,7 +12,7 @@ import { ArbitrageEngine } from './engine/ArbitrageEngine.js';
 import { BoostEngine } from './engine/BoostEngine.js';
 import { ThreeWayEngine } from './engine/ThreeWayEngine.js';
 import { ValueScanner } from './engine/ValueScanner.js';
-import { pairKey, setPairBlocklist } from './matching/matcher.js';
+import { pairKey, setPairBlocklist, type MatchPair } from './matching/matcher.js';
 import { PairJudge } from './matching/pairJudge.js';
 import { LlmClient } from './core/llm.js';
 import { isAnchor } from './engine/ArbitrageEngine.js';
@@ -156,10 +156,18 @@ for (let i = 0; i < books.length; i++) {
   }
 }
 
+/**
+ * Pares de todos os motores numa lista só. Só muda quando algum motor repareia: o mesmo array é
+ * devolvido até lá, e ValueScanner/ThreeWayEngine reaproveitam os grupos que montaram dele.
+ */
+let pairsCache: readonly MatchPair[] | undefined;
+for (const e of engines) e.on('pairs', () => (pairsCache = undefined));
+const allPairs = (): readonly MatchPair[] => (pairsCache ??= engines.flatMap((e) => e.matchedPairs()));
+
 // Toda operação usa casas diferentes em cada perna: a arbitragem dentro da própria Polymarket
 // (PolymarketSelfArb, SIM + NÃO do mesmo mercado) fica desligada.
 // 1X2 do futebol: melhor casa/empate/fora entre todas as casas pareadas (3 pernas).
-const threeWay = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), {
+const threeWay = new ThreeWayEngine(store, allPairs, {
   minProfitPct: config.engine.minProfitPct,
   maxProfitPct: config.engine.maxProfitPct,
   confirmMs: config.engine.confirmMs,
@@ -280,7 +288,7 @@ if (boostEnabled) {
   }
 }
 
-const valueScanner = new ValueScanner(store, () => engines.flatMap((e) => e.matchedPairs()), {
+const valueScanner = new ValueScanner(store, allPairs, {
   ...config.ev,
   commissionPct,
 });
@@ -322,7 +330,7 @@ const withAges = (opp: Opportunity): Opportunity => ({
 /** Cada linha de EV ganha o evento da casa e o score do pareamento direto com a melhor odd. */
 const withPairing = (bets: ValueBet[]): ValueBet[] => {
   const scores = new Map<string, number>();
-  for (const p of engines.flatMap((e) => e.matchedPairs())) scores.set(pairKey(p.leftKey, p.rightKey), p.score);
+  for (const p of allPairs()) scores.set(pairKey(p.leftKey, p.rightKey), p.score);
   return bets.map((bet) => {
     const best = bet.books[0];
     return {
@@ -337,11 +345,19 @@ const withPairing = (bets: ValueBet[]): ValueBet[] => {
 };
 const evList = () => withPairing(valueScanner.list());
 
-/** Eventos com oportunidade aberta: as fontes consultam esses mais rápido. */
+/**
+ * Eventos com oportunidade aberta: as fontes consultam esses mais rápido. As oportunidades abrem e
+ * fecham dezenas de vezes por segundo; recalcular a cada uma percorria todos os motores, então as
+ * chamadas de uma janela de 500ms viram um recálculo só.
+ */
+let hotTimer: NodeJS.Timeout | undefined;
 const refreshHotEvents = () => {
-  const keys = new Set<string>();
-  for (const a of arbSources) for (const o of a.list()) for (const l of o.legs) keys.add(eventKeyOf(l.key));
-  hotEvents.set(keys);
+  hotTimer ??= setTimeout(() => {
+    hotTimer = undefined;
+    const keys = new Set<string>();
+    for (const a of arbSources) for (const o of a.list()) for (const l of o.legs) keys.add(eventKeyOf(l.key));
+    hotEvents.set(keys);
+  }, 500);
 };
 
 const opportunities = (): Opportunity[] =>
@@ -594,7 +610,7 @@ if (config.llm.pairCheck && config.llm.apiKey) {
   });
   const checkPairs = () => {
     const candidates = [];
-    for (const p of engines.flatMap((e) => e.matchedPairs())) {
+    for (const p of allPairs()) {
       if (p.score >= config.llm.pairMaxScore) continue;
       const a = store.get(p.leftKey);
       const b = store.get(p.rightKey);

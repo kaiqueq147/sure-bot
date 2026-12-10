@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -328,7 +328,32 @@ export function startServer(opts: ServerOptions) {
     process.exit(1);
   });
   const host = opts.host || '0.0.0.0';
-  http.listen(opts.port, host, () => log.info(`dashboard em http://localhost:${opts.port}`));
+  http.listen(opts.port, host, () => {
+    log.info(`dashboard em http://localhost:${opts.port}`);
+    void warmAssets();
+  });
+
+  /**
+   * Lê e comprime os arquivos do painel logo ao subir. Sem isso, o primeiro visitante depois de
+   * cada deploy esperava o brotli nível 11 de cada arquivo (centenas de ms no app.js e nos CSS).
+   */
+  async function warmAssets(): Promise<void> {
+    try {
+      const files = (await readdir(root, { recursive: true, withFileTypes: true }))
+        .filter((d) => d.isFile())
+        .map((d) => path.join(d.parentPath, d.name));
+      for (const file of files) {
+        const asset = await loadAsset(file);
+        if (!asset.compressible) continue;
+        for (const enc of ['br', 'gzip'] as const) {
+          if (!asset.encoded.has(enc)) asset.encoded.set(enc, compress(asset.raw, enc, 'static'));
+          await asset.encoded.get(enc);
+        }
+      }
+    } catch (err) {
+      log.warn('pré-compressão dos arquivos do painel falhou', err);
+    }
+  }
 
   const listening = new Promise<void>((r) => http.once('listening', () => r()));
 
