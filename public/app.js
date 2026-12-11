@@ -74,7 +74,7 @@ const fmtAge = (ms) => {
 };
 const STATE_ICON = { confirmed: 'circle-check', pending: 'loader', closed: 'circle-x' };
 const FILTER_FIELDS = {
-  arb: { minProfit: ['min-profit', 0], onlyConfirmed: ['only-confirmed', false] },
+  arb: { minProfit: ['min-profit', 0] },
   ev: {
     minEv: ['min-ev', 0],
     minDiff: ['min-diff', 0.3],
@@ -103,7 +103,6 @@ const state = {
   minProfit: Number(localStorage.getItem('minProfit')) || 0,
   game: 'all',
   search: [],
-  onlyConfirmed: false,
   /** Categoria: esports ou sports (esportes tradicionais); cada uma tem as mesmas abas */
   universe: savedUniverse(),
   /** Aba: arb | ev | hist */
@@ -1437,7 +1436,8 @@ function passesFilter(opp, matchGame = true) {
     opp.profitPct >= state.minProfit &&
     profitable(opp) &&
     (!matchGame || state.game === 'all' || opp.game === state.game) &&
-    (!state.onlyConfirmed || opp.status === 'confirmed')
+    // Só confirmadas: a pendente (ainda validando a odd) entra na tela quando o servidor a confirma.
+    opp.status === 'confirmed'
   );
 }
 
