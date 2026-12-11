@@ -1351,3 +1351,20 @@ body.compact .detail-pop-body :is(.ev-table, .chart, .sub, .calc) { display: rev
 
 /* Fontes (status e saúde das casas): só administradores */
 body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !important; }
+
+/* ═══ Filtros compactos: cada filtro do tamanho do conteúdo, rótulo colado no valor ═══ */
+.fchip { color: #dbe7f7; }
+.fchip:hover { border-color: rgba(140,195,255,.38); }
+.fchip > span:first-of-type { color: #c3d4ea; }
+.fchip .adorn {
+  background: rgba(4,10,22,.6); border-color: rgba(140,195,255,.34);
+  color: #eef5ff; font-weight: 650; cursor: text;
+}
+.fchip .adorn input { color: inherit; font-weight: inherit; font-variant-numeric: tabular-nums; background: transparent; border: 0; box-shadow: none; outline: none; }
+.fchip:focus-within .adorn { border-color: #79b8ff; box-shadow: 0 0 0 3px rgba(121,184,255,.2); }
+@media (min-width: 761px) {
+  /* Os filtros não esticam mais: o espaço que sobra vai para a busca, não para buracos dentro dos chips. */
+  .fchip { flex: 0 0 auto; justify-content: flex-start; gap: 8px; }
+  .fchip > span:first-of-type { margin-right: 2px; }
+  .match-search { flex: 1 1 260px; }
+}
