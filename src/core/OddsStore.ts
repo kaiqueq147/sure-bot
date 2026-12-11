@@ -14,10 +14,23 @@ export class OddsStore extends EventEmitter {
   private readonly quotes = new Map<string, Quote>();
   private readonly ttl = new Map<BookId, number>();
   private readonly unavailable = new Set<BookId>();
+  /** Idade máxima de uma odd de jogo em andamento (0 = sem limite extra) */
+  private liveMaxAgeMs = 0;
+  /** Casas por push (WebSocket): preço parado continua valendo; a queda da conexão suspende a casa */
+  private livePushBooks = new Set<BookId>();
 
   /** Define por quanto tempo uma odd sem atualização continua válida para a casa. */
   setTtl(book: BookId, ms: number): void {
     this.ttl.set(book, ms);
+  }
+
+  /**
+   * Ao vivo a odd muda a cada lance: uma odd de jogo já começado que a casa não confirma há mais
+   * de `ms` deixa de valer, qualquer que seja o TTL da casa. `pushBooks` ficam de fora.
+   */
+  setLiveMaxAge(ms: number, pushBooks: Iterable<BookId> = []): void {
+    this.liveMaxAgeMs = ms;
+    this.livePushBooks = new Set(pushBooks);
   }
 
   upsert(quote: Quote): void {
@@ -77,8 +90,12 @@ export class OddsStore extends EventEmitter {
   isFresh(q: Quote, now = Date.now()): boolean {
     if (this.unavailable.has(q.book) || q.suspended) return false;
     if (!q.oddsA || !q.oddsB || q.oddsA <= 1 || q.oddsB <= 1) return false;
+    const age = now - q.updatedAt;
+    if (this.liveMaxAgeMs > 0 && age > this.liveMaxAgeMs && q.startTime && q.startTime <= now && !this.livePushBooks.has(q.book)) {
+      return false;
+    }
     const ttl = q.ttlMs ?? this.ttl.get(q.book);
-    return ttl === undefined || now - q.updatedAt <= ttl;
+    return ttl === undefined || age <= ttl;
   }
 }
 

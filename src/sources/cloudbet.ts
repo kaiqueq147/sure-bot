@@ -320,6 +320,8 @@ export class CloudbetSource implements Source {
   /** Multiplicador do intervalo: sobe a cada 429 e recua a cada resposta OK */
   private slowdown = 1;
   private lastFullAt = 0;
+  /** Falhas das listas completas (contadas à parte: não derrubam o ao vivo) */
+  private fullFailures = 0;
   private lastSportsLiveAt = 0;
   /** Esporte -> última tentativa da busca completa (um esporte por volta, em rodízio) */
   private readonly lastSportAllAt = new Map<string, number>();
@@ -485,8 +487,18 @@ export class CloudbetSource implements Source {
         const base = liveCount === 0 ? Math.max(this.opts.liveIntervalMs, IDLE_LIVE_INTERVAL_MS) : this.opts.liveIntervalMs;
         await sleep(Math.max(0, jitter(base * this.slowdown) - (Date.now() - startedAt)));
       } catch (err) {
+        if (full) {
+          // A lista completa (de um esporte) falhar não diz nada do ao vivo: em servidores onde um
+          // feed geral leva 403 por região, contar essa falha punha o laço inteiro em backoff de até
+          // 30s e marcava a casa como fora do ar, e as odds ao vivo envelheciam. Ela só volta na
+          // próxima vez em que estiver devida.
+          this.fullFailures++;
+          this.log.warn(`feed ${sport ?? scope} geral falhou (${this.fullFailures}x)`, err);
+          await sleep(this.opts.liveIntervalMs * this.slowdown);
+          continue;
+        }
         failures++;
-        this.log.warn(`feed ${sport ?? scope} ${full ? 'geral' : 'ao vivo'} falhou (${failures}x)`, err);
+        this.log.warn(`feed ${sport ?? scope} ao vivo falhou (${failures}x)`, err);
         if (failures >= 3) {
           this.state = 'error';
           this.detail = (err as Error).message;

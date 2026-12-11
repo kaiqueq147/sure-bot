@@ -88,7 +88,7 @@ export const config = {
     apiUrl: env("THUNDERPICK_API_URL", "https://thunderpick.io/api/matches"),
     /** gameIds do POST /api/matches no modo http (1 ow,2 sc2,3 lol,4 dota2,6 cs2,23 r6,32 valorant,39 aov,41 mlbb) */
     gameIds: list("THUNDERPICK_GAME_IDS", "6,3,4,32,23,1,2,39,41").map(Number).filter((n) => n > 0),
-    pollIntervalMs: num("THUNDERPICK_POLL_INTERVAL_MS", 3_000),
+    pollIntervalMs: num("THUNDERPICK_POLL_INTERVAL_MS", 1_500),
     matchUrlTemplate: env("THUNDERPICK_MATCH_URL_TEMPLATE"),
     staleMs: num("THUNDERPICK_STALE_MS", 45_000),
     commissionPct: num("THUNDERPICK_COMMISSION_PCT", 0),
@@ -159,6 +159,34 @@ export const config = {
     commissionPct: num("BETAROBET_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Spartans (spartans323.com/sports/lsports): sportsbook da Bluestuff sobre a LSports, sem login.
+   * `X-Client-Id`/`X-Api-Key` são as credenciais públicas que o próprio widget embute no bundle.
+   * Só esportes tradicionais (a casa não tem eSports).
+   */
+  spartans: {
+    enabled: bool("SPARTANS_ENABLED", true),
+    apiBase: env("SPARTANS_API_BASE", "https://spartans-javawrapper-prod-v2.bluestufftech.com"),
+    clientId: env("SPARTANS_CLIENT_ID", "e5a4cd45-5bd5-408d-8911-af674e950d14"),
+    apiKey: env("SPARTANS_API_KEY", "7145a5fa-7352-481e-a802-438ecf28bf65"),
+    siteUrl: env("SPARTANS_SITE_URL", "https://spartans323.com"),
+    sportsPath: env("SPARTANS_SPORTS_PATH", "/sports/lsports"),
+    /** IDs da LSports: 6046 futebol, 48242 basquete, 54094 tênis, 131506 NFL, 154919 boxe/MMA */
+    sports: list("SPARTANS_SPORTS", "6046,48242,54094,131506,154919").map(Number).filter((n) => n > 0),
+    /** Todos os jogos ao vivo numa requisição só */
+    liveIntervalMs: num("SPARTANS_LIVE_INTERVAL_MS", 2_000),
+    prematchIntervalMs: num("SPARTANS_PREMATCH_INTERVAL_MS", 60_000),
+    prematchHours: num("SPARTANS_PREMATCH_HOURS", 72),
+    prematchMax: num("SPARTANS_PREMATCH_MAX", 1_500),
+    /** Linhas de handicap/total do pré-jogo: detalhes dos jogos que começam em até X horas */
+    detailsHours: num("SPARTANS_DETAILS_HOURS", 12),
+    detailsGapMs: num("SPARTANS_DETAILS_GAP_MS", 700),
+    detailsTtlMs: num("SPARTANS_DETAILS_TTL_MS", 15 * 60_000),
+    staleMs: num("SPARTANS_STALE_MS", 30_000),
+    proxyUrl: env("SPARTANS_PROXY_URL", httpProxy),
+    commissionPct: num("SPARTANS_COMMISSION_PCT", 0),
+  },
+
   cloudbet: {
     enabled: bool("CLOUDBET_ENABLED", true),
     apiBase: env(
@@ -172,7 +200,7 @@ export const config = {
       "counter-strike,dota-2,league-of-legends,esport-valorant,rainbow-six,overwatch,rocket-league,call-of-duty,starcraft,esport-king-of-glory,esport-arena-of-valor",
     ),
     /** Intervalo entre requisições (só os jogos ao vivo, payload pequeno) */
-    liveIntervalMs: num("CLOUDBET_LIVE_INTERVAL_MS", 1_500),
+    liveIntervalMs: num("CLOUDBET_LIVE_INTERVAL_MS", 1_000),
     /** A cada quanto uma das voltas busca todos os jogos (pré-jogo muda pouco e pesa mais) */
     allIntervalMs: num("CLOUDBET_ALL_INTERVAL_MS", 15_000),
     /** Esportes tradicionais (aba "Esportes"); vazio desliga. Dividem o mesmo ciclo dos eSports. */
@@ -181,7 +209,7 @@ export const config = {
       "soccer,basketball,baseball,tennis,american-football",
     ),
     /** A cada quanto uma volta busca os esportes tradicionais ao vivo */
-    sportsLiveIntervalMs: num("CLOUDBET_SPORTS_LIVE_INTERVAL_MS", 5_000),
+    sportsLiveIntervalMs: num("CLOUDBET_SPORTS_LIVE_INTERVAL_MS", 2_500),
     /**
      * A cada quanto uma volta busca todos os jogos dos esportes tradicionais (~15 MB por busca).
      * O pré-jogo desses esportes vale 2x este intervalo (Quote.ttlMs), não CLOUDBET_STALE_MS.
@@ -233,7 +261,7 @@ export const config = {
     commissionPct: num("STAKE_COMMISSION_PCT", 0),
     /** Esportes tradicionais (slugs da Stake), em ciclo próprio; vazio desliga */
     tradSports: list("STAKE_TRAD_SPORTS", "soccer,basketball,baseball,tennis,american-football"),
-    tradLiveIntervalMs: num("STAKE_TRAD_LIVE_INTERVAL_MS", 3_000),
+    tradLiveIntervalMs: num("STAKE_TRAD_LIVE_INTERVAL_MS", 2_000),
     tradPrematchIntervalMs: num("STAKE_TRAD_PREMATCH_INTERVAL_MS", 60_000),
     /** Máximo de jogos de pré-jogo por esporte (páginas de 50) */
     tradPrematchMax: num("STAKE_TRAD_PREMATCH_MAX", 150),
@@ -310,7 +338,7 @@ export const config = {
     apiBase: env("CHUTE_API_BASE", "https://br-chutedasorte.com"),
     /** Varredura completa do pré-jogo (~11 páginas de 100 jogos) */
     prematchIntervalMs: num("CHUTE_PREMATCH_INTERVAL_MS", 60_000),
-    liveIntervalMs: num("CHUTE_LIVE_INTERVAL_MS", 5_000),
+    liveIntervalMs: num("CHUTE_LIVE_INTERVAL_MS", 2_000),
     boostsIntervalMs: num("CHUTE_BOOSTS_INTERVAL_MS", 60_000),
     /** Pausa mínima entre duas requisições */
     gapMs: num("CHUTE_GAP_MS", 1_000),
@@ -326,7 +354,7 @@ export const config = {
     apiBase: env("ODDSTURBO_API_BASE", "https://oddsturbo.com"),
     /** Lista completa do pré-jogo (~500 KB por busca) */
     prematchIntervalMs: num("ODDSTURBO_PREMATCH_INTERVAL_MS", 60_000),
-    liveIntervalMs: num("ODDSTURBO_LIVE_INTERVAL_MS", 5_000),
+    liveIntervalMs: num("ODDSTURBO_LIVE_INTERVAL_MS", 2_000),
     promosIntervalMs: num("ODDSTURBO_PROMOS_INTERVAL_MS", 60_000),
     gapMs: num("ODDSTURBO_GAP_MS", 1_000),
     staleMs: num("ODDSTURBO_STALE_MS", 30_000),
@@ -367,6 +395,12 @@ export const config = {
     frozenMs: num("ENGINE_FROZEN_MS", 30_000),
     /** Intervalo mínimo entre repareamentos de cada motor: segura a CPU com milhares de eventos */
     rematchGapMs: num("REMATCH_GAP_MS", 5_000),
+    /**
+     * Jogo em andamento: odd que a casa não confirma há mais que isto sai do painel e dos motores.
+     * Os motores varrem a cada 1s, então nada fica em tela com mais de LIVE_MAX_AGE_MS + 1s.
+     * A Polymarket (WebSocket) fica de fora: preço parado vale enquanto a conexão está de pé.
+     */
+    liveMaxAgeMs: num("LIVE_MAX_AGE_MS", 4_000),
   },
 
   /** IA (API compatível com a Anthropic) que confirma pareamentos incertos */

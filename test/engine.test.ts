@@ -127,3 +127,19 @@ test('motor sinaliza perna congelada ao vivo sem esconder a oportunidade', async
   assert.ok(opp.warnings.some((w) => w.includes('polymarket') && w.includes('congelada')));
   engine.stop();
 });
+
+test('ao vivo: odd não confirmada há mais que o limite sai; push e pré-jogo não', () => {
+  const store = new OddsStore();
+  store.setLiveMaxAge(4_000, ['polymarket']);
+  const now = Date.now();
+  const started = now - 60_000;
+  const old = now - 5_000;
+  const live = quote({ key: 'duel:1', book: 'duel', teamA: 'A', teamB: 'B', startTime: started, updatedAt: old });
+  const recent = quote({ key: 'duel:2', book: 'duel', teamA: 'A', teamB: 'B', startTime: started, updatedAt: now - 1_000 });
+  const pushed = quote({ key: 'polymarket:1', book: 'polymarket', teamA: 'A', teamB: 'B', startTime: started, updatedAt: old });
+  const prematch = quote({ key: 'duel:3', book: 'duel', teamA: 'A', teamB: 'B', startTime: now + 3_600_000, updatedAt: old });
+  assert.equal(store.isFresh(live, now), false, 'ao vivo com 5s sem confirmação sai');
+  assert.equal(store.isFresh(recent, now), true, 'ao vivo confirmado há 1s vale');
+  assert.equal(store.isFresh(pushed, now), true, 'Polymarket (WebSocket) fica de fora');
+  assert.equal(store.isFresh(prematch, now), true, 'pré-jogo segue o TTL da casa');
+});

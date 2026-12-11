@@ -23,6 +23,7 @@ import { CloudbetSource } from './sources/cloudbet.js';
 import { GolazoSource } from './sources/golazo.js';
 import { PolymarketSource } from './sources/polymarket.js';
 import { SimulatorSource } from './sources/simulator.js';
+import { SpartansSource } from './sources/spartans.js';
 import { StakeSportsbookSource } from './sources/stakeSportsbook.js';
 import { StakeSource } from './sources/stake.js';
 import { StakeHttpTransport } from './sources/stakeHttp.js';
@@ -50,6 +51,8 @@ store.setTtl('stake', config.stake.staleMs);
 store.setTtl('golazo', config.golazo.staleMs);
 store.setTtl('chute', config.chute.staleMs);
 store.setTtl('oddsturbo', config.oddsturbo.staleMs);
+store.setTtl('spartans', config.spartans.staleMs);
+store.setLiveMaxAge(config.engine.liveMaxAgeMs, ['polymarket']);
 
 const sources: Source[] = [];
 const books: BookId[] = [];
@@ -78,6 +81,10 @@ if (config.simulator) {
   if (config.betarobet.enabled) {
     sources.push(new BetbySource(store, { ...config.betarobet, onPromos: (list) => setPromos('betarobet', list) }));
     books.push('betarobet');
+  }
+  if (config.spartans.enabled) {
+    sources.push(new SpartansSource(store, { ...config.spartans, browser: config.http.browser }));
+    books.push('spartans');
   }
   if (config.cloudbet.enabled) {
     sources.push(new CloudbetSource(store, config.cloudbet));
@@ -139,6 +146,7 @@ const commissionPct: Record<BookId, number> = {
   oddsturbo: config.oddsturbo.commissionPct,
   bingoemcasa: config.bingoemcasa.commissionPct,
   betarobet: config.betarobet.commissionPct,
+  spartans: config.spartans.commissionPct,
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.
