@@ -1,6 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-dockerfilePath = "betako/Dockerfile"
-
-[deploy]
-restartPolicyType = "ALWAYS"
