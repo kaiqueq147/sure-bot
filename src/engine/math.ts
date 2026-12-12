@@ -92,3 +92,21 @@ export function splitStakes(bankroll: number, odds1: number, odds2: number) {
   const payout = bankroll / margin;
   return { stake1, stake2, payout, profit: payout - bankroll, margin };
 }
+
+/**
+ * Entra na lista? Lucro (> 0) a partir de `minProfitPct`, ou perda de até `maxLossPct` (sure
+ * perdendo, opcional no painel). `maxLossPct` 0 = só lucro.
+ */
+export function acceptPct(pct: number, minProfitPct: number, maxLossPct = 0): boolean {
+  if (pct > 0) return pct >= minProfitPct;
+  return maxLossPct > 0 && pct >= -maxLossPct;
+}
+
+/**
+ * Início da aparição: mantém o anterior, salvo quando a operação acabou de passar de perda para
+ * lucro. Aí recomeça, para o lucro passar pela confirmação e virar um registro novo no histórico.
+ */
+export function episodeStart(prev: { firstSeen: number; profitPct: number } | undefined, pct: number, now: number): number | undefined {
+  if (!prev) return undefined;
+  return prev.profitPct <= 0 && pct > 0 ? now : prev.firstSeen;
+}

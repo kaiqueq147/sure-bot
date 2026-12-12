@@ -387,6 +387,12 @@ export const config = {
 
   engine: {
     minProfitPct: num("MIN_PROFIT_PCT", 0),
+    /**
+     * Sure perdendo: os motores também listam operações com perda de até este % (o painel só as
+     * mostra com o filtro ligado, até o % que o usuário escolher). Cada ponto a mais traz muitos
+     * pares a mais para o painel; 0 desliga.
+     */
+    maxLossPct: Math.max(0, num("MAX_LOSS_PCT", 3)),
     maxProfitPct: num("MAX_PROFIT_PCT", 15),
     confirmMs: num("CONFIRM_MS", 1_500),
     matchThreshold: num("MATCH_THRESHOLD", 0.78),

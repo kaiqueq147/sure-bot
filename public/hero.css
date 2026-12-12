@@ -1368,3 +1368,11 @@ body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !i
   .fchip > span:first-of-type { margin-right: 2px; }
   .match-search { flex: 1 1 260px; }
 }
+
+/* Filtro Casas e Sure perdendo */
+.market-panel:not(.loss-on) .loss-only { display: none !important; }
+.fchip#books-filter .caps-body { min-width: min(360px, calc(100vw - 32px)); }
+.fchip#books-filter .alert-books { border-top: 0; padding-top: 4px; }
+.alert-books-hint { display: block; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted, #9fb0cc); font-size: 12px; }
+.card.loss .profit-pct { color: #ff8a8a; }
+.card.loss .quote-rate small::after { content: ' (perda)'; }

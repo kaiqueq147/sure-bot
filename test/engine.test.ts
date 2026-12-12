@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
 import { ArbitrageEngine } from '../src/engine/ArbitrageEngine.js';
-import { applyCommission, arbMargin, polymarketTakerOdds, profitPct, splitStakes } from '../src/engine/math.js';
+import { acceptPct, applyCommission, arbMargin, episodeStart, polymarketTakerOdds, profitPct, splitStakes } from '../src/engine/math.js';
 import type { Opportunity, Quote } from '../src/types.js';
 
 test('margem e lucro seguem a fórmula 1/o1 + 1/o2', () => {
@@ -142,4 +142,45 @@ test('ao vivo: odd não confirmada há mais que o limite sai; push e pré-jogo n
   assert.equal(store.isFresh(recent, now), true, 'ao vivo confirmado há 1s vale');
   assert.equal(store.isFresh(pushed, now), true, 'Polymarket (WebSocket) fica de fora');
   assert.equal(store.isFresh(prematch, now), true, 'pré-jogo segue o TTL da casa');
+});
+
+test('sure perdendo: aceita perda até o limite e só com ele ligado', () => {
+  assert.equal(acceptPct(-1, 0, 0), false);
+  assert.equal(acceptPct(-1, 0, 2), true);
+  assert.equal(acceptPct(-2.5, 0, 2), false);
+  assert.equal(acceptPct(0.3, 0.5, 2), false);
+  assert.equal(acceptPct(0.6, 0.5, 2), true);
+});
+
+test('virar de perda para lucro recomeça a confirmação', () => {
+  assert.equal(episodeStart(undefined, 1, 100), undefined);
+  assert.equal(episodeStart({ firstSeen: 10, profitPct: -0.5 }, 1, 100), 100);
+  assert.equal(episodeStart({ firstSeen: 10, profitPct: 0.5 }, 1, 100), 10);
+  assert.equal(episodeStart({ firstSeen: 10, profitPct: 0.5 }, -1, 100), 10);
+});
+
+test('motor lista sure perdendo dentro de maxLossPct e fecha fora dele', async () => {
+  const store = new OddsStore();
+  const engine = new ArbitrageEngine(store, {
+    minProfitPct: 0, maxLossPct: 3, maxProfitPct: 15, confirmMs: 0, matchThreshold: 0.78, maxStartDiffMs: 6 * 3600_000,
+    commissionPct: { polymarket: 0, thunderpick: 0 },
+  });
+  const found: Opportunity[] = [];
+  const closed: string[] = [];
+  engine.on('opportunity', (o) => found.push(o));
+  engine.on('closed', (id) => closed.push(id));
+
+  // 1.95 x 2.0 => margem 1.0128 => perda ~1.26%; o outro lado (2.0 x 1.95) também
+  store.upsert(quote({ key: 'polymarket:1', book: 'polymarket', teamA: 'Vitality', teamB: 'G2', oddsA: 1.95, oddsB: 1.95 }));
+  store.upsert(quote({ key: 'thunderpick:1', book: 'thunderpick', teamA: 'Vitality', teamB: 'G2', oddsA: 2.0, oddsB: 2.0 }));
+  await flush();
+  assert.ok(found.length >= 1);
+  assert.ok(found.every((o) => o.profitPct < 0 && o.profitPct > -3));
+
+  // Fora do limite (perda ~6%): fecha
+  store.patch('thunderpick:1', { oddsA: 1.8, oddsB: 1.8, updatedAt: Date.now() });
+  await flush();
+  assert.equal(engine.list().length, 0);
+  assert.ok(closed.length >= 1);
+  engine.stop();
 });

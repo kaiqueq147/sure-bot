@@ -75,7 +75,7 @@ const fmtAge = (ms) => {
 };
 const STATE_ICON = { confirmed: 'circle-check', pending: 'loader', closed: 'circle-x' };
 const FILTER_FIELDS = {
-  arb: { minProfit: ['min-profit', 0] },
+  arb: { minProfit: ['min-profit', 0], maxLoss: ['max-loss', 1] },
   ev: {
     minEv: ['min-ev', 0],
     minDiff: ['min-diff', 0.3],
@@ -86,7 +86,7 @@ const FILTER_FIELDS = {
 };
 const searchable = (value) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-/** Casas escolhidas para alertar (localStorage); ausente = todas. */
+/** Casas escolhidas no filtro Casas (localStorage); ausente = todas. */
 function readAlertBooks() {
   try {
     const raw = localStorage.getItem('alertBooks');
@@ -102,6 +102,11 @@ const state = {
   opps: new Map(), // id -> { opp, el, closed }
   bankroll: Number(localStorage.getItem('bankroll')) || 1000,
   minProfit: Number(localStorage.getItem('minProfit')) || 0,
+  /** Sure perdendo: também mostra operações com perda de até `maxLoss` % da banca */
+  lossMode: localStorage.getItem('lossMode') === '1',
+  maxLoss: Number(localStorage.getItem('maxLoss')) || 1,
+  /** Perda máxima que o servidor calcula (MAX_LOSS_PCT); null = ainda sem snapshot */
+  serverMaxLoss: null,
   game: 'all',
   search: [],
   /** Categoria: esports ou sports (esportes tradicionais); cada uma tem as mesmas abas */
@@ -120,7 +125,7 @@ const state = {
   maxTopOdds: Number(localStorage.getItem('maxTopOdds') ?? 0),
   onlyPrematch: false,
   sound: localStorage.getItem('sound') === '1',
-  /** Casas que disparam alerta (null = todas) */
+  /** Filtro Casas: só sures com todas as pernas nestas casas aparecem e alertam (null = todas) */
   alertBooks: readAlertBooks(),
   /** Alertar quando aparece uma aumentada/Super Odd nova (das casas escolhidas) */
   alertPromos: localStorage.getItem('alertPromos') !== '0',
@@ -361,6 +366,7 @@ function apply(msg) {
       renderHealth(msg.health);
       setPromos(msg.promos ?? []);
       setFx(msg.fx);
+      setServerMaxLoss(msg.maxLossPct);
       break;
     }
     case 'promos':
@@ -959,6 +965,7 @@ function renderCard(entry, prev) {
     ? CLOSED_REASON[entry.reason] ?? 'Encerrada'
     : opp.status === 'confirmed' ? 'Confirmada' : 'Validando…';
   $('.profit-pct', el).textContent = pct(opp.profitPct, 2);
+  el.classList.toggle('loss', opp.profitPct <= 0);
   renderEventName(el, opp);
   const parts = [];
   if (opp.league) parts.push(opp.league);
@@ -1427,14 +1434,24 @@ function matchesSearch(item) {
  * (livro raso, limite da casa ou aposta máxima): esses cards não aparecem.
  */
 function profitable(opp) {
-  if (!(state.bankroll > 0)) return opp.profitPct > 0;
-  return planCapped(opp, state.bankroll).profit > 0.005;
+  const loss = lossLimit();
+  if (!(state.bankroll > 0)) return loss ? opp.profitPct >= -loss : opp.profitPct > 0;
+  const plan = planCapped(opp, state.bankroll);
+  if (!loss) return plan.profit > 0.005;
+  return plan.bankroll > 0.005 && plan.profit >= -(plan.bankroll * loss) / 100 - 0.005;
 }
+
+/** Perda aceita (%) com o filtro Sure perdendo ligado; 0 = só lucro. */
+const lossLimit = () => (state.lossMode ? state.maxLoss : 0);
+
+/** Lucro acima do mínimo, ou (Sure perdendo) perda dentro do limite. */
+const profitInRange = (opp) => (opp.profitPct > 0 ? opp.profitPct >= state.minProfit : opp.profitPct >= -lossLimit() && lossLimit() > 0);
 
 function passesFilter(opp, matchGame = true) {
   return (
     !offerExpired(opp.boost?.endsAt) &&
-    opp.profitPct >= state.minProfit &&
+    profitInRange(opp) &&
+    oppInBooks(opp) &&
     profitable(opp) &&
     (!matchGame || state.game === 'all' || opp.game === state.game) &&
     // Só confirmadas: a pendente (ainda validando a odd) entra na tela quando o servidor a confirma.
@@ -1899,17 +1916,21 @@ bindPromoControls();
 function alertUser(opp) {
   if (state.sound) beep();
   if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    new Notification(`${opp.boost ? "⚡ Aumentada " : ""}+${opp.profitPct.toFixed(2)}% · ${opp.eventName}`, {
+    new Notification(`${opp.boost ? "⚡ Aumentada " : ""}${pct(opp.profitPct, 2)} · ${opp.eventName}`, {
       body: opp.legs.map((l) => `${BOOK_LABEL[l.book]}: ${l.selection} @ ${l.odds.toFixed(2)}`).join('\n'),
       tag: opp.id,
     });
   }
 }
 
-/** A casa está entre as escolhidas para alertar. */
-const alertOn = (book) => !state.alertBooks || state.alertBooks.has(book);
-/** Sure alerta se alguma perna (ou a casa da aumentada) for de uma casa escolhida. */
-const oppAlertable = (opp) => opp.legs.some((l) => alertOn(l.book)) || (!!opp.boost && alertOn(opp.boost.book));
+/** A casa está marcada no filtro Casas (a aumentada conta como a própria casa). */
+const alertOn = (book) => !state.alertBooks || state.alertBooks.has(book.replace(/_boost$/, ''));
+/** Filtro Casas: todas as pernas (e a casa da aumentada) entre as marcadas. */
+function oppInBooks(opp) {
+  return opp.legs.every((l) => alertOn(l.book)) && (!opp.boost || alertOn(opp.boost.book));
+}
+/** Só alerta o que o filtro Casas deixa aparecer. */
+const oppAlertable = oppInBooks;
 
 function alertPromo(p) {
   if (state.sound) beep();
@@ -1930,6 +1951,8 @@ function bindAlertBooks() {
     if (state.alertBooks && state.alertBooks.size === ALERT_BOOK_IDS.length) state.alertBooks = null;
     if (state.alertBooks) localStorage.setItem('alertBooks', JSON.stringify([...state.alertBooks]));
     else localStorage.removeItem('alertBooks');
+    $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size}/${ALERT_BOOK_IDS.length}` : '';
+    refreshAll();
   };
   const render = () => {
     box.replaceChildren(
@@ -1970,6 +1993,39 @@ function bindAlertBooks() {
     localStorage.setItem('alertPromos', promos.checked ? '1' : '0');
   });
   render();
+  $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size}/${ALERT_BOOK_IDS.length}` : '';
+}
+
+/** Filtro Sure perdendo: liga/desliga e mostra o campo de perda máxima. */
+function bindLossMode() {
+  const box = $('#loss-mode');
+  const show = () => $('.market-panel').classList.toggle('loss-on', state.lossMode);
+  box.checked = state.lossMode;
+  show();
+  box.addEventListener('change', () => {
+    state.lossMode = box.checked;
+    localStorage.setItem('lossMode', state.lossMode ? '1' : '0');
+    show();
+    refreshAll();
+  });
+}
+
+/** O servidor só calcula perdas até MAX_LOSS_PCT: o campo não passa disso. */
+function setServerMaxLoss(v) {
+  if (typeof v !== 'number') return;
+  state.serverMaxLoss = v;
+  const box = $('#loss-mode');
+  const input = $('#max-loss');
+  box.disabled = v <= 0;
+  box.closest('label').title = v <= 0
+    ? 'Desligado no servidor (MAX_LOSS_PCT=0)'
+    : `Mostra também operações que perdem até o % escolhido (o servidor calcula até ${pct(-v, 1)})`;
+  input.max = String(v);
+  if (v > 0 && state.maxLoss > v) {
+    state.maxLoss = v;
+    input.value = v;
+    refreshAll();
+  }
 }
 
 let audioCtx;
@@ -2075,7 +2131,7 @@ function initControls() {
   const picker = $('#sport-picker');
   // Modalidade e Limite por casa são popovers: fecham ao clicar fora.
   document.addEventListener('click', (e) => {
-    for (const pop of [picker, $('#caps')]) if (pop.open && !pop.contains(e.target)) pop.open = false;
+    for (const pop of [picker, $('#caps'), $('#books-filter')]) if (pop.open && !pop.contains(e.target)) pop.open = false;
   });
   const moreFilters = $('#more-filters');
   const showMore = (on) => {
@@ -2226,6 +2282,7 @@ function initControls() {
   });
 
   bindAlertBooks();
+  bindLossMode();
   const notifyBtn = $('#notify-btn');
   if (!('Notification' in window)) notifyBtn.hidden = true;
   else if (Notification.permission === 'granted') $('span', notifyBtn).textContent = 'Notificações ativas';

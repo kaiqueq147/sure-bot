@@ -5,11 +5,13 @@ import { drawLabel, WINNER } from '../core/markets.js';
 import { matchQuotes, type MatchOptions } from '../matching/matcher.js';
 import type { BoostOffer } from '../sources/stakeBoosts.js';
 import type { BookId, BoostInfo, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
-import { effectiveOdds, profitPct } from './math.js';
+import { acceptPct, effectiveOdds, episodeStart, profitPct } from './math.js';
 import { isAnchor, isThreeWay } from './ArbitrageEngine.js';
 
 export interface BoostEngineOptions {
   minProfitPct: number;
+  /** Sure perdendo: também lista operações com perda de até este % (0 = só lucro) */
+  maxLossPct?: number;
   confirmMs: number;
   commissionPct: Partial<Record<BookId, number>>;
   match: MatchOptions;
@@ -276,9 +278,8 @@ export class BoostEngine extends EventEmitter {
       if (bestLay && bestLay.margin < 1) best = bestLay;
       if (!best) continue;
       const { legs, margin, score } = best;
-      if (margin >= 1) continue;
       const pct = profitPct(margin);
-      if (pct < this.opts.minProfitPct) continue;
+      if (!acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
       const id = `boost:${o.id}`;
       alive.add(id);
       this.upsert(id, o, legs as Opportunity['legs'], margin, pct, score, now);
@@ -298,7 +299,7 @@ export class BoostEngine extends EventEmitter {
 
   private upsert(id: string, o: BoostOffer, legs: Opportunity['legs'], margin: number, pct: number, score: number, now: number): void {
     const prev = this.opps.get(id);
-    const firstSeen = prev?.firstSeen ?? now;
+    const firstSeen = episodeStart(prev, pct, now) ?? now;
     const status = now - firstSeen >= this.opts.confirmMs ? 'confirmed' : 'pending';
     const book = bookOf(o);
     const name = bookName(book);

@@ -5,12 +5,14 @@ import { drawLabel, marketLabel } from '../core/markets.js';
 import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { isThreeWay } from './ArbitrageEngine.js';
-import { effectiveOdds, frozenFor, profitPct } from './math.js';
+import { acceptPct, effectiveOdds, episodeStart, frozenFor, profitPct } from './math.js';
 import { backOdds, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
 import { buildGroups } from './ValueScanner.js';
 
 export interface ThreeWayOptions {
   minProfitPct: number;
+  /** Sure perdendo: também lista operações com perda de até este % (0 = só lucro) */
+  maxLossPct?: number;
   maxProfitPct: number;
   confirmMs: number;
   commissionPct: Partial<Record<BookId, number>>;
@@ -38,7 +40,7 @@ type ThreeWayGroup = { id: string; score: number; members: Array<{ key: string; 
  */
 export class ThreeWayEngine extends EventEmitter {
   private readonly opps = new Map<string, Opportunity>();
-  private readonly recentlyClosed = new Map<string, { firstSeen: number; at: number }>();
+  private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
   /** id da oportunidade -> chaves dos quotes do grupo (para o motivo de fechamento) */
   private readonly groupKeys = new Map<string, string[]>();
   private evalScheduled = false;
@@ -143,11 +145,12 @@ export class ThreeWayEngine extends EventEmitter {
             if (!best || margin < best.margin) best = { margin, back, lay, quotes: [b.q, l.q] };
           }
         }
-        if (!best || best.margin >= 1) continue;
+        if (!best) continue;
         const pct = profitPct(best.margin);
-        if (pct < this.opts.minProfitPct) continue;
+        if (!acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
         alive.add(layId);
-        hasLay = true;
+        // Lay com perda não impede procurar as 3 pernas.
+        if (pct > 0) hasLay = true;
         this.upsert(layId, g.id, g.score, ref, [best.back, best.lay], best.quotes, best.margin, pct, now);
       }
 
@@ -156,7 +159,7 @@ export class ThreeWayEngine extends EventEmitter {
       if (picks) {
         const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
         const pct = profitPct(margin);
-        if (margin < 1 && pct >= this.opts.minProfitPct) {
+        if (acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) {
           const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
           alive.add(id);
           this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
@@ -167,7 +170,7 @@ export class ThreeWayEngine extends EventEmitter {
     for (const [id, opp] of this.opps) {
       if (alive.has(id)) continue;
       this.opps.delete(id);
-      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, at: now });
+      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
       this.emit('closed', id, this.closeReason(id, groupIds, now));
     }
     for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
@@ -260,7 +263,7 @@ export class ThreeWayEngine extends EventEmitter {
     now: number,
   ): void {
     const prev = this.opps.get(id);
-    const firstSeen = prev?.firstSeen ?? this.recentlyClosed.get(id)?.firstSeen ?? now;
+    const firstSeen = episodeStart(prev ?? this.recentlyClosed.get(id), pct, now) ?? now;
     this.recentlyClosed.delete(id);
     const status = now - firstSeen >= this.opts.confirmMs ? 'confirmed' : 'pending';
 

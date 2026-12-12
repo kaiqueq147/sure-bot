@@ -56,14 +56,7 @@
               <label class="check"><input type="checkbox" id="sound" /> Som</label>
               <button id="notify-btn" type="button"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i><span>Ativar notificações</span></button>
               <label class="check"><input type="checkbox" id="alert-promos" /> Novas aumentadas e Super Odds</label>
-              <div class="alert-books">
-                <div class="alert-books-head">
-                  <span>Alertar por casa</span>
-                  <button type="button" id="alert-books-all">Todas</button>
-                  <button type="button" id="alert-books-none">Nenhuma</button>
-                </div>
-                <div class="alert-books-list" id="alert-books"></div>
-              </div>
+              <small class="alert-books-hint">As casas que alertam são as do filtro <strong>Casas</strong>.</small>
             </div>
           </details>
           <details class="user-menu" id="user-menu" hidden>
@@ -175,6 +168,27 @@
       <label class="fchip arb-only" title="Lucro mínimo da arbitragem">
         <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i><span>Lucro mín.</span>
         <span class="adorn"><input type="number" id="min-profit" min="0" step="0.1" value="0" />%</span>
+      </label>
+      <details class="caps fchip arb-only" id="books-filter">
+        <summary><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Casas<span class="caps-count" id="books-count"></span></summary>
+        <div class="caps-body">
+          <small>Só mostra e só alerta sures com <strong>todas</strong> as pernas nas casas marcadas.</small>
+          <div class="alert-books">
+            <div class="alert-books-head">
+              <span>Casas</span>
+              <button type="button" id="alert-books-all">Todas</button>
+              <button type="button" id="alert-books-none">Nenhuma</button>
+            </div>
+            <div class="alert-books-list" id="alert-books"></div>
+          </div>
+        </div>
+      </details>
+      <label class="fchip check arb-only" title="Mostra também operações que perdem até o % escolhido (para quem cobre aposta com perda pequena)">
+        <input type="checkbox" id="loss-mode" /><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Sure perdendo
+      </label>
+      <label class="fchip arb-only loss-only" title="Perda máxima aceita sobre a banca">
+        <span>Perda máx.</span>
+        <span class="adorn"><input type="number" id="max-loss" min="0.1" step="0.1" value="1" />%</span>
       </label>
       <details class="caps fchip arb-only extra" id="caps">
         <summary><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Limite por casa<span class="caps-count" id="caps-count"></span></summary>

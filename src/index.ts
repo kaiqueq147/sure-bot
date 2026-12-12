@@ -177,6 +177,7 @@ const allPairs = (): readonly MatchPair[] => (pairsCache ??= engines.flatMap((e)
 // 1X2 do futebol: melhor casa/empate/fora entre todas as casas pareadas (3 pernas).
 const threeWay = new ThreeWayEngine(store, allPairs, {
   minProfitPct: config.engine.minProfitPct,
+  maxLossPct: config.engine.maxLossPct,
   maxProfitPct: config.engine.maxProfitPct,
   confirmMs: config.engine.confirmMs,
   frozenMs: config.engine.frozenMs,
@@ -228,6 +229,7 @@ const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.
 if (boostEnabled) {
   const boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
+    maxLossPct: config.engine.maxLossPct,
     confirmMs: config.engine.confirmMs,
     commissionPct,
     match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
@@ -363,7 +365,8 @@ const refreshHotEvents = () => {
   hotTimer ??= setTimeout(() => {
     hotTimer = undefined;
     const keys = new Set<string>();
-    for (const a of arbSources) for (const o of a.list()) for (const l of o.legs) keys.add(eventKeyOf(l.key));
+    // Sure perdendo não deixa o evento "quente" (senão quase todo jogo pareado viraria).
+    for (const a of arbSources) for (const o of a.list()) if (o.profitPct > 0) for (const l of o.legs) keys.add(eventKeyOf(l.key));
     hotEvents.set(keys);
   }, 500);
 };
@@ -443,6 +446,7 @@ const server = startServer({
     taken: db?.takenIds() ?? [],
     promos: promos(),
     fx: fx.get(),
+    maxLossPct: config.engine.maxLossPct,
   }),
   api: {
     opportunities,
@@ -507,11 +511,18 @@ const LOG_STEP_PCT = 0.5;
 const LOG_REPEAT_MS = 60_000;
 const LOG_FORGET_MS = 10 * 60_000;
 const logged = new Map<string, { maxProfit: number; at: number }>();
+/** Surebets com lucro abertas no histórico: ao virar perda (sure perdendo), a aparição fecha. */
+const inProfit = new Set<string>();
 for (const engine of arbSources) {
   engine.on('opportunity', (opp: Opportunity) => {
     server.broadcast({ type: 'opportunity', opportunity: withAges(opp) }, `opp:${opp.id}`);
     refreshHotEvents();
+    if (opp.profitPct <= 0) {
+      if (inProfit.delete(opp.id)) db?.closeDetected(opp.id, 'odds_moved');
+      return;
+    }
     if (opp.status !== 'confirmed') return;
+    inProfit.add(opp.id);
     db?.recordDetected({
       id: opp.id,
       firstSeen: opp.firstSeen,
@@ -531,6 +542,7 @@ for (const engine of arbSources) {
   engine.on('closed', (id: string, reason: string) => {
     server.broadcast({ type: 'closed', id, reason }, `opp:${id}`);
     refreshHotEvents();
+    inProfit.delete(id);
     db?.closeDetected(id, reason);
   });
   engine.start();

@@ -4,10 +4,12 @@ import { createLogger } from '../core/logger.js';
 import { isHandicapType, isOrderIndependent, isThreeWayType, marketLabel, sameMarket } from '../core/markets.js';
 import { matchQuotes, type MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
-import { arbMargin, effectiveOdds, frozenFor, profitPct } from './math.js';
+import { acceptPct, arbMargin, effectiveOdds, episodeStart, frozenFor, profitPct } from './math.js';
 
 export interface EngineOptions {
   minProfitPct: number;
+  /** Sure perdendo: também lista operações com perda de até este % (0 = só lucro) */
+  maxLossPct?: number;
   maxProfitPct: number;
   confirmMs: number;
   matchThreshold: number;
@@ -90,7 +92,7 @@ export class ArbitrageEngine extends EventEmitter {
   private pairs: MatchPair[] = [];
   private readonly opps = new Map<string, Opportunity>();
   /** Oportunidades que acabaram de sumir: se voltarem logo, mantêm firstSeen (e a confirmação). */
-  private readonly recentlyClosed = new Map<string, { firstSeen: number; at: number }>();
+  private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
   private evalScheduled = false;
   private rematchTimer?: NodeJS.Timeout;
   private lastRematchAt = 0;
@@ -245,9 +247,8 @@ export class ArbitrageEngine extends EventEmitter {
 
       for (const [id, leg1, leg2] of combos) {
         const margin = arbMargin(leg1.effectiveOdds, leg2.effectiveOdds);
-        if (margin >= 1) continue;
         const pct = profitPct(margin);
-        if (pct < this.opts.minProfitPct) continue;
+        if (!acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
         alive.add(id);
         this.upsert(id, p, l, [leg1, leg2], margin, pct, now);
       }
@@ -256,7 +257,7 @@ export class ArbitrageEngine extends EventEmitter {
     for (const [id, opp] of this.opps) {
       if (alive.has(id)) continue;
       this.opps.delete(id);
-      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, at: now });
+      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
       const reason = this.closeReason(opp, pairIds, now);
       this.emit('closed', id, reason);
     }
@@ -274,7 +275,7 @@ export class ArbitrageEngine extends EventEmitter {
 
   private upsert(id: string, pair: MatchPair, l: Quote, legs: [Leg, Leg], margin: number, pct: number, now: number): void {
     const prev = this.opps.get(id);
-    const firstSeen = prev?.firstSeen ?? this.recentlyClosed.get(id)?.firstSeen ?? now;
+    const firstSeen = episodeStart(prev ?? this.recentlyClosed.get(id), pct, now) ?? now;
     this.recentlyClosed.delete(id);
     const status = now - firstSeen >= this.opts.confirmMs ? 'confirmed' : 'pending';
 
