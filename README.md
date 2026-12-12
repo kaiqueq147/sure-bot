@@ -216,6 +216,15 @@ O repositório já tem `Dockerfile` (Node 22, sem navegador) e `.railway/railway
 
 **Fontes atrás de Cloudflare/Kasada** (Stake, aumentadas da Stake, 99play, br365, fut365, Thunderpick e aumentadas do Bingo em Casa) usam **HTTP puro com fingerprint de navegador** ([`impit`](https://github.com/apify/impit)): sem Chromium e sem login. `fetch`/`curl` levam 403 pelo fingerprint TLS/JA3+HTTP2; o impit imita um Chrome real. Se o IP do servidor for barrado por região/ASN, defina `HTTP_PROXY_URL` (residencial/móvel). Polymarket, Duel, Cloudbet e Golazo seguem por API.
 
+**Skills para agentes.** O pacote de acesso a WAF (Cloudflare, Kasada, AWS WAF, DataDome, captcha) fica nas skills globais `cloudflare-access`, `http-fingerprint`, `cloudflare-endpoint-recon` e `captcha-2captcha`: escada de contorno, recon de API e transporte impit. Os scripts são ferramentas de investigação, não do runtime:
+
+```bash
+node ~/.config/opencode/skills/cloudflare-access/scripts/probe.mjs "https://site.com/api" --warm --header "referer: https://site.com/"
+node ~/.config/opencode/skills/cloudflare-endpoint-recon/scripts/recon.mjs "https://site.com/pagina" --warm
+```
+
+O probe classifica a parede e devolve os próximos degraus; o recon lista candidatos de API. As regras resumidas ficam em `CLAUDE.md` e o guia do kit em `WAF.md`.
+
 `GET /health` responde (sem login) assim que o processo escuta `0.0.0.0:$PORT`.
 
 ## Limitações conhecidas
@@ -227,6 +236,20 @@ O repositório já tem `Dockerfile` (Node 22, sem navegador) e `.railway/railway
 - O mapeamento `gameId → modalidade` e o segmento de URL por modalidade foram levantados do site e cobrem as principais (CS2, Dota 2, LoL, Valorant, R6, Overwatch, MLBB, SC2). Para as outras, o link cai na página monitorada.
 - Deltas da Duel perdidos (rede lenta) só são corrigidos no próximo snapshot, em até 30s ao vivo ou 60s pré-jogo.
 - Verifique os termos de uso de cada casa e a legislação do seu país antes de operar.
+
+## Farm de orbs do Discord (`orbs-farmer/`)
+
+Utilitário separado deste dashboard: `orbs-farmer/` farma as **Missões do Discord** (as que
+pagam orbs) chamando a API interna da conta, sem navegador e sem instalar jogos. Ele aceita as
+missões, avança os vídeos por `video-progress` (sem assistir) e resgata as recompensas.
+Precisa de um **token de conta** — instruções em `orbs-farmer/README.md`.
+
+```bash
+cd orbs-farmer
+cp .env.example .env   # DISCORD_TOKEN=...
+npm run doctor         # valida o token e lista as missões
+npm start              # farma em loop
+```
 
 ## Créditos dos ícones (`public/icons/`)
 

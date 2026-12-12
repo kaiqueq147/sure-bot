@@ -1,0 +1,7 @@
+node_modules
+data
+*.zip
+COMO_ENVIAR.md
+exemplo_cpfs.xlsx
+test_*.mjs
+make_sample.mjs

@@ -1,0 +1,23 @@
+﻿import fs from 'node:fs';
+import { DiscordApi, fetchBuildNumber } from '../src/discord.js';
+import { claimInClient } from '../src/desktop.js';
+import { solveCaptchaInClient } from '../src/captcha.js';
+const token=fs.readFileSync('.token','utf8').trim();
+const api=new DiscordApi({token,buildNumber:await fetchBuildNumber(),releaseChannel:'stable'});
+const {quests}=await api.listQuests({invalidate:true});
+const q=quests.find(x=>x.userStatus?.completed_at && !x.userStatus?.claimed_at);
+if(!q){console.log('sem pendente');process.exit(0)}
+const platform=q.config.rewardsConfig?.platforms?.[0]??4;
+const probe=await api.claim(q.id,platform);
+console.log('quest',q.config.messages?.quest_name,'probe',probe.status);
+const ctx={config:{cdpPort:9222,relaunchDiscord:false},signal:new AbortController().signal,log:{info(){},ok(){},warn:console.log,error:console.log,debug(){}}};
+const cap=await solveCaptchaInClient(ctx,{sitekey:probe.data.captcha_sitekey,rqdata:probe.data.captcha_rqdata});
+console.log('cap?',!!cap);
+if(!cap) process.exit(0);
+const pd=JSON.parse(Buffer.from(cap.split('.')[1],'base64url').toString()).pd;
+console.log('pd',pd);
+const auth=api.clientHeaders();
+const r=await claimInClient(ctx,q.id,{location:11,platform,captcha_key:cap,captcha_session_id:probe.data.captcha_session_id,captcha_rqdata:probe.data.captcha_rqdata,captcha_rqtoken:probe.data.captcha_rqtoken},auth.token);
+console.log('claim',JSON.stringify(r));
+const after=(await api.listQuests({invalidate:true})).quests.find(x=>x.id===q.id);
+console.log('claimed:',after?.userStatus?.claimed_at);

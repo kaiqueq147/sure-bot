@@ -8,3 +8,11 @@ data/
 stake-pw-profile/
 _tmp*
 .browser/
+orbs-farmer/.env
+orbs-farmer/.token
+orbs-farmer/data/
+orbs-farmer/build/
+*.zip
+*.rar
+.~lock*
+betako-slim/

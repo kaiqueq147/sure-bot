@@ -1,0 +1,14 @@
+﻿import fs from 'node:fs';
+import { DiscordApi, fetchBuildNumber } from '../src/discord.js';
+import { claimWithModal } from '../src/desktop.js';
+const token=fs.readFileSync('.token','utf8').trim();
+const api=new DiscordApi({token,buildNumber:await fetchBuildNumber(),releaseChannel:'stable'});
+const {quests}=await api.listQuests({invalidate:true});
+const q=quests.find(x=>x.userStatus?.completed_at && !x.userStatus?.claimed_at);
+const platform=q.config.rewardsConfig?.platforms?.[0]??4;
+console.log('quest',q.config.messages?.quest_name,'platform',platform);
+const ctx={config:{cdpPort:9222,relaunchDiscord:false},signal:new AbortController().signal,log:{info:console.log,ok:console.log,warn:console.log,error:console.log,debug(){}}};
+const r=await claimWithModal(ctx,q.id,platform);
+console.log('modal =>',JSON.stringify(r));
+const after=(await api.listQuests({invalidate:true})).quests.find(x=>x.id===q.id);
+console.log('claimed:',after?.userStatus?.claimed_at);

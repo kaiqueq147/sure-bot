@@ -1,0 +1,18 @@
+(async () => {
+  const w = webpackChunkdiscord_app.push([[Symbol()], {}, r => r]); webpackChunkdiscord_app.pop();
+  const has = (o, ns) => o && ns.every(n => typeof o[n] === 'function');
+  const cands = [];
+  for (const m of Object.values(w.c)) { let e; try { e = m && m.exports } catch { continue } if (!e) continue;
+    let keys = []; try { keys = Object.keys(e) } catch { continue }
+    for (const c of [e, ...keys.map(k => { try { return e[k] } catch { return null } })]) if (has(c, ['get','post'])) cands.push(c); }
+  const race = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
+  for (const c of cands) {
+    for (const style of ['object','positional']) {
+      let r; try { r = await race(Promise.resolve(style==='object' ? c.get({url:'/users/@me'}) : c.get('/users/@me')), 5000) } catch { continue }
+      if (!r || r.status !== 200 || !r.body || typeof r.body.id !== 'string') continue;
+      let res; try { res = await race(Promise.resolve(style==='object' ? c.post({url:'/quests/123/claim-reward', body:{"location":11,"platform":0,"captcha_key":"X","captcha_session_id":"s","captcha_rqdata":"r","captcha_rqtoken":"t"}}) : c.post('/quests/123/claim-reward', {body:{"location":11,"platform":0,"captcha_key":"X","captcha_session_id":"s","captcha_rqdata":"r","captcha_rqtoken":"t"}}), 30000) } catch (e) { return 'post-throw:'+String(e) }
+      return JSON.stringify({ style, status: res && res.status, body: res && res.body });
+    }
+  }
+  return 'no-api:'+cands.length;
+})()
