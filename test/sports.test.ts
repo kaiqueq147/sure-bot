@@ -284,3 +284,47 @@ test('3 vias: com lay lucrativo, sugere o lay e não a perna do empate', async (
   for (const e of engines) e.stop();
   three.stop();
 });
+
+test('3 vias: casa fixa gera a melhor operação que usa a casa fora da melhor combinação', async () => {
+  const store = new OddsStore();
+  const books = ['stake', 'duel', 'cloudbet', 'thunderpick'] as const;
+  const engines = books.flatMap((a, i) => books.slice(i + 1).map((b) => new ArbitrageEngine(store, engineOpts, a, b)));
+  const three = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), engineOpts);
+  store.upsert(quote({ key: 'stake:1', book: 'stake', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.9, oddsB: 2.6, oddsDraw: 3.2 }));
+  store.upsert(quote({ key: 'duel:9', book: 'duel', teamA: 'Chelsea', teamB: 'Arsenal FC', oddsA: 3.1, oddsB: 2.5, oddsDraw: 3.3 }));
+  store.upsert(quote({ key: 'cloudbet:5', book: 'cloudbet', teamA: 'Arsenal', teamB: 'Chelsea FC', oddsA: 2.5, oddsB: 2.7, oddsDraw: 3.9 }));
+  // Thunderpick nunca tem a melhor odd, mas cobre com lucro no lugar da Stake.
+  store.upsert(quote({ key: 'thunderpick:3', book: 'thunderpick', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.8, oddsB: 2.4, oddsDraw: 3.1 }));
+  await flush();
+  three.evaluate();
+  const list = three.list();
+  const best = list.find((o) => !o.pinnedBook)!;
+  assert.deepEqual(best.legs.map((l) => l.book), ['stake', 'cloudbet', 'duel']);
+  const pinned = list.filter((o) => o.pinnedBook);
+  assert.deepEqual(pinned.map((o) => o.pinnedBook), ['thunderpick'], 'só a casa fora da melhor ganha variante');
+  assert.deepEqual(pinned[0].legs.map((l) => `${l.book}@${l.odds}`), ['thunderpick@2.8', 'cloudbet@3.9', 'duel@3.1']);
+  assert.ok(pinned[0].profitPct > 0 && pinned[0].profitPct < best.profitPct);
+  for (const e of engines) e.stop();
+  three.stop();
+});
+
+test('3 vias: dupla chance de outra casa cobre o back como lay, com o rótulo da dupla chance', async () => {
+  const store = new OddsStore();
+  const engines = [new ArbitrageEngine(store, engineOpts, 'stake', 'spartans')];
+  const three = new ThreeWayEngine(store, () => engines.flatMap((e) => e.matchedPairs()), engineOpts);
+  store.upsert(quote({ key: 'stake:1', book: 'stake', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.9, oddsB: 2.4, oddsDraw: 3.2 }));
+  // Spartans: "Empate ou Chelsea" a 1,62 => Arsenal 2,9 na Stake + X2 => 1/2,9 + 1/1,62 = 0,962
+  store.upsert(quote({
+    key: 'spartans:7', book: 'spartans', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.5, oddsB: 2.6, oddsDraw: 3.1,
+    layA: 1.62, layB: 1.3, layDraw: 1.25, layIsDoubleChance: true,
+  }));
+  await flush();
+  three.evaluate();
+  const lay = three.list().find((o) => o.id.startsWith('lay:') && !o.pinnedBook)!;
+  assert.ok(lay, 'back na Stake + dupla chance na Spartans');
+  assert.deepEqual(lay.legs.map((l) => `${l.book}:${l.selection}@${l.odds}`), ['stake:Arsenal@2.9', 'spartans:Empate ou Chelsea@1.62']);
+  assert.equal(lay.legs[1].doubleChance, true);
+  assert.ok(lay.profitPct > 3);
+  for (const e of engines) e.stop();
+  three.stop();
+});

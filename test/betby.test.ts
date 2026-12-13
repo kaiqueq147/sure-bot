@@ -172,3 +172,15 @@ test('3 vias: 1X2 do 1º tempo (60) e resultado no tempo regulamentar (1) do bas
   assert.equal(reg?.draw, 15);
   assert.equal(reg?.suspended, true, 'fora bloqueado suspende o mercado');
 });
+
+test('dupla chance (10) vira o lay do 1X2 do jogo inteiro', () => {
+  const ev: BetbyEvent = {
+    desc: { ...event('1', '1').desc!, sport: '1' },
+    markets: {
+      '1': { '': { '1': { k: '2.32' }, '2': { k: '3.4' }, '3': { k: '2.68' } } },
+      '10': { '': { '9': { k: '0.0', b: 1 }, '10': { k: '1.3' }, '11': { k: '1.55' } } },
+    },
+  };
+  const w = sportMarkets(ev, 'soccer').find((m) => m.spec.type === 'winner' && !m.spec.period);
+  assert.deepEqual(w?.lay, { a: 1.55, b: null, draw: 1.3 });
+});

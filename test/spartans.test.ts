@@ -88,3 +88,12 @@ test('seleção ou mercado suspenso vira odd nula', () => {
   const out = spartansMarkets(f, 'tennis');
   assert.deepEqual(out.map((m) => [m.spec.type, m.a, m.b]), [['winner', 1.5, null]]);
 });
+
+test('dupla chance do futebol vira o lay do 1X2 (X2 = Não casa, 1X = Não fora, 12 = Não empate)', () => {
+  const f = fixture(6046, [
+    market('1', [sel('1', '3.9'), sel('X', '3.13'), sel('2', '2.16')]),
+    market('7', [sel('X2', '1.26'), sel('1X', '1.7'), sel('12', '1.37', undefined, 'Suspended')]),
+  ]);
+  const w = spartansMarkets(f, 'soccer').find((m) => m.spec.type === 'winner');
+  assert.deepEqual(w?.lay, { a: 1.26, b: 1.7, draw: null });
+});

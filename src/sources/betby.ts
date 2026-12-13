@@ -243,7 +243,26 @@ export function lineMarkets(ev: BetbyEvent): Array<TwoWayOdds & { spec: MarketSp
   return out;
 }
 
-export type SportOdds = TwoWayOdds & { spec: MarketSpec; draw?: number | null };
+export type SportOdds = TwoWayOdds & {
+  spec: MarketSpec;
+  draw?: number | null;
+  /** Dupla chance como lay do 1X2: a = X2 (Não casa), b = 1X (Não fora), draw = 12 (Não empate) */
+  lay?: { a: number | null; b: number | null; draw: number | null };
+};
+
+/** Dupla chance (Sportradar 10): 9 = 1X, 10 = 12, 11 = X2. */
+const DOUBLE_CHANCE_MARKET = '10';
+
+function doubleChance(m?: Record<string, BetbyOutcome>): SportOdds['lay'] {
+  if (!m) return undefined;
+  const k = (id: string) => {
+    const o = m[id];
+    const n = Number(o?.k);
+    return o && o.b !== 1 && Number.isFinite(n) && n > 1 ? n : null;
+  };
+  const lay = { a: k('11'), b: k('9'), draw: k('10') };
+  return lay.a || lay.b || lay.draw ? lay : undefined;
+}
 
 /** 1X2: outcomes 1 = casa, 2 = empate, 3 = fora. */
 function threeWay(m?: Record<string, BetbyOutcome>): SportOdds | null {
@@ -283,7 +302,8 @@ export function sportMarkets(ev: BetbyEvent, game: Game): SportOdds[] {
     if (m.winner3) {
       // 1X2 de período não é âncora: vira `result3` (3 vias com empate).
       const w = threeWay(first(m.winner3));
-      if (w && !period) out.push({ ...w, spec });
+      const lay = period ? undefined : doubleChance(first(DOUBLE_CHANCE_MARKET));
+      if (w && !period) out.push({ ...w, spec, ...(lay ? { lay } : {}) });
       else if (w && RESULT3_SAFE) out.push({ ...w, spec: { type: 'result3', period } });
     } else if (m.winner) {
       const w = first(m.winner);
@@ -575,7 +595,7 @@ export class BetbySource implements Source {
       const [home, away] = desc!.competitors;
       const fields = derivedQuoteFields(eventKey, odds.spec, home.name, away.name, game ?? undefined);
       keys.add(fields.key);
-      const sig = `${odds.a}|${odds.b}|${odds.draw}|${odds.suspended}`;
+      const sig = `${odds.a}|${odds.b}|${odds.draw}|${odds.lay?.a}|${odds.lay?.b}|${odds.lay?.draw}|${odds.suspended}`;
       if (this.published.get(fields.key) === sig) continue;
       this.published.set(fields.key, sig);
       this.store.upsert({
@@ -584,6 +604,7 @@ export class BetbySource implements Source {
         oddsA: odds.a,
         oddsB: odds.b,
         ...(odds.draw !== undefined ? { oddsDraw: odds.draw } : {}),
+        ...(odds.lay ? { layA: odds.lay.a, layB: odds.lay.b, layDraw: odds.lay.draw, layIsDoubleChance: true } : {}),
         suspended: odds.suspended,
       });
     }

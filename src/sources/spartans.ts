@@ -91,10 +91,12 @@ interface Templates {
   total?: string;
   hcp?: string;
   btts?: string;
+  /** Dupla chance (1X, 12, X2): vira o lay do 1X2 */
+  dc?: string;
 }
 
 const TEMPLATES: Partial<Record<Game, Templates>> = {
-  soccer: { winner: '1', draw: true, total: '2', hcp: '3', btts: '17' },
+  soccer: { winner: '1', draw: true, total: '2', hcp: '3', btts: '17', dc: '7' },
   basketball: { winner: '226', total: '28', hcp: '342' },
   american_football: { winner: '226', total: '28', hcp: '342' },
   tennis: { winner: '52', total: '166', hcp: '201' },
@@ -127,6 +129,7 @@ export function listMarketIds(withLines: boolean): string[] {
   for (const t of Object.values(TEMPLATES)) {
     ids.add(t.winner);
     if (t.btts) ids.add(t.btts);
+    if (t.dc) ids.add(t.dc);
     if (withLines && t.total) ids.add(t.total);
     if (withLines && t.hcp) ids.add(t.hcp);
   }
@@ -168,6 +171,8 @@ export interface SpartansOdds {
   /** selectionId de cada lado (link de compartilhamento do bilhete) */
   selA?: string;
   selB?: string;
+  /** Dupla chance como lay: a = X2 (Não casa), b = 1X (Não fora), draw = 12 (Não empate) */
+  lay?: { a: number | null; b: number | null; draw: number | null };
 }
 
 /**
@@ -190,6 +195,12 @@ export function spartansMarkets(f: LsFixture, game: Game): SpartansOdds[] {
     if (a && b && (!t.draw || x)) {
       const o: SpartansOdds = { spec: WINNER, a: oddsOf(winner, a), b: oddsOf(winner, b), selA: a.selectionId, selB: b.selectionId };
       if (t.draw) o.draw = oddsOf(winner, x);
+      const dc = byTemplate(t.dc)[0];
+      if (dc) {
+        const s = (id: string) => oddsOf(dc, dc.selections?.find((y) => y.selId === id));
+        const lay = { a: s('X2'), b: s('1X'), draw: s('12') };
+        if (lay.a || lay.b || lay.draw) o.lay = lay;
+      }
       if (o.a || o.b || o.draw) out.push(o);
     }
   }
@@ -464,7 +475,7 @@ export class SpartansSource implements Source {
       const own = this.owned.get(fields.key);
       this.owned.set(fields.key, { at: now, ttl: own && own.at + own.ttl > now + ttl ? own.at + own.ttl - now : ttl });
       const suspended = stopped || m.a === null || m.b === null || (m.draw !== undefined && m.draw === null);
-      const sig = `${m.a}|${m.b}|${m.draw}|${suspended}|${feed === 'live'}`;
+      const sig = `${m.a}|${m.b}|${m.draw}|${m.lay?.a}|${m.lay?.b}|${m.lay?.draw}|${suspended}|${feed === 'live'}`;
       const prev = this.store.get(fields.key);
       if (prev && this.published.get(fields.key) === sig) {
         prev.updatedAt = now;
@@ -490,6 +501,7 @@ export class SpartansSource implements Source {
         ttlMs: feed === 'live' ? undefined : ttl,
       };
       if (m.draw !== undefined) q.oddsDraw = m.draw;
+      if (m.lay) Object.assign(q, { layA: m.lay.a, layB: m.lay.b, layDraw: m.lay.draw, layIsDoubleChance: true });
       this.store.upsert(q);
     }
     return true;

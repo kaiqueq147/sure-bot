@@ -265,8 +265,9 @@ export class BoostEngine extends EventEmitter {
           const odds = side === 'A' ? q.layA : side === 'B' ? q.layB : q.layDraw;
           if (!odds || odds <= 1) continue;
           const leg: Leg = {
-            ...this.legOf(q, side, odds, `Não — ${boosted.name}`),
+            ...this.legOf(q, side, odds, q.layIsDoubleChance ? `Dupla chance (sem ${boosted.name})` : `Não — ${boosted.name}`),
             lay: true,
+            ...(q.layIsDoubleChance ? { doubleChance: true } : {}),
             maxStake: side === 'A' ? q.maxStakeLayA : side === 'B' ? q.maxStakeLayB : q.maxStakeLayDraw,
             depth: side === 'A' ? q.depthLayA : side === 'B' ? q.depthLayB : q.depthLayDraw,
           };

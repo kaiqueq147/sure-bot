@@ -107,6 +107,11 @@ export interface Quote {
   layA?: number | null;
   layB?: number | null;
   layDraw?: number | null;
+  /**
+   * O lay vem da dupla chance da casa (Spartans, Betby): "Empate ou B" = Não A, "A ou B" = Não
+   * empate, "A ou empate" = Não B. Só muda o rótulo da perna; a conta é a mesma do lay.
+   */
+  layIsDoubleChance?: boolean;
   maxStakeLayA?: number;
   maxStakeLayB?: number;
   maxStakeLayDraw?: number;
@@ -132,6 +137,8 @@ export interface Leg {
   side: 'A' | 'B' | 'D';
   /** Lay: compra do "Não" da seleção `side` (Polymarket); ganha se o resultado `side` NÃO acontecer */
   lay?: boolean;
+  /** Lay montado com a dupla chance de uma casa comum (não é bolsa) */
+  doubleChance?: boolean;
   marketId: string;
   selection: string;
   odds: number;
@@ -177,6 +184,11 @@ export interface Opportunity {
   pairEvents?: [string, string];
   /** Oportunidade montada sobre uma odd aumentada (promoção da casa) */
   boost?: BoostInfo;
+  /**
+   * Variante "casa fixa": a melhor operação do mercado que usa esta casa numa das pernas, mesmo
+   * sem ela ter a melhor odd. Só aparece no painel com essa casa escolhida como fixa.
+   */
+  pinnedBook?: BookId;
 }
 
 /** Promoção de odd aumentada usada numa oportunidade. */

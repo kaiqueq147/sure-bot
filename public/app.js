@@ -104,6 +104,8 @@ const state = {
   minProfit: Number(localStorage.getItem('minProfit')) || 0,
   /** Sure perdendo: também mostra operações com perda de até `maxLoss` % da banca */
   lossMode: localStorage.getItem('lossMode') === '1',
+  /** Casa fixa: só operações com uma perna nela, mesmo sem a melhor odd ('' = nenhuma) */
+  focusBook: localStorage.getItem('focusBook') ?? '',
   maxLoss: Number(localStorage.getItem('maxLoss')) || 1,
   /** Perda máxima que o servidor calcula (MAX_LOSS_PCT); null = ainda sem snapshot */
   serverMaxLoss: null,
@@ -980,9 +982,10 @@ function renderCard(entry, prev) {
   renderOpenBoth(el, opp);
   opp.legs.forEach((leg, i) => {
     const box = rows[i];
+    box.classList.toggle('focus-leg', !!state.focusBook && baseBook(leg.book) === state.focusBook);
     box.style.setProperty('--book', BOOKS[leg.book]?.color ?? '#3b82f6');
     // Lay: o "Não" da seleção (Polymarket, Golazo): ganha com qualquer outro resultado.
-    $('.book', box).textContent = `${BOOK_LABEL[leg.book] ?? leg.book}${leg.lay ? ' · lay (Não)' : ''}`;
+    $('.book', box).textContent = `${BOOK_LABEL[leg.book] ?? leg.book}${leg.doubleChance ? ' · dupla chance' : leg.lay ? ' · lay (Não)' : ''}`;
     box.classList.toggle('lay', !!leg.lay);
     const oddsBox = $('.quote-price', box);
     $('.odds', box).textContent = fmtOdds(leg.odds);
@@ -1452,6 +1455,7 @@ function passesFilter(opp, matchGame = true) {
     !offerExpired(opp.boost?.endsAt) &&
     profitInRange(opp) &&
     oppInBooks(opp) &&
+    focusOk(opp) &&
     profitable(opp) &&
     (!matchGame || state.game === 'all' || opp.game === state.game) &&
     // Só confirmadas: a pendente (ainda validando a odd) entra na tela quando o servidor a confirma.
@@ -1932,6 +1936,29 @@ function oppInBooks(opp) {
 /** Só alerta o que o filtro Casas deixa aparecer. */
 const oppAlertable = oppInBooks;
 
+const baseBook = (book) => book.replace(/_boost$/, '');
+/**
+ * Casa fixa: sem ela, as variantes "casa fixa" do servidor (pinnedBook) ficam escondidas; com ela,
+ * só aparecem operações com uma perna na casa (as normais e a variante dela).
+ */
+function focusOk(opp) {
+  if (!state.focusBook) return !opp.pinnedBook;
+  if (opp.pinnedBook && opp.pinnedBook !== state.focusBook) return false;
+  return opp.legs.some((l) => baseBook(l.book) === state.focusBook);
+}
+
+function bindFocusBook() {
+  const sel = $('#focus-book');
+  for (const b of ALERT_BOOK_IDS) sel.add(new Option(BOOKS[b].label, b));
+  if (state.focusBook && !ALERT_BOOK_IDS.includes(state.focusBook)) state.focusBook = '';
+  sel.value = state.focusBook;
+  sel.addEventListener('change', () => {
+    state.focusBook = sel.value;
+    try { localStorage.setItem('focusBook', state.focusBook); } catch {}
+    refreshAll();
+  });
+}
+
 function alertPromo(p) {
   if (state.sound) beep();
   if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
@@ -2283,6 +2310,7 @@ function initControls() {
 
   bindAlertBooks();
   bindLossMode();
+  bindFocusBook();
   const notifyBtn = $('#notify-btn');
   if (!('Notification' in window)) notifyBtn.hidden = true;
   else if (Notification.permission === 'granted') $('span', notifyBtn).textContent = 'Notificações ativas';

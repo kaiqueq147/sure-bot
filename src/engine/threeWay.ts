@@ -53,6 +53,11 @@ export function fairProbs3(odds: Record<Outcome, number>): Record<Outcome, numbe
   return { home: 1 / odds.home / sum, draw: 1 / odds.draw / sum, away: 1 / odds.away / sum };
 }
 
+/** Dupla chance que cobre tudo menos `outcome` ("Empate ou Chelsea" = Não Arsenal). */
+export function coverLabel(outcome: Outcome, ref: Quote): string {
+  return OUTCOMES.filter((o) => o !== outcome).map((o) => outcomeLabel(o, ref)).join(' ou ');
+}
+
 /** Rótulo da seleção de um resultado (com período/tempo regulamentar quando o mercado tem). */
 export function outcomeLabel(outcome: Outcome, ref: Quote): string {
   if (outcome === 'draw') return drawLabel(ref.market, ref.game);

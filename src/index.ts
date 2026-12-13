@@ -517,6 +517,8 @@ for (const engine of arbSources) {
   engine.on('opportunity', (opp: Opportunity) => {
     server.broadcast({ type: 'opportunity', opportunity: withAges(opp) }, `opp:${opp.id}`);
     refreshHotEvents();
+    // Variante de casa fixa repete um mercado já registrado: fica fora do histórico e do log.
+    if (opp.pinnedBook) return;
     if (opp.profitPct <= 0) {
       if (inProfit.delete(opp.id)) db?.closeDetected(opp.id, 'odds_moved');
       return;

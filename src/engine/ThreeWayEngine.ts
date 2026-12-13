@@ -6,7 +6,7 @@ import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { isThreeWay } from './ArbitrageEngine.js';
 import { acceptPct, effectiveOdds, episodeStart, frozenFor, profitPct } from './math.js';
-import { backOdds, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
+import { backOdds, coverLabel, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
 import { buildGroups } from './ValueScanner.js';
 
 export interface ThreeWayOptions {
@@ -109,8 +109,17 @@ export class ThreeWayEngine extends EventEmitter {
 
     for (const g of this.groups()) {
       const id = `3w:${g.id}`;
-      groupIds.add(id);
-      this.groupKeys.set(id, g.members.map((m) => m.key));
+      const keys = g.members.map((m) => m.key);
+      const allBooks = [...new Set(keys.map((k) => this.store.get(k)?.book).filter((b): b is BookId => !!b))];
+      /** Registra o id (e as variantes de casa fixa) para o motivo de fechamento. */
+      const track = (base: string) => {
+        for (const v of [base, ...allBooks.map((b) => `${base}@${b}`)]) {
+          groupIds.add(v);
+          this.groupKeys.set(v, keys);
+        }
+      };
+      track(id);
+      for (const o of OUTCOMES) track(`lay:${g.id}:${o}`);
       const fresh: Array<{ q: Quote; flip: boolean }> = [];
       const members: ThreeWayMember[] = [];
       for (const m of g.members) {
@@ -127,11 +136,13 @@ export class ThreeWayEngine extends EventEmitter {
       // 2 pernas: back do resultado em uma casa + lay ("Não") dele em outra (Polymarket, Golazo).
       // O lay vem primeiro: com lay lucrativo no grupo, ele substitui o 3 vias (sem perna no empate).
       let hasLay = false;
+      const books = [...new Set(fresh.map((m) => m.q.book))];
       for (const o of OUTCOMES) {
         const layId = `lay:${g.id}:${o}`;
-        groupIds.add(layId);
-        this.groupKeys.set(layId, g.members.map((m) => m.key));
-        let best: { margin: number; back: Leg; lay: Leg; quotes: Quote[] } | undefined;
+        type LayPick = { margin: number; back: Leg; lay: Leg; quotes: Quote[] };
+        let best: LayPick | undefined;
+        /** Melhor combinação que usa cada casa (casa fixa) */
+        const byBook = new Map<BookId, LayPick>();
         for (const l of fresh) {
           const lo = layOdds(l.q, o, l.flip);
           if (!lo) continue;
@@ -142,20 +153,37 @@ export class ThreeWayEngine extends EventEmitter {
             if (!bo) continue;
             const back = this.leg({ q: b.q, flip: b.flip, odds: { home: bo, draw: bo, away: bo } }, o, effectiveOdds(b.q, bo, this.opts.commissionPct));
             const margin = 1 / back.effectiveOdds + 1 / lay.effectiveOdds;
-            if (!best || margin < best.margin) best = { margin, back, lay, quotes: [b.q, l.q] };
+            const pick = { margin, back, lay, quotes: [b.q, l.q] };
+            if (!best || margin < best.margin) best = pick;
+            for (const bk of [b.q.book, l.q.book]) {
+              const cur = byBook.get(bk);
+              if (!cur || margin < cur.margin) byBook.set(bk, pick);
+            }
           }
         }
         if (!best) continue;
         const pct = profitPct(best.margin);
-        if (!acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
-        alive.add(layId);
-        // Lay com perda não impede procurar as 3 pernas.
-        if (pct > 0) hasLay = true;
-        this.upsert(layId, g.id, g.score, ref, [best.back, best.lay], best.quotes, best.margin, pct, now);
+        const bestOk = acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct);
+        if (bestOk) {
+          alive.add(layId);
+          // Lay com perda não impede procurar as 3 pernas.
+          if (pct > 0) hasLay = true;
+          this.upsert(layId, g.id, g.score, ref, [best.back, best.lay], best.quotes, best.margin, pct, now);
+        }
+        // Casa fixa: só quando a melhor não usa a casa (senão seria a mesma operação).
+        for (const [bk, p] of byBook) {
+          if (bestOk && (best.back.book === bk || best.lay.book === bk)) continue;
+          const ppct = profitPct(p.margin);
+          if (!acceptPct(ppct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
+          const vid = `${layId}@${bk}`;
+          alive.add(vid);
+          this.upsert(vid, g.id, g.score, ref, [p.back, p.lay], p.quotes, p.margin, ppct, now, bk);
+        }
       }
 
       // 3 pernas (com o empate), uma casa diferente para cada resultado: só sem lay lucrativo.
       const picks = hasLay ? null : this.bestDistinct(members);
+      let shown = new Set<BookId>();
       if (picks) {
         const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
         const pct = profitPct(margin);
@@ -163,6 +191,20 @@ export class ThreeWayEngine extends EventEmitter {
           const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
           alive.add(id);
           this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
+          shown = new Set(picks.map((p) => p.m.q.book));
+        }
+        // Casa fixa: para cada casa fora da melhor, a melhor combinação que a usa.
+        for (const bk of books) {
+          if (shown.has(bk)) continue;
+          const pp = this.bestDistinct(members, bk);
+          if (!pp) continue;
+          const pm = pp.reduce((s, p) => s + 1 / p.eff, 0);
+          const ppct = profitPct(pm);
+          if (!acceptPct(ppct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
+          const vid = `${id}@${bk}`;
+          alive.add(vid);
+          const legs = pp.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
+          this.upsert(vid, g.id, g.score, ref, legs, pp.map((p) => p.m.q), pm, ppct, now, bk);
         }
       }
     }
@@ -181,7 +223,7 @@ export class ThreeWayEngine extends EventEmitter {
    * Melhor atribuição de casa/empate/fora com uma casa diferente em cada perna (menor margem).
    * Os grupos têm poucas casas: a busca exaustiva é barata.
    */
-  private bestDistinct(members: ThreeWayMember[]): Array<{ o: Outcome; m: ThreeWayMember; eff: number }> | null {
+  private bestDistinct(members: ThreeWayMember[], pin?: BookId): Array<{ o: Outcome; m: ThreeWayMember; eff: number }> | null {
     if (members.length < 3) return null;
     const eff = members.map((m) => OUTCOMES.map((o) => effectiveOdds(m.q, m.odds[o], this.opts.commissionPct)));
     let best: { margin: number; idx: [number, number, number] } | undefined;
@@ -190,6 +232,7 @@ export class ThreeWayEngine extends EventEmitter {
         if (d === h) continue;
         for (let a = 0; a < members.length; a++) {
           if (a === h || a === d) continue;
+          if (pin && members[h].q.book !== pin && members[d].q.book !== pin && members[a].q.book !== pin) continue;
           const margin = 1 / eff[h][0] + 1 / eff[d][1] + 1 / eff[a][2];
           if (!best || margin < best.margin) best = { margin, idx: [h, d, a] };
         }
@@ -207,8 +250,9 @@ export class ThreeWayEngine extends EventEmitter {
       key: q.key,
       side,
       lay: true,
+      ...(q.layIsDoubleChance ? { doubleChance: true } : {}),
       marketId: q.marketId,
-      selection: `Não — ${outcomeLabel(o, ref)}`,
+      selection: q.layIsDoubleChance ? coverLabel(o, ref) : `Não — ${outcomeLabel(o, ref)}`,
       odds,
       effectiveOdds: effectiveOdds(q, odds, this.opts.commissionPct),
       maxStake: side === 'A' ? q.maxStakeLayA : side === 'B' ? q.maxStakeLayB : q.maxStakeLayDraw,
@@ -261,6 +305,7 @@ export class ThreeWayEngine extends EventEmitter {
     margin: number,
     pct: number,
     now: number,
+    pinnedBook?: BookId,
   ): void {
     const prev = this.opps.get(id);
     const firstSeen = episodeStart(prev ?? this.recentlyClosed.get(id), pct, now) ?? now;
@@ -300,6 +345,7 @@ export class ThreeWayEngine extends EventEmitter {
       updatedAt: now,
       matchScore: score,
       warnings,
+      ...(pinnedBook ? { pinnedBook } : {}),
     };
 
     const changed =
