@@ -639,14 +639,7 @@ body[data-tab='hist'] .sources { padding-top: 5px; }
 }
 .ev-card .open-best:hover { background: #2e5880; }
 
-/* compact mode */
-body.compact .feed .quote-card { display: flex; align-items: stretch; padding: 0; gap: 0; }
-body.compact .quote-card .quote-heading { padding: 10px 14px 6px; }
-body.compact .quote-card :is(.quote-totals,.line-status:not(:has(.stale, .liq:not([hidden]))),.age) { display: none; }
-body.compact .quote-card .card-detail { display: block; }
-body.compact .quote-card .card-detail[open] :is(.ev-table, .chart) { display: revert !important; }
-body.compact .quote-card .bet-lines tbody tr:first-child > * { padding-block: 3px; }
-body.compact .quote-card .value-pick { padding-block: 6px; }
+/* modo lista: ver "Modo lista" no fim do arquivo */
 
 /* mobile */
 @media (max-width: 480px) {
@@ -1100,7 +1093,6 @@ body::before { opacity: .55; }
 .card-detail .quote-totals, .ev-card .card-detail .quote-totals { padding: 6px 0 10px; border-block: 0; }
 .card-detail :is(.exec-note, .cap-note) { margin: 0 0 8px; }
 .card-detail .take { margin: 2px 0 10px; }
-body.compact .quote-card .card-detail { display: block; }
 
 /* rodapé: aviso vira ícone, dica com o texto no hover/foco */
 .quote-card footer { align-items: center; border-top: 0; padding: 6px 16px 14px; }
@@ -1378,3 +1370,108 @@ body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !i
 #focus-book { background: transparent; color: inherit; border: 0; font: inherit; max-width: 150px; }
 #focus-book option { background: #0c172b; }
 .card.loss .quote-rate small::after { content: ' (perda)'; }
+
+/* ═══ Modo lista: uma linha por oportunidade, sem card, só o que se usa para apostar ═══
+   lucro | jogo, mercado e data | uma linha por perna (casa, seleção, odd, valor) | abrir */
+body.compact .feed { display: block; border: 1px solid #2c3c52; border-radius: 10px; overflow: hidden; background: #0f1b2d; }
+body.compact .feed > .quote-card {
+  display: grid; grid-template-columns: 96px minmax(200px, 1fr) minmax(0, auto) auto;
+  grid-auto-rows: auto; column-gap: 16px; row-gap: 1px; align-items: center;
+  padding: 7px 12px 7px 10px; margin: 0; min-height: 0;
+  border: 0; border-left: 3px solid var(--g, #2c3c52); border-bottom: 1px solid #23324a; border-radius: 0;
+  background: none; box-shadow: none; overflow: visible;
+}
+body.compact .feed > .quote-card:last-child { border-bottom: 0; }
+body.compact .feed > .quote-card:hover { background: rgba(85,166,255,.05); }
+body.compact .feed > .quote-card::before, body.compact .feed > .quote-card::after { display: none; }
+body.compact .feed > .quote-card .quote-heading { display: contents; }
+body.compact .feed > .quote-card :is(.quote-context, .quote-rate small, .card-detail, .age, .exec-note, .cap-note) { display: none !important; }
+
+/* lucro */
+body.compact .feed > .quote-card .quote-rate { grid-column: 1; grid-row: 1 / span 4; text-align: left; align-self: center; }
+body.compact .feed > .quote-card .quote-rate strong {
+  padding: 0; border: 0; background: none; font-size: 18px; line-height: 1.1;
+}
+body.compact .feed > .quote-card .card-gain { display: block; margin-top: 2px; font-size: 11px; }
+
+/* jogo e mercado */
+body.compact .feed > .quote-card .quote-heading :is(.event, .sub, .market-tag, .boost-tag) {
+  grid-column: 2; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+body.compact .feed > .quote-card .quote-heading .event { grid-row: 1; font-size: 14px; line-height: 1.3; letter-spacing: 0; }
+body.compact .feed > .quote-card .market-tag {
+  grid-row: 2; display: block; justify-self: stretch; padding: 0; border: 0; background: none;
+  color: #9fc6f5; font-size: 12px; font-weight: 600;
+}
+body.compact .feed > .quote-card .market-tag::before { display: none; }
+body.compact .feed > .quote-card .quote-heading .sub { grid-row: 3; font-size: 11px; color: var(--muted); }
+body.compact .feed > .quote-card .boost-tag:not([hidden]) {
+  grid-row: 4; display: block; min-height: 0; padding: 0; border: 0; background: none; color: var(--amber); font-size: 11px;
+}
+body.compact .feed > .quote-card .boost-tag .ui { display: none; }
+
+/* pernas: uma por linha, colunas alinhadas */
+body.compact .feed > .quote-card .bet-lines {
+  grid-column: 3; grid-row: 1 / span 4; display: grid; grid-template-columns: 1fr; grid-auto-rows: auto !important; align-content: center;
+  gap: 2px; padding: 0; margin: 0; height: auto; align-self: center;
+}
+body.compact .feed > .quote-card .bet-lines tbody {
+  display: grid; grid-template-columns: 112px minmax(140px, 300px) 62px 70px 92px; align-items: center; column-gap: 12px;
+  height: auto !important; overflow: visible; padding: 0; border: 0; border-radius: 0; background: none;
+}
+body.compact .feed > .quote-card .bet-lines tbody + tbody { border-top: 0; }
+body.compact .feed > .quote-card .bet-lines :is(tbody tr:first-child, tbody tr:first-child > th) { display: contents; }
+body.compact .feed > .quote-card .bet-lines .book-link {
+  grid-column: 1; grid-row: 1; margin: 0; min-height: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px;
+}
+body.compact .feed > .quote-card .bet-lines .book-link .ui { display: none; }
+body.compact .feed > .quote-card .bet-lines .book-link::before {
+  content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--book, #55a6ff);
+}
+body.compact .feed > .quote-card .bet-lines .selection {
+  grid-column: 2; grid-row: 1; margin: 0; font-size: 13px; font-weight: 600;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+body.compact .feed > .quote-card .bet-lines .quote-price { grid-column: 4; grid-row: 1; text-align: right; }
+body.compact .feed > .quote-card .bet-lines .odds { padding: 0; background: none; font-size: 15px; color: #cfe6ff; }
+body.compact .feed > .quote-card .bet-lines .base-odds:not([hidden]) { margin-right: 4px; font-size: 11px; color: var(--muted); }
+body.compact .feed > .quote-card .bet-lines .stake { grid-column: 5; grid-row: 1; margin: 0; text-align: right; font-size: 13px; }
+/* idade da odd / liquidez: selo pequeno entre a seleção e a odd */
+body.compact .feed > .quote-card .bet-lines .line-status { position: static; grid-column: 3; grid-row: 1; justify-self: end; }
+body.compact .feed > .quote-card .bet-lines .line-status td { display: flex; gap: 4px; padding: 0; white-space: nowrap; }
+
+/* avisos (ícone) e abrir */
+body.compact .feed > .quote-card footer {
+  grid-column: 4; grid-row: 1 / span 4; display: flex; align-items: center; gap: 6px;
+  padding: 0; margin: 0; border: 0; flex-wrap: nowrap;
+}
+body.compact .feed > .quote-card footer .warnings:not(:empty),
+body.compact .feed > .quote-card footer .warnings:has(> li:only-child) {
+  flex: none; width: 26px; height: 26px; padding: 0; display: flex !important;
+}
+body.compact .feed > .quote-card footer .warnings li:only-child { display: none; }
+body.compact .feed > .quote-card footer .warnings:is(:hover, :focus) li:only-child { display: flex; }
+body.compact .feed > .quote-card :is(.open-both, .open-best) { min-height: 30px; padding: 5px 9px; margin: 0; }
+body.compact .feed > .quote-card :is(.open-both-text, .open-best span) { display: none; }
+
+/* valor esperado: a seleção no lugar das pernas */
+body.compact .feed > .ev-card .value-pick {
+  grid-column: 3; grid-row: 1 / span 4; margin: 0; padding: 0; border: 0; background: none; gap: 12px;
+}
+body.compact .feed > .ev-card .value-pick small { display: none; }
+
+@media (max-width: 1080px) {
+  body.compact .feed > .quote-card { grid-template-columns: 80px minmax(0, 1fr) auto; }
+  body.compact .feed > .quote-card :is(.bet-lines, .value-pick) { grid-column: 1 / -1; grid-row: 5; margin-top: 4px; }
+  body.compact .feed > .quote-card footer { grid-column: 3; }
+  body.compact .feed > .quote-card .bet-lines tbody { grid-template-columns: 96px minmax(0, 1fr) auto 64px 84px; column-gap: 8px; }
+}
+@media (max-width: 760px) {
+  body.compact .feed > .quote-card { grid-template-columns: 74px minmax(0, 1fr) auto; column-gap: 10px; }
+  body.compact .feed > .quote-card .quote-rate strong { font-size: 16px; }
+  body.compact .feed > .quote-card .bet-lines tbody { grid-template-columns: 78px minmax(0, 1fr) auto 46px 70px; column-gap: 6px; }
+  body.compact .feed > .quote-card .bet-lines .book-link { font-size: 11px; }
+  /* selo só com o ícone (o texto fica no title) */
+  body.compact .feed > .quote-card .bet-lines .line-status td > * > span { display: none; }
+  body.compact .feed > .quote-card .bet-lines .line-status td > * { padding: 0 4px !important; }
+}
