@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { otGame, otLive, otMarkets, otPrematch, parseOtPromos, type OtFixture } from '../src/sources/oddsturbo.js';
+import { otGame, otLive, otMarkets, otPrematch, otSelectionSpec, parseOtPromos, type OtFixture } from '../src/sources/oddsturbo.js';
 
 const SITE = 'https://oddsturbo.com';
 const NOW = Date.parse('2026-12-09T12:00:00Z');
@@ -214,4 +214,20 @@ test('oddsturbo: promoção vencida ou de jogo começado sai', () => {
     later,
   );
   assert.equal(r.listings.length, 0);
+});
+
+test('oddsturbo: mercado da Super Odd com proteção nas outras casas (nomes como vêm do site)', () => {
+  const f = { id: '1', home: 'Real Madrid', away: 'Osasuna', live: false } as OtFixture;
+  const spec = (mercado: string, opcao: string, linha: string | null = null) => otSelectionSpec({ mercado, opcao, linha }, f, 'soccer');
+  assert.deepEqual(spec('Gols Mais/Menos', 'Mais de 1.5', '1.5'), { spec: { type: 'total', line: 1.5 }, side: 'A' });
+  assert.deepEqual(spec('Vencedor Do 1º Tempo', 'Real Madrid'), { spec: { type: 'result3', period: 'h1' }, side: 'A' });
+  assert.deepEqual(spec('Vencedor Do 1º Tempo', 'Empate'), { spec: { type: 'result3', period: 'h1' }, side: 'D' });
+  assert.deepEqual(spec('Handicap Asiático', 'Osasuna', '+1.5'), { spec: { type: 'handicap', line: -1.5 }, side: 'B' });
+  assert.deepEqual(spec('Para Ambos os Times Marcarem', 'Não'), { spec: { type: 'btts' }, side: 'B' });
+  assert.deepEqual(spec('Empate Anula Aposta', 'Osasuna'), { spec: { type: 'dnb' }, side: 'B' });
+  // Sem proteção nas casas pareadas: só aba Promoções.
+  assert.equal(spec('Para Ganhar de Zero', 'Real Madrid'), null);
+  assert.equal(spec('Mais/Menos - Escanteios no 1º Tempo - Time da Casa', 'Mais de 2.5', '2.5'), null);
+  assert.equal(spec('Jogador a Marcar ou Dar Assistência', 'Bruno Fernandes'), null);
+  assert.equal(spec('Gols Mais/Menos', 'Mais de 2', '2'), null);
 });

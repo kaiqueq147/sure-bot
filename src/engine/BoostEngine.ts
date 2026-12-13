@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { bookName } from '../core/books.js';
 import type { OddsStore } from '../core/OddsStore.js';
-import { drawLabel, WINNER } from '../core/markets.js';
+import { drawLabel, isHandicapType, isOrderIndependent, marketKey, WINNER } from '../core/markets.js';
 import { matchQuotes, type MatchOptions } from '../matching/matcher.js';
 import type { BoostOffer } from '../sources/stakeBoosts.js';
 import type { BookId, BoostInfo, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
@@ -231,7 +231,12 @@ export class BoostEngine extends EventEmitter {
       const cap = Math.min(o.maxStake ?? Infinity, byPayout);
       if (Number.isFinite(cap)) boostLeg.stakeCap = cap;
       boostLeg.baseOdds = o.baseOdds;
+      if (o.side) boostLeg.side = o.side;
 
+      let best: { legs: Leg[]; margin: number; score: number } | undefined;
+      if (o.spec && o.side) {
+        best = this.specCover(o, boostLeg, covers, now);
+      } else {
       // Cobertura só em OUTRAS casas (os `covers` já excluem a casa da aumentada), uma casa por perna.
       const others = o.outcomes.filter((x) => x.id !== o.boostedOutcomeId);
       const cands = others.map((outcome) => {
@@ -250,7 +255,6 @@ export class BoostEngine extends EventEmitter {
         return list;
       });
 
-      let best: { legs: Leg[]; margin: number; score: number } | undefined;
       const tryCombo = (picks: Pick[], legs: Leg[]) => {
         const books = [book, ...picks.map((p) => p.leg.book)];
         if (new Set(books).size !== books.length) return;
@@ -288,6 +292,7 @@ export class BoostEngine extends EventEmitter {
         }
       }
       if (bestLay && bestLay.margin < 1) best = bestLay;
+      }
       if (!best) continue;
       const { legs, margin, score } = best;
       const pct = profitPct(margin);
@@ -301,6 +306,64 @@ export class BoostEngine extends EventEmitter {
       this.opps.delete(id);
       this.emit('closed', id, this.closeReason(id, now));
     }
+  }
+
+  /**
+   * Proteção de uma aumentada fora do vencedor: o mesmo mercado (mesma linha e período) nas casas
+   * pareadas. 2 vias: o outro lado, ou o lay do mesmo lado. 1X2 de período: os outros dois
+   * resultados (uma casa por perna) ou o lay. Handicap com os times invertidos nega a linha.
+   */
+  private specCover(o: BoostOffer, boostLeg: Leg, covers: Array<{ c: Cover; q: Quote }>, now: number) {
+    const spec = o.spec!;
+    const own = bookOf(o);
+    const sides: Array<'A' | 'B' | 'D'> = spec.type === 'result3' ? ['A', 'D', 'B'] : ['A', 'B'];
+    const others = sides.filter((x) => x !== o.side);
+    const cands: Pick[][] = others.map(() => []);
+    const lays: Pick[] = [];
+    for (const { c } of covers) {
+      const swapped = !isOrderIndependent(spec.type) && c.swapped;
+      const want = isHandicapType(spec.type) && swapped ? { ...spec, line: -spec.line! } : spec;
+      const q = this.store.get(`${c.key}:${marketKey(want)}`);
+      if (!q || !this.store.isFresh(q, now) || q.book === own) continue;
+      if ((spec.type === 'result3') !== isThreeWay(q)) continue;
+      // Lado da outra casa: com os times invertidos, A e B trocam (o empate fica).
+      const theirs = (x: 'A' | 'B' | 'D') => (x === 'D' || !swapped ? x : x === 'A' ? 'B' : 'A');
+      const sel = (x: 'A' | 'B' | 'D') => (x === 'D' ? drawLabel(q.market, q.game) : x === 'A' ? (q.selA ?? q.teamA) : (q.selB ?? q.teamB));
+      others.forEach((x, i) => {
+        const side = theirs(x);
+        const odds = side === 'A' ? q.oddsA : side === 'B' ? q.oddsB : q.oddsDraw;
+        if (!odds || odds <= 1) return;
+        const leg = this.legOf(q, side, odds, sel(side));
+        cands[i].push({ odds, eff: leg.effectiveOdds, leg, score: c.score });
+      });
+      const side = theirs(o.side!);
+      const lay = side === 'A' ? q.layA : side === 'B' ? q.layB : q.layDraw;
+      if (lay && lay > 1) {
+        const leg: Leg = {
+          ...this.legOf(q, side, lay, `Não — ${sel(side)}`),
+          lay: true,
+          maxStake: side === 'A' ? q.maxStakeLayA : side === 'B' ? q.maxStakeLayB : q.maxStakeLayDraw,
+          depth: side === 'A' ? q.depthLayA : side === 'B' ? q.depthLayB : q.depthLayDraw,
+        };
+        lays.push({ odds: lay, eff: leg.effectiveOdds, leg, score: c.score });
+      }
+    }
+    let best: { legs: Leg[]; margin: number; score: number } | undefined;
+    const consider = (picks: Pick[], legs: Leg[]) => {
+      const books = [own, ...picks.map((p) => p.leg.book)];
+      if (new Set(books).size !== books.length) return;
+      const margin = legs.reduce((sum, l) => sum + 1 / l.effectiveOdds, 0);
+      if (!best || margin < best.margin) best = { legs, margin, score: Math.min(1, ...picks.map((p) => p.score)) };
+    };
+    /** Pernas na ordem do mercado (a aumentada no lugar dela). */
+    const ordered = (picks: Pick[]) => {
+      let k = 0;
+      return sides.map((x) => (x === o.side ? boostLeg : picks[k++].leg));
+    };
+    if (others.length === 1) for (const a of cands[0]) consider([a], ordered([a]));
+    else for (const a of cands[0]) for (const b of cands[1]) consider([a, b], ordered([a, b]));
+    for (const l of lays) consider([l], [boostLeg, l.leg]);
+    return best;
   }
 
   private closeReason(id: string, now: number): ClosedReason {
@@ -353,7 +416,7 @@ export class BoostEngine extends EventEmitter {
       pairId: `boost:${fixtureKey(o)}`,
       game: o.game,
       eventName: o.eventName,
-      market: legs.length === 3 ? WINNER : { type: 'winner' },
+      market: o.spec ?? (legs.length === 3 ? WINNER : { type: 'winner' }),
       marketLabel: `${o.market.name} · aumentada`,
       league: o.league,
       startTime: o.startTime,

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createLogger, sleep } from '../core/logger.js';
-import type { BookId, Game, Source, SourceStatus } from '../types.js';
+import type { BookId, Game, MarketSpec, Source, SourceStatus } from '../types.js';
 import { STAKE_SPORTS, STAKE_TRAD_SPORTS, type StakeTransport } from './stake.js';
 
 /*
@@ -87,6 +87,13 @@ export interface BoostOffer {
   /** Todas as seleções do mercado com a odd normal; `boosted` marca a da promoção */
   outcomes: Array<StakeBoostOutcome & { role: 'home' | 'draw' | 'away' | 'other' }>;
   boostedOutcomeId: string;
+  /**
+   * Mercado da seleção quando não é o vencedor do jogo (total, handicap, ambas marcam, empate
+   * anula, 1X2 de período): a proteção sai do mesmo mercado nas outras casas. `side` é o lado da
+   * seleção com o mandante como time A (D = empate do 1X2 de período).
+   */
+  spec?: MarketSpec;
+  side?: 'A' | 'B' | 'D';
   baseOdds: number;
   boostedOdds: number;
   updatedAt: number;

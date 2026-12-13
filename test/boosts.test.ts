@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
 import { BoostEngine } from '../src/engine/BoostEngine.js';
-import { boostedOdds, buildOffers, promoBoost, type StakeBoostFixture, type StakePromotion } from '../src/sources/stakeBoosts.js';
+import { boostedOdds, buildOffers, promoBoost, type BoostOffer, type StakeBoostFixture, type StakePromotion } from '../src/sources/stakeBoosts.js';
 import type { Opportunity, Quote } from '../src/types.js';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
@@ -171,5 +171,46 @@ test('BoostEngine: lay na Polymarket ("Não" do resultado aumentado) cobre o 1X2
   assert.match(barca.legs[1].selection, /^Não — /);
   assert.ok(Math.abs(barca.margin - (1 / 2.86 + 1 / 1.8)) < 1e-9);
   assert.ok(barca.warnings.some((w) => w.includes('Lay na Polymarket')));
+  engine.stop();
+});
+
+/** Super Odd fora do vencedor (mercado `spec`), na OddsTurbo, para o jogo Barcelona x City. */
+const specOffer = (spec: BoostOffer['spec'], side: 'A' | 'B' | 'D', base: number, boosted: number, start: number): BoostOffer => ({
+  id: 'oddsturbo:super:x', book: 'oddsturbo', promoId: 'x', name: 'Super Odd', kind: 'fixed', value: boosted, currency: 'BRL',
+  claimed: false, game: 'soccer', fixtureId: 'f1', eventName: 'Barcelona vs Manchester City', home: 'Barcelona', away: 'Manchester City',
+  startTime: start, endsAt: start, url: 'https://oddsturbo.com/partida/f1', market: { id: 'f1:m', templateExtId: '', name: 'Mercado' },
+  outcomes: [{ id: 'sel', extId: '1', name: 'Seleção', odds: base, active: true, role: 'other' }], boostedOutcomeId: 'sel',
+  spec, side, baseOdds: base, boostedOdds: boosted, updatedAt: Date.now(),
+});
+
+test('BoostEngine: Super Odd de total/handicap/1º tempo é protegida no mesmo mercado das outras casas', async () => {
+  const store = new OddsStore();
+  const engine = new BoostEngine(store, engineOpts);
+  const start = Date.now() + 86_400_000;
+  // Cloudbet com os times invertidos: o handicap -1.5 do Barcelona lá é a linha +1.5 do City (time A).
+  const cb = soccer({ key: 'cloudbet:ev1', book: 'cloudbet', teamA: 'Manchester City', teamB: 'Barcelona', startTime: start, oddsA: 3.3, oddsB: 1.95, oddsDraw: 4.6 });
+  store.upsert(cb);
+  store.upsert({ ...cb, key: 'cloudbet:ev1:hcp:1.5', market: { type: 'handicap', line: 1.5 }, selA: 'City +1.5', selB: 'Barcelona -1.5', oddsA: 1.6, oddsB: 2.3, oddsDraw: undefined });
+  store.upsert({ ...cb, key: 'cloudbet:ev1:tot:2.5', market: { type: 'total', line: 2.5 }, selA: 'Mais de 2.5', selB: 'Menos de 2.5', oddsA: 1.8, oddsB: 2.25, oddsDraw: undefined });
+  // Golazo na ordem normal, com o 1X2 do 1º tempo.
+  const gz = soccer({ key: 'golazo:g1', book: 'golazo', teamA: 'Barcelona', teamB: 'Manchester City', startTime: start, oddsA: 1.9, oddsB: 3.2, oddsDraw: 4.5 });
+  store.upsert(gz);
+  store.upsert({ ...gz, key: 'golazo:g1:r3@h1', market: { type: 'result3', period: 'h1' }, oddsA: 2.5, oddsB: 4.2, oddsDraw: 2.3 });
+
+  engine.setOffers([
+    // Barcelona -1.5 (time A) a 3,00: proteção = City +1.5 (lado A da Cloudbet) a 1,60.
+    { ...specOffer({ type: 'handicap', line: -1.5 }, 'A', 2.4, 3.0, start), id: 'hcp' },
+    // Menos de 2.5 a 2,40: proteção = Mais de 2.5 a 1,80.
+    { ...specOffer({ type: 'total', line: 2.5 }, 'B', 2.1, 2.4, start), id: 'tot' },
+    // Empate no 1º tempo a 3,00: Barcelona 2,5 + City 4,2 do 1º tempo (só a Golazo tem: mesma casa, não vale).
+    { ...specOffer({ type: 'result3', period: 'h1' }, 'D', 2.4, 3.0, start), id: 'r3' },
+  ], 'oddsturbo');
+  await flush();
+  const hcp = engine.list().find((o) => o.id === 'boost:hcp')!;
+  assert.deepEqual(hcp.legs.map((l) => `${l.book}:${l.side}@${l.odds}`), ['oddsturbo:A@3', 'cloudbet:A@1.6']);
+  assert.deepEqual(hcp.market, { type: 'handicap', line: -1.5 });
+  const tot = engine.list().find((o) => o.id === 'boost:tot')!;
+  assert.deepEqual(tot.legs.map((l) => `${l.book}:${l.side}@${l.odds}`), ['cloudbet:A@1.8', 'oddsturbo:B@2.4']);
+  assert.equal(engine.list().find((o) => o.id === 'boost:r3'), undefined);
   engine.stop();
 });

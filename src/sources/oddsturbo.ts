@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { OddsStore } from '../core/OddsStore.js';
 import { backoffDelay, createLogger, sleep } from '../core/logger.js';
-import { derivedQuoteFields, isHalfLine, WINNER } from '../core/markets.js';
+import { derivedQuoteFields, isHalfLine, marketKey, selectionLabels, WINNER } from '../core/markets.js';
 import { JsonClient } from './http.js';
 import { NetStats } from './netStats.js';
 import type { BoostOffer } from './stakeBoosts.js';
@@ -243,6 +243,55 @@ export function otMarkets(f: OtFixture, game: Game): OtOdds[] {
   return out;
 }
 
+const fold = (s?: string | null) =>
+  (s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/º|°/g, 'o')
+    .trim()
+    .toLowerCase();
+
+/**
+ * Mercado e lado de uma seleção de Super Odd fora do resultado final, quando ele existe nas outras
+ * casas (proteção). Nome do mercado exato: "Para Ganhar de Zero", escanteios, cartões, jogador e
+ * totais de um time só ficam de fora (nenhuma casa pareada traz a proteção deles).
+ */
+export function otSelectionSpec(sel: OtSelection, f: OtFixture, game: Game): { spec: MarketSpec; side: 'A' | 'B' | 'D' } | null {
+  const m = fold(sel.mercado);
+  const opt = fold(sel.opcao);
+  const team = (): 'A' | 'B' | null => (opt === fold(f.home) ? 'A' : opt === fold(f.away) ? 'B' : null);
+  const h1 = / (do |no )?1o tempo$/.test(m);
+  if (h1 && game !== 'soccer') return null;
+  const period = h1 ? ({ period: 'h1' } as const) : {};
+  const base = m.replace(/ (do |no )?1o tempo$/, '');
+  if (/^(gols |total de gols |total de pontos |pontos )?mais\/menos$|^total de (gols|pontos)$/.test(base)) {
+    const ou = /^(mais|menos) de ([\d.,]+)/.exec(opt);
+    const line = num(ou?.[2] ?? sel.linha);
+    if (!ou || !isHalfLine(line) || line <= 0) return null;
+    return { spec: { type: 'total', line, ...period }, side: ou[1] === 'mais' ? 'A' : 'B' };
+  }
+  if (/^(para )?(ambas|ambos) (as equipes |os times )?(marcam|marcarem)$/.test(base)) {
+    if (opt !== 'sim' && opt !== 'nao') return null;
+    return { spec: { type: 'btts', ...period }, side: opt === 'sim' ? 'A' : 'B' };
+  }
+  if (/^empate anula( (a )?aposta)?$/.test(base)) {
+    const t = team();
+    return t ? { spec: { type: 'dnb', ...period }, side: t } : null;
+  }
+  if (/^handicap asiatico$/.test(base)) {
+    const t = team();
+    const line = num(sel.linha);
+    if (!t || !isHalfLine(line)) return null;
+    // A linha do mercado é a do time A (mandante): a do visitante tem o sinal trocado.
+    return { spec: { type: 'handicap', line: t === 'A' ? line : -line, ...period }, side: t };
+  }
+  if (h1 && /^(vencedor|resultado)$/.test(base)) {
+    const t = opt === 'empate' ? 'D' : team();
+    return t ? { spec: { type: 'result3', period: 'h1' }, side: t } : null;
+  }
+  return null;
+}
+
 const eventUrl = (siteUrl: string, id: string) => `${siteUrl}/partida/${id}`;
 const leagueOf = (f: { league?: string; country?: string }) => [f.country, f.league?.trim()].filter(Boolean).join(' - ') || undefined;
 
@@ -328,6 +377,42 @@ export function parseOtPromos(boosts: OtBoost[], superodds: OtSuperOdd[], fixtur
     if (!single || !f || !game || !(base > 1) || !(odds > base)) continue;
     const market = outs(f.main);
     const sel = sels[0];
+    // Fora do resultado final: cobrível se o mercado existe nas outras casas (o motor procura).
+    const other = otSelectionSpec(sel, f, game);
+    if (other) {
+      const [selA, selB] = selectionLabels(other.spec, f.home, f.away, game);
+      const label = other.side === 'D' ? 'Empate (1º tempo)' : other.side === 'A' ? selA : selB;
+      res.offers.push({
+        id,
+        book: 'oddsturbo',
+        promoId: String(s.id),
+        name: `Super Odd OddsTurbo: ${listing.selection}`,
+        kind: 'fixed',
+        value: odds,
+        maxStake: s.apostaMax ?? undefined,
+        currency: 'BRL',
+        endsAt: ends ?? start,
+        claimed: false,
+        game,
+        fixtureId: f.id,
+        eventName: listing.league ? `${f.home} vs ${f.away} - ${listing.league}` : `${f.home} vs ${f.away}`,
+        league: listing.league,
+        home: f.home,
+        away: f.away,
+        startTime: start,
+        url: listing.url,
+        market: { id: `${f.id}:${marketKey(other.spec)}`, templateExtId: '', name: sel.mercado ?? 'Super Odd' },
+        outcomes: [{ id: String(sel.id ?? id), extId: '1', name: label, odds: base, active: true, role: 'other' }],
+        boostedOutcomeId: String(sel.id ?? id),
+        spec: other.spec,
+        side: other.side,
+        baseOdds: base,
+        boostedOdds: odds,
+        updatedAt: now,
+      });
+      listing.coverable = true;
+      continue;
+    }
     // Pelo id; pelo nome só se a seleção for do próprio mercado principal (o mesmo time aparece em
     // "Para Ganhar de Zero", "Vencedor do 1º Tempo" etc., que não são o resultado final).
     const mainName = (f.main?.name ?? f.main?.nome ?? '').trim().toLowerCase();
