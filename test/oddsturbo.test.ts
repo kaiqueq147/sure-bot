@@ -187,6 +187,22 @@ test('oddsturbo: turbinada vira item especial; Super Odd do resultado final vira
   assert.equal(o.boostedOutcomeId, 'h');
 });
 
+test('oddsturbo: Super Odd de outro mercado com o nome do time (Para Ganhar de Zero) não vira oferta', () => {
+  const fixtures = otPrematch(prematch);
+  const superodd = {
+    id: 'so2',
+    selecoes: [{ id: '21034220_86_999', fi: '21034220', mercado: 'Para Ganhar de Zero', opcao: 'Real Betis' }],
+    oddNormal: 4,
+    oddSuper: 5,
+    fecha: '2026-12-09T17:40:00.000Z',
+  };
+  const r = parseOtPromos([], [superodd], fixtures, SITE, NOW);
+  assert.equal(r.offers.length, 0);
+  const l = r.listings.find((x) => x.id === 'oddsturbo:super:so2')!;
+  assert.equal(l.market, 'Para Ganhar de Zero');
+  assert.equal(l.coverable, false);
+});
+
 test('oddsturbo: promoção vencida ou de jogo começado sai', () => {
   const fixtures = otPrematch(prematch);
   const later = Date.parse('2026-12-09T18:00:00Z');

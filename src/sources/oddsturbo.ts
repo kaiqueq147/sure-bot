@@ -328,7 +328,11 @@ export function parseOtPromos(boosts: OtBoost[], superodds: OtSuperOdd[], fixtur
     if (!single || !f || !game || !(base > 1) || !(odds > base)) continue;
     const market = outs(f.main);
     const sel = sels[0];
-    const boosted = market.find((o) => o.id === sel.id) ?? market.find((o) => nameOf(o) === (sel.opcao ?? '').trim());
+    // Pelo id; pelo nome só se a seleção for do próprio mercado principal (o mesmo time aparece em
+    // "Para Ganhar de Zero", "Vencedor do 1º Tempo" etc., que não são o resultado final).
+    const mainName = (f.main?.name ?? f.main?.nome ?? '').trim().toLowerCase();
+    const sameMarket = !!mainName && (sel.mercado ?? '').trim().toLowerCase() === mainName;
+    const boosted = market.find((o) => o.id === sel.id) ?? (sameMarket ? market.find((o) => nameOf(o) === (sel.opcao ?? '').trim()) : undefined);
     if (!boosted || !(market.length === 2 || market.length === 3) || market.some((o) => !oddOf(o))) continue;
     const isDraw = (o: OtOutcome) => /^empate$|^draw$/i.test(nameOf(o));
     const role = (o: OtOutcome, i: number): 'home' | 'away' | 'draw' => (market.length === 3 && isDraw(o) ? 'draw' : i === 0 ? 'home' : 'away');
