@@ -1375,7 +1375,6 @@ body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !i
 .fchip#books-filter .alert-books { border-top: 0; padding-top: 4px; }
 .alert-books-hint { display: block; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted, #9fb0cc); font-size: 12px; }
 .card.loss .profit-pct { color: #ff8a8a; }
-.bet-line.focus-leg th { box-shadow: inset 3px 0 0 #79b8ff; }
 #focus-book { background: transparent; color: inherit; border: 0; font: inherit; max-width: 150px; }
 #focus-book option { background: #0c172b; }
 .card.loss .quote-rate small::after { content: ' (perda)'; }

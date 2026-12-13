@@ -982,7 +982,6 @@ function renderCard(entry, prev) {
   renderOpenBoth(el, opp);
   opp.legs.forEach((leg, i) => {
     const box = rows[i];
-    box.classList.toggle('focus-leg', !!state.focusBook && baseBook(leg.book) === state.focusBook);
     box.style.setProperty('--book', BOOKS[leg.book]?.color ?? '#3b82f6');
     // Lay: o "Não" da seleção (Polymarket, Golazo): ganha com qualquer outro resultado.
     $('.book', box).textContent = `${BOOK_LABEL[leg.book] ?? leg.book}${leg.doubleChance ? ' · dupla chance' : leg.lay ? ' · lay (Não)' : ''}`;
