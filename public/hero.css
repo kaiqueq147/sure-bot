@@ -1375,7 +1375,7 @@ body:not([data-role='admin']) :is(#health-btn, #health-panel) { display: none !i
    lucro | jogo, mercado e data | uma linha por perna (casa, seleção, odd, valor) | abrir */
 body.compact .feed { display: block; border: 1px solid #2c3c52; border-radius: 10px; overflow: hidden; background: #0f1b2d; }
 body.compact .feed > .quote-card {
-  display: grid; grid-template-columns: 96px minmax(200px, 1fr) minmax(0, auto) auto;
+  display: grid; grid-template-columns: 96px minmax(200px, 1fr) auto auto;
   grid-auto-rows: auto; column-gap: 16px; row-gap: 1px; align-items: center;
   padding: 7px 12px 7px 10px; margin: 0; min-height: 0;
   border: 0; border-left: 3px solid var(--g, #2c3c52); border-bottom: 1px solid #23324a; border-radius: 0;
@@ -1416,7 +1416,7 @@ body.compact .feed > .quote-card .bet-lines {
   gap: 2px; padding: 0; margin: 0; height: auto; align-self: center;
 }
 body.compact .feed > .quote-card .bet-lines tbody {
-  display: grid; grid-template-columns: 112px minmax(140px, 300px) 62px 70px 92px; align-items: center; column-gap: 12px;
+  display: grid; grid-template-columns: 112px 240px 62px 70px 92px; align-items: center; column-gap: 12px;
   height: auto !important; overflow: visible; padding: 0; border: 0; border-radius: 0; background: none;
 }
 body.compact .feed > .quote-card .bet-lines tbody + tbody { border-top: 0; }
@@ -1433,6 +1433,9 @@ body.compact .feed > .quote-card .bet-lines .selection {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 body.compact .feed > .quote-card .bet-lines .quote-price { grid-column: 4; grid-row: 1; text-align: right; }
+/* seta de tendência fora do fluxo: os números ficam alinhados com ou sem ela */
+body.compact .feed > .quote-card .bet-lines .quote-price { position: relative; padding-right: 12px; }
+body.compact .feed > .quote-card .bet-lines .quote-price .trend { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 body.compact .feed > .quote-card .bet-lines .odds { padding: 0; background: none; font-size: 15px; color: #cfe6ff; }
 body.compact .feed > .quote-card .bet-lines .base-odds:not([hidden]) { margin-right: 4px; font-size: 11px; color: var(--muted); }
 body.compact .feed > .quote-card .bet-lines .stake { grid-column: 5; grid-row: 1; margin: 0; text-align: right; font-size: 13px; }
@@ -1442,7 +1445,7 @@ body.compact .feed > .quote-card .bet-lines .line-status td { display: flex; gap
 
 /* avisos (ícone) e abrir */
 body.compact .feed > .quote-card footer {
-  grid-column: 4; grid-row: 1 / span 4; display: flex; align-items: center; gap: 6px;
+  grid-column: 4; grid-row: 1 / span 4; display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 72px;
   padding: 0; margin: 0; border: 0; flex-wrap: nowrap;
 }
 body.compact .feed > .quote-card footer .warnings:not(:empty),
