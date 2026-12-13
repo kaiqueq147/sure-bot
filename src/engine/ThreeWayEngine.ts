@@ -5,7 +5,7 @@ import { drawLabel, marketLabel } from '../core/markets.js';
 import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { isThreeWay } from './ArbitrageEngine.js';
-import { acceptPct, effectiveOdds, episodeStart, frozenFor, profitPct } from './math.js';
+import { acceptPct, effectiveOdds, episodeStart, frozenFor, profitPct, stakeMoved } from './math.js';
 import { backOdds, coverLabel, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
 import { buildGroups } from './ValueScanner.js';
 
@@ -41,8 +41,15 @@ type ThreeWayGroup = { id: string; score: number; members: Array<{ key: string; 
 export class ThreeWayEngine extends EventEmitter {
   private readonly opps = new Map<string, Opportunity>();
   private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
-  /** id da oportunidade -> chaves dos quotes do grupo (para o motivo de fechamento) */
-  private readonly groupKeys = new Map<string, string[]>();
+  /** Chave do quote -> grupos que a usam: uma odd nova reavalia só esses grupos. */
+  private byKey = new Map<string, ThreeWayGroup[]>();
+  private groupById = new Map<string, ThreeWayGroup>();
+  /** Quotes que mudaram desde a última avaliação */
+  private readonly dirty = new Set<string>();
+  /** A próxima avaliação passa por todos os grupos */
+  private fullPending = true;
+  /** Casas fixadas em algum painel (variantes de casa fixa só para elas) */
+  private pinBooks = new Set<BookId>();
   private evalScheduled = false;
   private sweepTimer?: NodeJS.Timeout;
 
@@ -52,12 +59,21 @@ export class ThreeWayEngine extends EventEmitter {
     private readonly opts: ThreeWayOptions,
   ) {
     super();
-    store.on('update', () => this.scheduleEvaluate());
-    store.on('availability', () => this.scheduleEvaluate());
+    // Só a chave que mudou entra na próxima avaliação; reavaliar todos os grupos a cada odd de
+    // qualquer casa ocupava a CPU inteira.
+    store.on('update', (q: Quote) => {
+      this.dirty.add(q.key);
+      this.scheduleEvaluate();
+    });
+    store.on('availability', () => {
+      this.fullPending = true;
+      this.scheduleEvaluate();
+    });
   }
 
   start(): void {
-    this.sweepTimer = setInterval(() => this.evaluate(), 1_000);
+    // Varredura: confirmação, odd vencida e congelada dependem do relógio, não de odd nova.
+    this.sweepTimer = setInterval(() => this.run(Date.now(), true), 1_000);
   }
 
   stop(): void {
@@ -73,8 +89,28 @@ export class ThreeWayEngine extends EventEmitter {
     this.evalScheduled = true;
     setImmediate(() => {
       this.evalScheduled = false;
-      this.evaluate();
+      this.run();
     });
+  }
+
+  /**
+   * Sure perdendo: maior perda (%) que algum painel aberto pediu; 0 = só lucro. Sem ninguém
+   * pedindo, as operações com perda nem são montadas.
+   */
+  setMaxLossPct(pct: number): void {
+    if ((this.opts.maxLossPct ?? 0) === pct) return;
+    this.opts.maxLossPct = pct;
+    this.fullPending = true;
+    this.scheduleEvaluate();
+  }
+
+  /** Casas fixadas em algum painel aberto: só elas ganham variantes de casa fixa. */
+  setPinnedBooks(books: Iterable<BookId>): void {
+    const next = new Set(books);
+    if (next.size === this.pinBooks.size && [...next].every((b) => this.pinBooks.has(b))) return;
+    this.pinBooks = next;
+    this.fullPending = true;
+    this.scheduleEvaluate();
   }
 
   /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
@@ -83,7 +119,21 @@ export class ThreeWayEngine extends EventEmitter {
   /** Grupos de mercados de 3 vias em 2+ casas (1X2 âncora ou `result3` derivado). */
   private groups(): ThreeWayGroup[] {
     const pairs = this.pairs();
-    if (this.groupsFor?.pairs !== pairs) this.groupsFor = { pairs, groups: this.buildThreeWayGroups(pairs) };
+    if (this.groupsFor?.pairs !== pairs) {
+      const groups = this.buildThreeWayGroups(pairs);
+      this.groupsFor = { pairs, groups };
+      this.byKey = new Map();
+      this.groupById = new Map();
+      for (const g of groups) {
+        this.groupById.set(g.id, g);
+        for (const m of g.members) {
+          const list = this.byKey.get(m.key);
+          if (list) list.push(g);
+          else this.byKey.set(m.key, [g]);
+        }
+      }
+      this.fullPending = true;
+    }
     return this.groupsFor.groups;
   }
 
@@ -103,120 +153,154 @@ export class ThreeWayEngine extends EventEmitter {
     }));
   }
 
+  /** Avalia todos os grupos agora. */
   evaluate(now = Date.now()): void {
+    this.fullPending = true;
+    this.run(now);
+  }
+
+  /**
+   * Avalia os grupos com odd nova; a varredura (`sweep`, 1x por segundo) também passa pelos que
+   * têm oportunidade aberta. A passada completa fica para pareamento novo, casa que voltou e
+   * mudança de limite de perda ou de casa fixa.
+   */
+  private run(now = Date.now(), sweep = false): void {
+    const all = this.groups();
     const alive = new Set<string>();
-    const groupIds = new Set<string>();
-
-    for (const g of this.groups()) {
-      const id = `3w:${g.id}`;
-      const keys = g.members.map((m) => m.key);
-      const allBooks = [...new Set(keys.map((k) => this.store.get(k)?.book).filter((b): b is BookId => !!b))];
-      /** Registra o id (e as variantes de casa fixa) para o motivo de fechamento. */
-      const track = (base: string) => {
-        for (const v of [base, ...allBooks.map((b) => `${base}@${b}`)]) {
-          groupIds.add(v);
-          this.groupKeys.set(v, keys);
+    let todo: Iterable<ThreeWayGroup>;
+    /** Grupos avaliados (só fecha oportunidade de grupo que passou pela conta); null = todos. */
+    let scope: Set<string> | null = null;
+    if (this.fullPending) {
+      this.fullPending = false;
+      todo = all;
+    } else {
+      const set = new Set<ThreeWayGroup>();
+      for (const k of this.dirty) for (const g of this.byKey.get(k) ?? []) set.add(g);
+      if (sweep) {
+        for (const opp of this.opps.values()) {
+          const g = this.groupById.get(opp.pairId);
+          if (g) set.add(g);
         }
-      };
-      track(id);
-      for (const o of OUTCOMES) track(`lay:${g.id}:${o}`);
-      const fresh: Array<{ q: Quote; flip: boolean }> = [];
-      const members: ThreeWayMember[] = [];
-      for (const m of g.members) {
-        const q = this.store.get(m.key);
-        if (!q || !this.store.isFresh(q, now)) continue;
-        fresh.push({ q, flip: m.flip });
-        const odds = orient(q, m.flip);
-        if (odds) members.push({ q, flip: m.flip, odds });
+      } else {
+        scope = new Set([...set].map((g) => g.id));
       }
-      if (fresh.length < 2) continue;
-      // Referência para nomes/horário: um membro na orientação do grupo.
-      const ref = (fresh.find((m) => !m.flip) ?? fresh[0]).q;
+      todo = set;
+    }
+    this.dirty.clear();
+    for (const g of todo) this.evaluateGroup(g, now, alive);
 
-      // 2 pernas: back do resultado em uma casa + lay ("Não") dele em outra (Polymarket, Golazo).
-      // O lay vem primeiro: com lay lucrativo no grupo, ele substitui o 3 vias (sem perna no empate).
-      let hasLay = false;
-      const books = [...new Set(fresh.map((m) => m.q.book))];
-      for (const o of OUTCOMES) {
-        const layId = `lay:${g.id}:${o}`;
-        type LayPick = { margin: number; back: Leg; lay: Leg; quotes: Quote[] };
-        let best: LayPick | undefined;
-        /** Melhor combinação que usa cada casa (casa fixa) */
-        const byBook = new Map<BookId, LayPick>();
-        for (const l of fresh) {
-          const lo = layOdds(l.q, o, l.flip);
-          if (!lo) continue;
-          const lay = this.layLeg(l.q, o, l.flip, lo, ref);
-          for (const b of fresh) {
-            if (b.q.book === l.q.book) continue;
-            const bo = backOdds(b.q, o, b.flip);
-            if (!bo) continue;
-            const back = this.leg({ q: b.q, flip: b.flip, odds: { home: bo, draw: bo, away: bo } }, o, effectiveOdds(b.q, bo, this.opts.commissionPct));
-            const margin = 1 / back.effectiveOdds + 1 / lay.effectiveOdds;
-            const pick = { margin, back, lay, quotes: [b.q, l.q] };
-            if (!best || margin < best.margin) best = pick;
+    for (const [id, opp] of this.opps) {
+      if (alive.has(id) || (scope && !scope.has(opp.pairId))) continue;
+      this.opps.delete(id);
+      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
+      this.emit('closed', id, this.closeReason(opp, now));
+    }
+    // Limpeza das recém-fechadas: 1x por segundo basta (percorrer a cada tick custava caro).
+    if (!scope) for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
+  }
+
+  private evaluateGroup(g: ThreeWayGroup, now: number, alive: Set<string>): void {
+    const id = `3w:${g.id}`;
+    const c = this.opts.commissionPct;
+    const accept = (pct: number) => acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct);
+    const fresh: Array<{ q: Quote; flip: boolean }> = [];
+    const members: ThreeWayMember[] = [];
+    for (const m of g.members) {
+      const q = this.store.get(m.key);
+      if (!q || !this.store.isFresh(q, now)) continue;
+      fresh.push({ q, flip: m.flip });
+      const odds = orient(q, m.flip);
+      if (odds) members.push({ q, flip: m.flip, odds });
+    }
+    if (fresh.length < 2) return;
+    // Referência para nomes/horário: um membro na orientação do grupo.
+    const ref = (fresh.find((m) => !m.flip) ?? fresh[0]).q;
+    const pins = this.pinBooks.size ? fresh.map((m) => m.q.book).filter((b) => this.pinBooks.has(b)) : [];
+
+    // 2 pernas: back do resultado em uma casa + lay ("Não") dele em outra (Polymarket, Golazo,
+    // dupla chance). O lay vem primeiro: com lay lucrativo no grupo, ele substitui o 3 vias.
+    let hasLay = false;
+    for (const o of OUTCOMES) {
+      const layId = `lay:${g.id}:${o}`;
+      // Só números no laço; as pernas (objetos, rótulos) saem só para a melhor e as de casa fixa.
+      type Pick = { margin: number; b: number; l: number; bo: number; lo: number };
+      let best: Pick | undefined;
+      const byBook = pins.length ? new Map<BookId, Pick>() : undefined;
+      for (let li = 0; li < fresh.length; li++) {
+        const l = fresh[li];
+        const lo = layOdds(l.q, o, l.flip);
+        if (!lo) continue;
+        const layInv = 1 / effectiveOdds(l.q, lo, c);
+        for (let bi = 0; bi < fresh.length; bi++) {
+          const b = fresh[bi];
+          if (b.q.book === l.q.book) continue;
+          const bo = backOdds(b.q, o, b.flip);
+          if (!bo) continue;
+          const margin = 1 / effectiveOdds(b.q, bo, c) + layInv;
+          const pick = { margin, b: bi, l: li, bo, lo };
+          if (!best || margin < best.margin) best = pick;
+          if (byBook) {
             for (const bk of [b.q.book, l.q.book]) {
+              if (!this.pinBooks.has(bk)) continue;
               const cur = byBook.get(bk);
               if (!cur || margin < cur.margin) byBook.set(bk, pick);
             }
           }
         }
-        if (!best) continue;
-        const pct = profitPct(best.margin);
-        const bestOk = acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct);
-        if (bestOk) {
-          alive.add(layId);
-          // Lay com perda não impede procurar as 3 pernas.
-          if (pct > 0) hasLay = true;
-          this.upsert(layId, g.id, g.score, ref, [best.back, best.lay], best.quotes, best.margin, pct, now);
-        }
-        // Casa fixa: só quando a melhor não usa a casa (senão seria a mesma operação).
-        for (const [bk, p] of byBook) {
-          if (bestOk && (best.back.book === bk || best.lay.book === bk)) continue;
-          const ppct = profitPct(p.margin);
-          if (!acceptPct(ppct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
-          const vid = `${layId}@${bk}`;
-          alive.add(vid);
-          this.upsert(vid, g.id, g.score, ref, [p.back, p.lay], p.quotes, p.margin, ppct, now, bk);
-        }
       }
-
-      // 3 pernas (com o empate), uma casa diferente para cada resultado: só sem lay lucrativo.
-      const picks = hasLay ? null : this.bestDistinct(members);
-      let shown = new Set<BookId>();
-      if (picks) {
-        const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
-        const pct = profitPct(margin);
-        if (acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) {
-          const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
-          alive.add(id);
-          this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
-          shown = new Set(picks.map((p) => p.m.q.book));
-        }
-        // Casa fixa: para cada casa fora da melhor, a melhor combinação que a usa.
-        for (const bk of books) {
-          if (shown.has(bk)) continue;
-          const pp = this.bestDistinct(members, bk);
-          if (!pp) continue;
-          const pm = pp.reduce((s, p) => s + 1 / p.eff, 0);
-          const ppct = profitPct(pm);
-          if (!acceptPct(ppct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
-          const vid = `${id}@${bk}`;
-          alive.add(vid);
-          const legs = pp.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
-          this.upsert(vid, g.id, g.score, ref, legs, pp.map((p) => p.m.q), pm, ppct, now, bk);
-        }
+      if (!best) continue;
+      const legsOf = (p: Pick): { legs: [Leg, Leg]; quotes: Quote[] } => {
+        const b = fresh[p.b];
+        const l = fresh[p.l];
+        const back = this.leg({ q: b.q, flip: b.flip, odds: { home: p.bo, draw: p.bo, away: p.bo } }, o, effectiveOdds(b.q, p.bo, c));
+        return { legs: [back, this.layLeg(l.q, o, l.flip, p.lo, ref)], quotes: [b.q, l.q] };
+      };
+      const pct = profitPct(best.margin);
+      const bestOk = accept(pct);
+      if (bestOk) {
+        alive.add(layId);
+        // Lay com perda não impede procurar as 3 pernas.
+        if (pct > 0) hasLay = true;
+        const { legs, quotes } = legsOf(best);
+        this.upsert(layId, g.id, g.score, ref, legs, quotes, best.margin, pct, now);
+      }
+      // Casa fixa: só quando a melhor não usa a casa (senão seria a mesma operação).
+      for (const [bk, p] of byBook ?? []) {
+        if (bestOk && (fresh[best.b].q.book === bk || fresh[best.l].q.book === bk)) continue;
+        const ppct = profitPct(p.margin);
+        if (!accept(ppct)) continue;
+        const vid = `${layId}@${bk}`;
+        alive.add(vid);
+        const { legs, quotes } = legsOf(p);
+        this.upsert(vid, g.id, g.score, ref, legs, quotes, p.margin, ppct, now, bk);
       }
     }
 
-    for (const [id, opp] of this.opps) {
-      if (alive.has(id)) continue;
-      this.opps.delete(id);
-      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
-      this.emit('closed', id, this.closeReason(id, groupIds, now));
+    // 3 pernas (com o empate), uma casa diferente para cada resultado: só sem lay lucrativo.
+    const picks = hasLay ? null : this.bestDistinct(members);
+    if (!picks) return;
+    let shown = new Set<BookId>();
+    const margin = picks.reduce((s, p) => s + 1 / p.eff, 0);
+    const pct = profitPct(margin);
+    if (accept(pct)) {
+      const legs = picks.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
+      alive.add(id);
+      this.upsert(id, g.id, g.score, ref, legs, picks.map((p) => p.m.q), margin, pct, now);
+      shown = new Set(picks.map((p) => p.m.q.book));
     }
-    for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
-    for (const id of this.groupKeys.keys()) if (!groupIds.has(id) && !this.opps.has(id)) this.groupKeys.delete(id);
+    // Casa fixa: para cada casa fixada fora da melhor, a melhor combinação que a usa.
+    for (const bk of pins) {
+      if (shown.has(bk)) continue;
+      const pp = this.bestDistinct(members, bk);
+      if (!pp) continue;
+      const pm = pp.reduce((s, p) => s + 1 / p.eff, 0);
+      const ppct = profitPct(pm);
+      if (!accept(ppct)) continue;
+      const vid = `${id}@${bk}`;
+      alive.add(vid);
+      const legs = pp.map(({ o, m, eff }) => this.leg(m, o, eff)) as [Leg, Leg, Leg];
+      this.upsert(vid, g.id, g.score, ref, legs, pp.map((p) => p.m.q), pm, ppct, now, bk);
+    }
   }
 
   /**
@@ -285,15 +369,16 @@ export class ThreeWayEngine extends EventEmitter {
     };
   }
 
-  private closeReason(id: string, groupIds: Set<string>, now: number): ClosedReason {
-    if (!groupIds.has(id)) return 'unmatched';
-    const keys = this.groupKeys.get(id) ?? [];
-    const fresh = keys.filter((k) => {
-      const q = this.store.get(k);
+  private closeReason(opp: Opportunity, now: number): ClosedReason {
+    const g = this.groupById.get(opp.pairId);
+    if (!g) return 'unmatched';
+    const fresh = g.members.filter((m) => {
+      const q = this.store.get(m.key);
       return q && this.store.isFresh(q, now) && orient(q, false);
     });
     return fresh.length < 2 ? 'stale' : 'odds_moved';
   }
+
 
   private upsert(
     id: string,
@@ -358,7 +443,7 @@ export class ThreeWayEngine extends EventEmitter {
           !lg.lay !== !legs[i].lay ||
           lg.side !== legs[i].side ||
           lg.odds !== legs[i].odds ||
-          lg.maxStake !== legs[i].maxStake ||
+          stakeMoved(lg.maxStake, legs[i].maxStake) ||
           !lg.frozenMs !== !legs[i].frozenMs,
       );
 

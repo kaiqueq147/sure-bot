@@ -78,7 +78,6 @@ export class ValueScanner extends EventEmitter {
   private readonly opening = new Map<string, { a: number; b: number; d?: number }>();
   private signature = '';
   private timer?: NodeJS.Timeout;
-  private scheduled = false;
   /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
   private groupsFor?: { pairs: readonly MatchPair[]; groups: EventGroup[] };
 
@@ -88,7 +87,6 @@ export class ValueScanner extends EventEmitter {
     private readonly opts: ValueOptions,
   ) {
     super();
-    store.on('update', () => this.schedule());
   }
 
   start(): void {
@@ -103,18 +101,10 @@ export class ValueScanner extends EventEmitter {
     return [...this.bets.values()].sort((a, b) => b.evPct - a.evPct);
   }
 
-  /**
-   * Ticks chegam em rajadas; no máximo uma varredura a cada 500ms. O painel recebe o EV no
-   * máximo uma vez por segundo, então varrer mais vezes só ocupava o event loop.
+  /*
+   * Uma varredura por segundo (o timer de `start`). O painel recebe o EV no máximo uma vez por
+   * segundo; varrer também a cada rajada de ticks (até 2x/s) só ocupava o event loop.
    */
-  private schedule(): void {
-    if (this.scheduled) return;
-    this.scheduled = true;
-    setTimeout(() => {
-      this.scheduled = false;
-      this.scan();
-    }, 500);
-  }
 
   /** `buildGroups` percorre todos os pares de todos os motores: refaz só quando a lista muda. */
   private groups(): EventGroup[] {

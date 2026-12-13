@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
-import { pickEncoding, startServer, wireJson } from '../src/server.js';
+import { parsePrefs, pickEncoding, startServer, wireJson } from '../src/server.js';
 import { JsonClient, retryAfterMs } from '../src/sources/http.js';
 
 test('pickEncoding: brotli antes de gzip, respeitando q=0', () => {
@@ -112,6 +112,98 @@ test('servidor: WebSocket comprimido e transmissões agrupadas (só o último es
     ]);
   } finally {
     ws.close();
+    await server.close();
+  }
+});
+
+test('parsePrefs: chaves curtas, valores curtos, booleanos viram 1/0', () => {
+  assert.deepEqual(parsePrefs(new URLSearchParams('v=2&loss=1.5&focus=stake&type=x&a-b=1')), { v: '2', loss: '1.5', focus: 'stake' });
+  assert.deepEqual(parsePrefs({ ev: true, pre: false, n: 3, obj: { x: 1 }, long: 'x'.repeat(600) }), { ev: '1', pre: '0', n: '3' });
+  assert.deepEqual(parsePrefs(null), {});
+});
+
+test('servidor: cada painel recebe a sua seleção e as preferências trocam na hora', async () => {
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  writeFileSync(path.join(pub, 'index.html'), '<!doctype html>');
+  let changes = 0;
+  const server = startServer({
+    port: 0,
+    host: '127.0.0.1',
+    publicDir: pub,
+    api: {},
+    snapshot: (c) => ({ type: 'snapshot', loss: c.prefs.loss ?? null }),
+    onPrefs: (c) => ({ type: 'ack', loss: c.prefs.loss }),
+    onClients: () => changes++,
+  });
+  await server.listening;
+  const open = async (query: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port()}/ws${query}`);
+    const got: Array<Record<string, unknown>> = [];
+    ws.on('message', (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.once('open', r));
+    return { ws, got };
+  };
+  const a = await open('?v=2&loss=2');
+  const b = await open('');
+  try {
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(a.got[0], { type: 'snapshot', loss: '2' });
+    assert.deepEqual(b.got[0], { type: 'snapshot', loss: null });
+    assert.equal(changes, 2, 'cada conexão recalcula a demanda');
+
+    // Mensagem com rota: só quem tem perda ligada recebe a operação com perda.
+    const loss = { type: 'opportunity', opportunity: { id: 'x', profitPct: -1 } };
+    server.broadcast(loss, 'opp:x', (c) => (Number(c.prefs.loss) > 0 ? loss : undefined));
+    server.broadcast({ type: 'taken', id: 'y' });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(a.got[1], { type: 'batch', items: [loss, { type: 'taken', id: 'y' }] });
+    assert.deepEqual(b.got[1], { type: 'taken', id: 'y' });
+
+    // Preferências novas substituem as antigas; a resposta vai só para quem mudou.
+    a.ws.send(JSON.stringify({ type: 'prefs', prefs: { v: '2', loss: '0' } }));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(a.got[2], { type: 'ack', loss: '0' });
+    assert.equal(b.got.length, 2);
+    assert.equal(changes, 3);
+  } finally {
+    a.ws.close();
+    b.ws.close();
+    await server.close();
+  }
+});
+
+test('servidor: HTML aponta CSS/JS com ?v= da versão e essas URLs ficam em cache longo', async () => {
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  writeFileSync(path.join(pub, 'index.html'), '<link rel="stylesheet" href="/s.css" /><script src="/app.js" type="module"></script><img src="/logo.png">');
+  writeFileSync(path.join(pub, 's.css'), 'body{color:red}');
+  writeFileSync(path.join(pub, 'app.js'), 'console.log(1)');
+  writeFileSync(path.join(pub, 'logo.png'), 'png');
+  const server = startServer({ port: 0, host: '127.0.0.1', publicDir: pub, api: {}, snapshot: () => ({}) });
+  await server.listening;
+  const base = `http://127.0.0.1:${server.port()}`;
+  try {
+    const page = await fetch(`${base}/`);
+    assert.equal(page.headers.get('cache-control'), 'no-cache');
+    const html = await page.text();
+    const js = /src="(\/app\.js\?v=[\w-]+)"/.exec(html)?.[1];
+    assert.ok(js, html);
+    assert.match(html, /href="\/s\.css\?v=[\w-]+"/);
+    assert.match(html, /src="\/logo\.png"/, 'imagem fica como está');
+    const versioned = await fetch(`${base}${js}`);
+    assert.equal(versioned.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+    assert.equal(await versioned.text(), 'console.log(1)');
+    // Sem versão (ou versão velha): sempre confere.
+    assert.equal((await fetch(`${base}/app.js`)).headers.get('cache-control'), 'no-cache');
+    assert.equal((await fetch(`${base}/app.js?v=velha`)).headers.get('cache-control'), 'no-cache');
+    assert.match((await fetch(`${base}/logo.png`)).headers.get('cache-control') ?? '', /max-age=3600/);
+
+    // JS mudou: o HTML passa a apontar a versão nova (mesmo sem o HTML mudar no disco).
+    await new Promise((r) => setTimeout(r, 20));
+    writeFileSync(path.join(pub, 'app.js'), 'console.log(2)');
+    const html2 = await (await fetch(`${base}/`)).text();
+    const js2 = /src="(\/app\.js\?v=[\w-]+)"/.exec(html2)?.[1];
+    assert.ok(js2 && js2 !== js, html2);
+  } finally {
     await server.close();
   }
 });

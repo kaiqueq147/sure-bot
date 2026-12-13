@@ -137,6 +137,12 @@ const state = {
   bookCaps: readCaps(),
   /** Pares marcados como "par errado" (vindos do servidor) */
   blocked: [],
+  /** Lista de EV pedida ao servidor (a aba EV já abriu nesta sessão) */
+  evSub: savedTab() === 'ev',
+  /** Lista de EV recebida; antes disso o número da aba vem de `evCounts` */
+  evReady: false,
+  /** Apostas de valor por modalidade, contadas pelo servidor com os filtros deste painel */
+  evCounts: {},
 };
 
 /** O que a tela mostra agora: arb | ev | hist. */
@@ -317,15 +323,55 @@ loadMe();
 let ws;
 let retry = 0;
 
+/**
+ * O que este painel mostra (perda, casa fixa, casas, EV): o servidor manda só isso. Sem perda e
+ * casa fixa ligadas, as milhares de operações com perda nem saem do servidor; a lista de EV só
+ * vem quando a aba EV abre (antes, só a contagem).
+ */
+function wirePrefs() {
+  return {
+    v: '2',
+    loss: String(lossLimit()),
+    focus: state.focusBook,
+    books: state.alertBooks ? [...state.alertBooks].join(',') || '-' : '*',
+    ev: state.evSub ? '1' : '0',
+    evMin: String(state.minEv),
+    evDiff: String(state.minDiff),
+    evBase: String(state.maxBaseOdds),
+    evTop: String(state.maxTopOdds),
+    evPre: state.onlyPrematch ? '1' : '0',
+    q: state.search.join(' '),
+  };
+}
+let sentPrefs = '';
+let prefsTimer;
+/** Manda as preferências quando mudam (agrupa as mudanças de ~250 ms, como digitar na busca). */
+function sendPrefs(delay = 250) {
+  clearTimeout(prefsTimer);
+  prefsTimer = setTimeout(() => {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const prefs = wirePrefs();
+    const sig = JSON.stringify(prefs);
+    if (sig === sentPrefs) return;
+    sentPrefs = sig;
+    quiet();
+    ws.send(JSON.stringify({ type: 'prefs', prefs }));
+  }, delay);
+}
+
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const prefs = wirePrefs();
+  sentPrefs = JSON.stringify(prefs);
+  ws = new WebSocket(`${proto}://${location.host}/ws?${new URLSearchParams(prefs)}`);
   setConn('warn', 'Conectando…');
 
   ws.onopen = () => {
     retry = 0;
     lastWatch = null;
     setConn('ok', 'Painel conectado');
+    // Algo mudou enquanto conectava: a URL levou as preferências antigas.
+    sendPrefs(0);
   };
   ws.onmessage = (ev) => handle(JSON.parse(ev.data));
   ws.onclose = () => {
@@ -358,12 +404,15 @@ function apply(msg) {
       msg.items.forEach(apply);
       break;
     case 'snapshot': {
+      quiet();
       const ids = new Set(msg.opportunities.map((o) => o.id));
       for (const [id, entry] of state.opps) if (!ids.has(id)) removeCard(id, entry);
       state.taken = new Set(msg.taken ?? []);
       renderBlocked(msg.blocked ?? []);
       msg.opportunities.forEach(upsert);
       renderEv(msg.ev ?? [], { silent: true });
+      state.evReady = !!msg.ev;
+      if (msg.evCounts) state.evCounts = msg.evCounts;
       renderSources(msg.sources, msg.pairs);
       renderHealth(msg.health);
       setPromos(msg.promos ?? []);
@@ -375,18 +424,30 @@ function apply(msg) {
       setPromos(msg.promos);
       break;
     case 'ev':
-      renderEv(msg.items);
+      // Lista inteira ao abrir a aba EV: o que já existia não alerta.
+      renderEv(msg.items, { silent: true });
+      state.evReady = true;
       break;
-    case 'ev-delta':
+    case 'ev-counts':
+      state.evCounts = msg.counts;
+      break;
+    case 'ev-delta': {
+      // Logo depois de mudar filtro, o que entra é o que o filtro novo revelou: sem alerta.
+      const silent = Date.now() < quietUntil;
       msg.remove.forEach(removeEv);
-      msg.upsert.forEach((bet) => upsertEv(bet));
+      msg.upsert.forEach((bet) => upsertEv(bet, { silent }));
       updateEmpty();
       break;
+    }
     case 'opportunity':
       upsert(msg.opportunity);
       break;
     case 'closed':
-      markClosed(msg.id, msg.reason);
+      // `hidden`: saiu do filtro deste painel (preferência mudou), não encerrou: some na hora.
+      if (msg.reason === 'hidden') {
+        const entry = state.opps.get(msg.id);
+        if (entry) removeCard(msg.id, entry);
+      } else markClosed(msg.id, msg.reason);
       break;
     case 'taken':
       markLocalTaken(msg.id);
@@ -399,6 +460,7 @@ function apply(msg) {
       break;
     case 'sources':
       if (msg.ages) state.ages = msg.ages;
+      if (msg.evCounts) state.evCounts = msg.evCounts;
       setFx(msg.fx);
       renderSources(msg.sources, msg.pairs);
       renderHealth(msg.health);
@@ -655,9 +717,9 @@ function upsert(opp) {
   let entry = state.opps.get(opp.id);
   const isNew = !entry;
   if (!entry) {
-    entry = { opp, el: createCard(opp.id), closed: false };
+    // O card (DOM) só nasce quando a operação entra na página visível (layoutFeeds).
+    entry = { opp, el: null, closed: false };
     state.opps.set(opp.id, entry);
-    $('#feed').append(entry.el);
   }
   const wasConfirmed = !isNew && entry.opp.status === 'confirmed';
   entry.opp = opp;
@@ -670,11 +732,19 @@ function upsert(opp) {
   scheduleSort();
   if (isNew) scheduleHistory();
 
-  if (opp.status === 'confirmed' && !wasConfirmed && passesFilter(opp) && oppAlertable(opp) && shouldAlert(opp.id)) alertUser(opp);
+  if (Date.now() >= quietUntil && opp.status === 'confirmed' && !wasConfirmed && passesFilter(opp) && oppAlertable(opp) && shouldAlert(opp.id)) alertUser(opp);
 }
 
 /** Uma oportunidade que pisca (some e volta) só alerta de novo depois de ALERT_REPEAT_MS. */
 const ALERT_REPEAT_MS = 10 * 60_000;
+/**
+ * Sem alertas logo depois de conectar ou de mudar filtros: chegam de uma vez as operações que já
+ * existiam (e, ligando perda ou casa fixa, as que o servidor passa a montar). Antes, abrir o
+ * painel disparava um alerta por operação do snapshot.
+ */
+const QUIET_MS = 5_000;
+let quietUntil = 0;
+const quiet = () => (quietUntil = Date.now() + QUIET_MS);
 const alertedAt = new Map();
 function shouldAlert(id) {
   const now = Date.now();
@@ -757,24 +827,35 @@ function scheduleSort() {
 /**
  * Ordena cada lista e renderiza só a "página" visível da aba atual: com os esportes são
  * milhares de oportunidades/EVs e renderizar todas a cada tick travaria o painel.
- * Cards fora da página (`beyond`) ficam escondidos e sujos até entrarem nela.
+ * O card (DOM) só é criado quando o item entra na página; fora dela (`beyond`) fica escondido
+ * e sujo até voltar. Antes, cada item recebido virava um card (centenas de milhares de nós).
  */
 function layoutFeeds() {
   const v = view();
   const lists = [
-    ['arb', state.opps, (e) => e.opp, (e) => renderCard(e, e.rendered ?? null)],
-    ['ev', state.ev, (e) => e.bet, (e) => renderEvCard(e, e.rendered ?? null)],
+    ['arb', state.opps, (e) => e.opp, (e) => renderCard(e, e.rendered ?? null), (e) => createCard(e.opp.id), '#feed'],
+    ['ev', state.ev, (e) => e.bet, (e) => renderEvCard(e, e.rendered ?? null), () => $('#ev-tpl').content.firstElementChild.cloneNode(true), '#ev-feed'],
   ];
-  for (const [kind, map, pick, render] of lists) {
-    const shown = [...map.values()]
-      .filter((e) => !e.el.hidden)
-      .map((e) => [e, sortValue(kind, pick(e))])
-      .sort((x, y) => y[1] - x[1]);
+  for (const [kind, map, pick, render, make, feedSel] of lists) {
+    const shown = [];
+    // Encerrada que nunca apareceu não ganha card (sumiria em 12s sem ninguém ver).
+    for (const e of map.values()) if (e.visible && (e.el || !e.closed)) shown.push([e, sortValue(kind, pick(e))]);
+    shown.sort((x, y) => y[1] - x[1]);
+    let feed;
     shown.forEach(([e], i) => {
-      e.el.style.order = String(i);
       const off = i >= state.limit[kind];
-      e.el.classList.toggle('beyond', off);
       e.beyond = off || kind !== v;
+      if (!e.el) {
+        if (e.beyond) return;
+        e.el = make(e);
+        e.order = undefined;
+        (feed ??= $(feedSel)).append(e.el);
+      }
+      if (e.order !== i) {
+        e.order = i;
+        e.el.style.order = String(i);
+      }
+      e.el.classList.toggle('beyond', off);
       if (!e.beyond && e.dirty) render(e);
     });
     const more = $(`#${kind}-more`);
@@ -794,8 +875,8 @@ function sendWatch() {
   if (ws?.readyState !== WebSocket.OPEN) return;
   const keys = new Set();
   const v = view();
-  if (v === 'arb') for (const e of state.opps.values()) if (!e.el.hidden && !e.beyond) for (const l of e.opp.legs) keys.add(l.key);
-  if (v === 'ev') for (const e of state.ev.values()) if (!e.el.hidden && !e.beyond) for (const b of e.bet.books) keys.add(b.key);
+  if (v === 'arb') for (const e of state.opps.values()) if (e.visible && !e.beyond) for (const l of e.opp.legs) keys.add(l.key);
+  if (v === 'ev') for (const e of state.ev.values()) if (e.visible && !e.beyond) for (const b of e.bet.books) keys.add(b.key);
   const list = [...keys].sort();
   const sig = list.join(',');
   if (sig === lastWatch) return;
@@ -877,12 +958,12 @@ function createCard(id) {
 function markLocalTaken(id) {
   state.taken.add(id);
   const entry = state.opps.get(id);
-  if (entry) renderTake(entry.el, id);
+  if (entry?.el) renderTake(entry.el, id);
 }
 
 function clearLocalTaken() {
   state.taken.clear();
-  for (const entry of state.opps.values()) renderTake(entry.el, entry.opp.id);
+  for (const entry of state.opps.values()) if (entry.el) renderTake(entry.el, entry.opp.id);
   if (state.tab === 'hist') loadReport();
 }
 
@@ -1144,7 +1225,7 @@ function markClosed(id, reason) {
 
 function removeCard(id, entry) {
   clearTimeout(entry.removeTimer);
-  entry.el.remove();
+  entry.el?.remove();
   state.opps.delete(id);
   scheduleSort();
   updateEmpty();
@@ -1165,7 +1246,7 @@ function renderEv(items, { silent = false } = {}) {
 function removeEv(id) {
   const entry = state.ev.get(id);
   if (!entry) return;
-  entry.el.remove();
+  entry.el?.remove();
   state.ev.delete(id);
   scheduleSort();
 }
@@ -1174,13 +1255,13 @@ function upsertEv(bet, { silent = false } = {}) {
   let entry = state.ev.get(bet.id);
   const isNew = !entry;
   if (!entry) {
-    entry = { bet, el: $('#ev-tpl').content.firstElementChild.cloneNode(true) };
+    // Como na arbitragem: o card só nasce quando entra na página visível.
+    entry = { bet, el: null };
     state.ev.set(bet.id, entry);
-    $('#ev-feed').append(entry.el);
   }
   entry.bet = bet;
   entry.dirty = true;
-  entry.el.hidden = !(inCategory(bet.game) && passesEvFilter(bet) && matchesSearch(bet));
+  applyEvFilter(entry);
   scheduleSort();
   if (isNew) scheduleHistory();
   if (isNew && !silent && passesEvFilter(bet) && alertOn(bet.books[0]?.book) && shouldAlert(bet.id)) alertEv(bet);
@@ -1324,7 +1405,18 @@ function renderEvCard(entry, prev) {
   link.href = best.url;
   $('span', link).textContent = `Abrir ${BOOK_LABEL[best.book]}`;
   $('.age-text', el).textContent = '';
-  el.hidden = !(inCategory(bet.game) && passesEvFilter(bet) && matchesSearch(bet));
+  applyEvFilter(entry);
+}
+
+/**
+ * Filtro guardado no item: `ok` = passa nos filtros (sem o chip de modalidade), `visible` = aparece
+ * na aba agora. Contadores e chips leem daqui em vez de refazer o filtro a cada quadro.
+ */
+function applyEvFilter(entry) {
+  const { bet } = entry;
+  entry.ok = passesEvFilter(bet, false) && matchesSearch(bet);
+  entry.visible = entry.ok && inCategory(bet.game) && (state.game === 'all' || bet.game === state.game);
+  if (entry.el) entry.el.hidden = !entry.visible;
 }
 
 function passesEvFilter(bet, matchGame = true) {
@@ -1368,6 +1460,9 @@ function setTab(tab) {
   }
   // Chip de modalidade da outra categoria não existe aqui.
   if (state.game !== 'all' && !inArbCategory(state.game)) state.game = 'all';
+  // Primeira vez na aba EV: pede a lista ao servidor (fica assinada até fechar a página).
+  const subscribe = v === 'ev' && !state.evSub;
+  if (subscribe) state.evSub = true;
   state.limit = { arb: PAGE, ev: PAGE };
   chipsSig = '';
   if (tab === 'hist') return void loadReport();
@@ -1376,6 +1471,7 @@ function setTab(tab) {
   clearTimeout(reportTimer);
   renderSortOptions();
   refreshAll();
+  if (subscribe) sendPrefs(0);
   scheduleHistory();
 }
 
@@ -1385,11 +1481,13 @@ let chipsSig = '';
 function renderChips() {
   const counts = {};
   if (view() === 'ev') {
-    for (const e of state.ev.values())
-      if (inCategory(e.bet.game) && passesEvFilter(e.bet, false) && matchesSearch(e.bet))
-        counts[e.bet.game] = (counts[e.bet.game] ?? 0) + 1;
+    if (state.evReady) {
+      for (const e of state.ev.values()) if (e.ok && inCategory(e.bet.game)) counts[e.bet.game] = (counts[e.bet.game] ?? 0) + 1;
+    } else {
+      for (const [g, n] of Object.entries(state.evCounts)) if (inCategory(g)) counts[g] = n;
+    }
   } else {
-    for (const e of state.opps.values()) if (!e.closed && inArbTab(e.opp) && inArbCategory(e.opp.game) && passesFilter(e.opp, false) && matchesSearch(e.opp))
+    for (const e of state.opps.values()) if (!e.closed && e.ok && inArbTab(e.opp) && inArbCategory(e.opp.game))
       counts[e.opp.game] = (counts[e.opp.game] ?? 0) + 1;
   }
   const sig = `${state.game}|${JSON.stringify(counts)}`;
@@ -1462,9 +1560,16 @@ function passesFilter(opp, matchGame = true) {
   );
 }
 
+/**
+ * Filtro guardado no item (o plano da banca é caro): `ok` = passa nos filtros, sem o chip de
+ * modalidade; `visible` = aparece na aba atual.
+ */
 function applyFilter(entry) {
-  entry.live = isLiveOpp(entry.opp);
-  entry.el.hidden = !(inArbTab(entry.opp) && inArbCategory(entry.opp.game) && passesFilter(entry.opp) && matchesSearch(entry.opp));
+  const { opp } = entry;
+  entry.live = isLiveOpp(opp);
+  entry.ok = passesFilter(opp, false) && matchesSearch(opp);
+  entry.visible = entry.ok && inArbTab(opp) && inArbCategory(opp.game) && (state.game === 'all' || opp.game === state.game);
+  if (entry.el) entry.el.hidden = !entry.visible;
 }
 
 /** Contadores e estados vazios: um por quadro (chegam dezenas de mensagens por segundo). */
@@ -1482,15 +1587,22 @@ function renderCounts() {
   const n = { arb: [0, 0], live: [0, 0], boost: [0, 0], ev: [0, 0] }; // [eSports, esportes]
   const now = Date.now();
   let arbShown = 0;
+  // Chip de modalidade vale só dentro da categoria escolhida (a outra conta tudo).
+  const gameOk = (g, inCat) => !inCat || state.game === 'all' || g === state.game;
   for (const e of state.opps.values()) {
-    if (!e.el.hidden) arbShown++;
-    if (e.closed || !passesFilter(e.opp, inArbCategory(e.opp.game)) || !matchesSearch(e.opp)) continue;
+    if (e.visible && (e.el || !e.closed)) arbShown++;
+    if (e.closed || !e.ok || !gameOk(e.opp.game, inArbCategory(e.opp.game))) continue;
     n[isBoostOpp(e.opp) ? 'boost' : isLiveOpp(e.opp, now) ? 'live' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
   }
   let evShown = 0;
-  for (const e of state.ev.values()) {
-    if (!e.el.hidden) evShown++;
-    if (passesEvFilter(e.bet, inCategory(e.bet.game)) && matchesSearch(e.bet)) n.ev[isSport(e.bet.game) ? 1 : 0]++;
+  if (state.evReady) {
+    for (const e of state.ev.values()) {
+      if (e.visible) evShown++;
+      if (e.ok && gameOk(e.bet.game, inCategory(e.bet.game))) n.ev[isSport(e.bet.game) ? 1 : 0]++;
+    }
+  } else {
+    // Lista de EV ainda não pedida/recebida: o servidor conta com os filtros deste painel.
+    for (const [g, c] of Object.entries(state.evCounts)) if (gameOk(g, inCategory(g))) n.ev[isSport(g) ? 1 : 0] += c;
   }
   $('#empty').hidden = arbShown > 0;
   $('#ev-empty').hidden = evShown > 0;
@@ -1523,7 +1635,7 @@ function renderCounts() {
     $('#filter-count').hidden = changed === 0;
     const empty = kind === 'arb' ? $('#empty') : $('#ev-empty');
     const filtered = changed > 0 || state.game !== 'all' || state.search.length > 0;
-    $('p', empty).textContent = filtered ? 'Nenhum resultado para os filtros atuais' :
+    $('p', empty).textContent = kind === 'ev' && !state.evReady ? 'Carregando apostas de valor…' : filtered ? 'Nenhum resultado para os filtros atuais' :
       state.tab === 'boost' ? 'Nenhum sure com aumentada no momento' : state.tab === 'live' ? 'Nenhuma arbitragem ao vivo no momento' : kind === 'arb' ? 'Nenhuma arbitragem no momento' : 'Nenhuma aposta de valor no momento';
     $('small', empty).hidden = filtered;
     $('.reset-filters', empty).hidden = !filtered;
@@ -1538,11 +1650,13 @@ function refreshAll() {
     entry.dirty = true;
   }
   for (const entry of state.ev.values()) {
-    entry.el.hidden = !(inCategory(entry.bet.game) && passesEvFilter(entry.bet) && matchesSearch(entry.bet));
+    applyEvFilter(entry);
     entry.dirty = true;
   }
   scheduleSort();
   updateEmpty();
+  // Filtro que o servidor também aplica (perda, casa fixa, casas, EV): avisa.
+  sendPrefs();
 }
 
 // ------------------------------------------------------------------ histórico de odds
@@ -1563,7 +1677,7 @@ async function refreshHistory() {
   historyTimer = setTimeout(refreshHistory, HISTORY_POLL_MS);
   if (document.hidden || state.tab === 'hist') return;
   const entries = view() === 'ev' ? [...state.ev.values()] : [...state.opps.values()];
-  const visible = entries.filter((e) => !e.el.hidden && !e.beyond && !e.dirty && e.el.querySelector('.card-detail').open);
+  const visible = entries.filter((e) => e.el && e.visible && !e.beyond && !e.dirty && e.el.querySelector('.card-detail').open);
   const keys = new Set();
   for (const e of visible) {
     for (const x of e.opp ? e.opp.legs : e.bet.books) if (x.key) keys.add(x.key);
@@ -1695,9 +1809,14 @@ function setFx(fx) {
   const rate = Number(fx?.usdBrl);
   if (!(rate > 1) || Math.abs(rate - state.usdBrl) < 0.0005) return;
   state.usdBrl = rate;
-  // Só os cards com perna em reais mudam.
-  for (const e of state.opps.values()) if (e.opp.legs.some((l) => BOOK_CURRENCY[l.book])) e.dirty = true;
+  // Só os cards com perna em reais mudam (o limite em R$ entra no filtro de lucro).
+  for (const e of state.opps.values()) {
+    if (!e.opp.legs.some((l) => BOOK_CURRENCY[l.book])) continue;
+    applyFilter(e);
+    e.dirty = true;
+  }
   scheduleSort();
+  updateEmpty();
 }
 
 // ------------------------------------------------------------------ promoções
@@ -2327,7 +2446,7 @@ function initControls() {
     if (document.hidden || state.tab === 'hist') return;
     const now = Date.now();
     // Só os cards na tela: fora da página ou de outra aba ficam como estão.
-    const onScreen = (e) => !e.el.hidden && !e.beyond && !e.dirty;
+    const onScreen = (e) => e.el && e.visible && !e.beyond && !e.dirty;
     // Jogo que começou agora passa de "Pré-jogo" para "Ao vivo".
     let started = false;
     for (const entry of state.opps.values()) {
@@ -2353,8 +2472,16 @@ function initControls() {
       if (expired) renderPromos();
     }
     // Aumentadas: a que venceu some na hora (o servidor confirma em seguida).
+    let expired = false;
     for (const entry of state.opps.values()) {
-      if (!entry.el.hidden && offerExpired(entry.opp.boost?.endsAt, now)) applyFilter(entry);
+      if (entry.ok && offerExpired(entry.opp.boost?.endsAt, now)) {
+        applyFilter(entry);
+        expired = true;
+      }
+    }
+    if (expired) {
+      updateEmpty();
+      scheduleSort();
     }
     for (const entry of state.ev.values()) {
       if (!onScreen(entry)) continue;

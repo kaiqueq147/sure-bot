@@ -94,6 +94,17 @@ export function splitStakes(bankroll: number, odds1: number, odds2: number) {
 }
 
 /**
+ * A liquidez da perna mudou o bastante para reenviar a operação aos painéis? O livro da
+ * Polymarket oscila alguns dólares várias vezes por segundo; abaixo de 10% ninguém percebe e era
+ * um terço de todas as atualizações transmitidas. A operação guardada no motor fica sempre exata.
+ */
+export function stakeMoved(a: number | undefined, b: number | undefined): boolean {
+  if (a === b) return false;
+  if (a == null || b == null) return true;
+  return Math.abs(a - b) > 0.1 * Math.max(Math.abs(a), Math.abs(b));
+}
+
+/**
  * Entra na lista? Lucro (> 0) a partir de `minProfitPct`, ou perda de até `maxLossPct` (sure
  * perdendo, opcional no painel). `maxLossPct` 0 = só lucro.
  */

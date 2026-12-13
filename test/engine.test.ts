@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
 import { ArbitrageEngine } from '../src/engine/ArbitrageEngine.js';
-import { acceptPct, applyCommission, arbMargin, episodeStart, polymarketTakerOdds, profitPct, splitStakes } from '../src/engine/math.js';
+import { acceptPct, applyCommission, arbMargin, episodeStart, polymarketTakerOdds, profitPct, splitStakes, stakeMoved } from '../src/engine/math.js';
 import type { Opportunity, Quote } from '../src/types.js';
 
 test('margem e lucro seguem a fórmula 1/o1 + 1/o2', () => {
@@ -183,4 +183,46 @@ test('motor lista sure perdendo dentro de maxLossPct e fecha fora dele', async (
   assert.equal(engine.list().length, 0);
   assert.ok(closed.length >= 1);
   engine.stop();
+});
+
+test('stakeMoved: liquidez só reenvia com mudança acima de 10% ou quando aparece/some', () => {
+  assert.equal(stakeMoved(1000, 1000), false);
+  assert.equal(stakeMoved(1000, 1050), false);
+  assert.equal(stakeMoved(1000, 1200), true);
+  assert.equal(stakeMoved(undefined, undefined), false);
+  assert.equal(stakeMoved(undefined, 5), true);
+  assert.equal(stakeMoved(5, undefined), true);
+});
+
+test('motor: odd nova reavalia só o próprio par; odd vencida sai na varredura', async () => {
+  const store = new OddsStore();
+  store.setTtl('thunderpick', 1_000);
+  const engine = new ArbitrageEngine(store, {
+    minProfitPct: 0, maxProfitPct: 50, confirmMs: 0, matchThreshold: 0.78, maxStartDiffMs: 6 * 3600_000,
+    commissionPct: { polymarket: 0, thunderpick: 0 },
+  });
+  // Varredura chamada à mão (sem o timer de 1s do start()).
+  const sweep = () => (engine as unknown as { run(sweep: boolean): void }).run(true);
+  const closed: string[] = [];
+  engine.on('closed', (id: string, reason: string) => closed.push(`${id.split('|')[0]}:${reason}`));
+  try {
+    store.upsert(quote({ key: 'polymarket:1', book: 'polymarket', teamA: 'Vitality', teamB: 'G2', oddsA: 2.5, oddsB: 1.6 }));
+    store.upsert(quote({ key: 'thunderpick:1', book: 'thunderpick', teamA: 'Vitality', teamB: 'G2', oddsA: 1.5, oddsB: 2.4 }));
+    store.upsert(quote({ key: 'polymarket:2', book: 'polymarket', teamA: 'Spirit', teamB: 'MOUZ', oddsA: 2.5, oddsB: 1.6 }));
+    store.upsert(quote({ key: 'thunderpick:2', book: 'thunderpick', teamA: 'Spirit', teamB: 'MOUZ', oddsA: 1.5, oddsB: 2.4 }));
+    await new Promise((r) => setTimeout(r, 700));
+    assert.equal(engine.list().length, 2);
+
+    // A odd da Thunderpick no par 2 venceu; o par 1 recebe odd nova: só ele é recalculado.
+    await new Promise((r) => setTimeout(r, 450));
+    store.patch('thunderpick:1', { oddsB: 2.45, updatedAt: Date.now() });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(closed, []);
+    // A varredura passa pelas abertas e fecha o par 2 como desatualizado.
+    sweep();
+    assert.deepEqual(closed, ['polymarket:2:stale']);
+    assert.equal(engine.list().length, 1);
+  } finally {
+    engine.stop();
+  }
 });

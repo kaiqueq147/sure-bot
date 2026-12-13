@@ -89,13 +89,24 @@ export class BoostEngine extends EventEmitter {
     this.rematch();
   }
 
+  /**
+   * Ticks de todas as casas chegam o tempo todo: no máximo uma avaliação a cada 250ms (aumentada
+   * é pré-jogo; reavaliar a cada tick só ocupava o event loop).
+   */
   private scheduleEvaluate(): void {
     if (this.evalScheduled) return;
     this.evalScheduled = true;
-    setImmediate(() => {
+    setTimeout(() => {
       this.evalScheduled = false;
       this.evaluate();
-    });
+    }, 250);
+  }
+
+  /** Sure perdendo: maior perda (%) que algum painel aberto pediu; 0 = só lucro. */
+  setMaxLossPct(pct: number): void {
+    if ((this.opts.maxLossPct ?? 0) === pct) return;
+    this.opts.maxLossPct = pct;
+    this.scheduleEvaluate();
   }
 
   /** Parear com milhares de jogos é caro: só quando entram/saem mercados ou ofertas. */

@@ -297,6 +297,10 @@ test('3 vias: casa fixa gera a melhor operação que usa a casa fora da melhor c
   store.upsert(quote({ key: 'thunderpick:3', book: 'thunderpick', teamA: 'Arsenal', teamB: 'Chelsea', oddsA: 2.8, oddsB: 2.4, oddsDraw: 3.1 }));
   await flush();
   three.evaluate();
+  // Sem painel com casa fixa, nenhuma variante é montada.
+  assert.equal(three.list().filter((o) => o.pinnedBook).length, 0);
+  three.setPinnedBooks(books);
+  three.evaluate();
   const list = three.list();
   const best = list.find((o) => !o.pinnedBook)!;
   assert.deepEqual(best.legs.map((l) => l.book), ['stake', 'cloudbet', 'duel']);

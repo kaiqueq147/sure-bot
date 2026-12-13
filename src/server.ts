@@ -23,6 +23,7 @@ const MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.json': 'application/json',
   '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json',
@@ -77,6 +78,25 @@ interface Asset {
   compressible: boolean;
   raw: Buffer;
   encoded: Map<Encoding, Promise<Buffer>>;
+  /** HTML: CSS/JS referenciados com `?v=` e a versão de cada um na hora da reescrita */
+  deps?: Array<{ file: string; etag: string }>;
+}
+
+/** CSS e JS do próprio site referenciados no HTML: ganham `?v=<versão>` e cache longo. */
+const VERSIONED_REF = /\b(href|src)="(\/[\w./-]+\.(?:css|js))"/g;
+/** Versão curta usada no `?v=` (prefixo do ETag). */
+const versionOf = (a: Asset) => a.etag.slice(1, 11);
+
+/**
+ * Cache no navegador: CSS/JS com `?v=` da versão atual nunca são reconferidos (a URL muda quando
+ * o arquivo muda); imagens e ícones valem 1h e depois se renovam em segundo plano; o resto (HTML)
+ * é sempre conferido pelo ETag. `private`: tudo passa pelo login, nada fica em cache compartilhado.
+ */
+function cacheControl(asset: Asset, url: URL): string {
+  const v = url.searchParams.get('v');
+  if (v && v === versionOf(asset)) return 'private, max-age=31536000, immutable';
+  if (asset.type.startsWith('image/')) return 'private, max-age=3600, stale-while-revalidate=86400';
+  return 'no-cache';
 }
 
 /** Responde com o corpo comprimido quando vale a pena e o cliente aceita. */
@@ -118,6 +138,30 @@ export interface ClientState {
   watch: Set<string> | null;
   /** Administrador (ou login desligado): recebe o estado das fontes e a saúde das casas */
   admin: boolean;
+  /**
+   * Preferências de exibição do painel (query string do `/ws` e mensagens `prefs`): o servidor
+   * manda a cada painel só o que ele mostra. Valores em texto; quem usa interpreta.
+   */
+  prefs: Record<string, string>;
+  /** Ids das oportunidades que este painel tem agora (para avisar quando saem do filtro dele) */
+  opps: Set<string>;
+  /** Listas sob demanda que o painel assina (ex.: `ev`, depois que a aba EV abre) */
+  subs: Set<string>;
+}
+
+/** Teto de preferências por cliente (chaves curtas e poucas). */
+const MAX_PREFS = 32;
+
+/** Preferências válidas: chave curta, valor texto/número/booleano curto (a lista de casas cabe). */
+export function parsePrefs(input: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  const entries = input instanceof URLSearchParams ? [...input] : input && typeof input === 'object' ? Object.entries(input) : [];
+  for (const [k, v] of entries.slice(0, MAX_PREFS)) {
+    if (!/^[a-zA-Z]{1,16}$/.test(k) || k === 'type') continue;
+    if (typeof v === 'boolean') out[k] = v ? '1' : '0';
+    else if ((typeof v === 'string' || typeof v === 'number') && String(v).length <= 512) out[k] = String(v);
+  }
+  return out;
 }
 
 /** Campos das mensagens do WebSocket que só administradores recebem (status das fontes). */
@@ -148,6 +192,9 @@ const MAX_WATCH_KEYS = 3_000;
  */
 const BATCH_MS = 200;
 
+/** Escolhe o que um painel recebe de uma mensagem transmitida (`undefined` = nada). */
+export type Route = (client: ClientState) => unknown;
+
 export interface ServerOptions {
   port: number;
   /** Interface de escuta. 0.0.0.0 para o processo aceitar tráfego de fora do container. */
@@ -157,8 +204,12 @@ export interface ServerOptions {
   api: Record<string, (params: URLSearchParams) => unknown>;
   /** `POST /api/<nome>` com corpo JSON */
   post?: Record<string, (body: unknown, params: URLSearchParams) => unknown>;
-  /** Mensagem enviada a cada cliente recém-conectado */
-  snapshot: () => unknown;
+  /** Mensagem enviada a cada cliente recém-conectado (já com as preferências dele) */
+  snapshot: (client: ClientState) => unknown;
+  /** O painel mudou as preferências: a resposta (se houver) vai só para ele */
+  onPrefs?: (client: ClientState) => unknown;
+  /** Painel conectou, saiu ou mudou as preferências (para recalcular o que os motores montam) */
+  onClients?: () => void;
   /** Login obrigatório (painel, API e WebSocket). Sem isso, tudo fica aberto (uso local). */
   auth?: AuthService;
 }
@@ -221,8 +272,8 @@ export function startServer(opts: ServerOptions) {
     } catch {
       return void res.writeHead(404).end('not found');
     }
-    // `no-cache` + ETag: o navegador sempre confere, mas só baixa de novo quando o arquivo mudou.
-    const headers: Record<string, string> = { 'content-type': asset.type, 'cache-control': 'no-cache', etag: asset.etag, vary: 'Accept-Encoding' };
+    // ETag sempre: mesmo sem cache longo, o navegador só baixa de novo quando o arquivo mudou.
+    const headers: Record<string, string> = { 'content-type': asset.type, 'cache-control': cacheControl(asset, url), etag: asset.etag, vary: 'Accept-Encoding' };
     const inm = req.headers['if-none-match'];
     if (inm && inm.split(',').some((t) => t.trim().replace(/^W\//, '') === asset.etag)) return void res.writeHead(304, headers).end();
     let body = asset.raw;
@@ -244,9 +295,11 @@ export function startServer(opts: ServerOptions) {
     const st = await stat(file);
     if (!st.isFile()) throw new Error('não é arquivo');
     const cached = assets.get(file);
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
-    const raw = await readFile(file);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && (await depsFresh(cached))) return cached;
+    let raw: Buffer = await readFile(file);
     const ext = path.extname(file);
+    let deps: Asset['deps'];
+    if (ext === '.html') ({ raw, deps } = await versionRefs(raw));
     const asset: Asset = {
       mtimeMs: st.mtimeMs,
       size: st.size,
@@ -255,9 +308,46 @@ export function startServer(opts: ServerOptions) {
       compressible: COMPRESSIBLE.has(ext) && raw.length >= COMPRESS_MIN_BYTES,
       raw,
       encoded: new Map(),
+      deps,
     };
     assets.set(file, asset);
     return asset;
+  }
+
+  /** O HTML guardado ainda aponta para as versões atuais do CSS/JS? */
+  async function depsFresh(asset: Asset): Promise<boolean> {
+    for (const d of asset.deps ?? []) {
+      try {
+        if ((await loadAsset(d.file)).etag !== d.etag) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Troca `/app.js` por `/app.js?v=<versão>` no HTML: o navegador guarda o arquivo de vez e, nas
+   * visitas seguintes, só o HTML é conferido (antes eram uma ida e volta por arquivo).
+   */
+  async function versionRefs(raw: Buffer): Promise<{ raw: Buffer; deps: NonNullable<Asset['deps']> }> {
+    const html = raw.toString('utf8');
+    const deps: NonNullable<Asset['deps']> = [];
+    const refs = new Map<string, string>();
+    for (const [, , ref] of html.matchAll(VERSIONED_REF)) {
+      if (refs.has(ref)) continue;
+      const file = path.resolve(root, '.' + ref);
+      if (!file.startsWith(root + path.sep)) continue;
+      try {
+        const dep = await loadAsset(file);
+        refs.set(ref, `${ref}?v=${versionOf(dep)}`);
+        deps.push({ file, etag: dep.etag });
+      } catch {
+        // arquivo não existe: a referência fica como está
+      }
+    }
+    const out = html.replace(VERSIONED_REF, (all, attr: string, ref: string) => (refs.has(ref) ? `${attr}="${refs.get(ref)}"` : all));
+    return { raw: Buffer.from(out), deps };
   }
 
   const wss = new WebSocketServer({
@@ -285,21 +375,36 @@ export function startServer(opts: ServerOptions) {
   wss.on('connection', (ws, req) => {
     alive.add(ws);
     const admin = opts.auth ? opts.auth.userOf(req)?.role === 'admin' : true;
-    clients.set(ws, { watch: null, admin });
+    const prefs = parsePrefs(new URL(req.url ?? '/', 'http://localhost').searchParams);
+    const client: ClientState = { watch: null, admin, prefs, opps: new Set(), subs: new Set() };
+    clients.set(ws, client);
     ws.on('pong', () => alive.add(ws));
-    ws.on('close', () => clients.delete(ws));
+    ws.on('close', () => {
+      clients.delete(ws);
+      opts.onClients?.();
+    });
     ws.on('message', (raw) => {
+      let msg: { type?: string; keys?: unknown; prefs?: unknown };
       try {
-        const msg = JSON.parse(String(raw)) as { type?: string; keys?: unknown };
-        if (msg.type === 'watch' && Array.isArray(msg.keys)) {
-          const keys = msg.keys.filter((k): k is string => typeof k === 'string').slice(0, MAX_WATCH_KEYS);
-          clients.get(ws)!.watch = new Set(keys);
-        }
+        msg = JSON.parse(String(raw));
       } catch {
-        // mensagem malformada: ignora
+        return; // mensagem malformada: ignora
+      }
+      if (msg.type === 'watch' && Array.isArray(msg.keys)) {
+        const keys = msg.keys.filter((k): k is string => typeof k === 'string').slice(0, MAX_WATCH_KEYS);
+        client.watch = new Set(keys);
+      } else if (msg.type === 'prefs') {
+        // O painel manda sempre o conjunto completo: substitui (chave ausente = valor padrão).
+        client.prefs = parsePrefs(msg.prefs);
+        // O que está na fila sai antes, já filtrado pelas preferências novas; a resposta vem depois.
+        flush();
+        const reply = opts.onPrefs?.(client);
+        if (reply !== undefined && ws.readyState === WebSocket.OPEN) ws.send(wireJson(forClient(reply, client.admin)));
+        opts.onClients?.();
       }
     });
-    ws.send(wireJson(forClient(opts.snapshot(), admin)));
+    ws.send(wireJson(forClient(opts.snapshot(client), admin)));
+    opts.onClients?.();
   });
 
   // Derruba clientes que não respondem ao ping (aba fechada sem FIN, rede caiu etc.).
@@ -358,19 +463,40 @@ export function startServer(opts: ServerOptions) {
   const listening = new Promise<void>((r) => http.once('listening', () => r()));
 
   // Fila de transmissão: uma mensagem por janela de `BATCH_MS`.
-  let pending: Array<{ msg: unknown }> = [];
-  const pendingByKey = new Map<string, { msg: unknown }>();
+  /** `dead`: substituída por uma mais nova de mesma chave. Com `route`, `msg` não é enviada. */
+  type Pending = { msg: unknown; route?: Route; dead?: boolean };
+  let pending: Pending[] = [];
+  const pendingByKey = new Map<string, Pending>();
   let flushTimer: NodeJS.Timeout | undefined;
   function flush(): void {
     clearTimeout(flushTimer);
     flushTimer = undefined;
-    const items = pending.flatMap((p) => (p.msg === undefined ? [] : [p.msg]));
+    const items = pending.filter((p) => !p.dead);
     pending = [];
     pendingByKey.clear();
     if (!items.length) return;
-    // Um JSON só para todos os clientes (mensagens transmitidas não têm campos de administrador).
-    const data = wireJson(items.length === 1 ? items[0] : { type: 'batch', items });
-    for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) ws.send(data);
+    if (!items.some((p) => p.route)) {
+      // Um JSON só para todos os clientes (mensagens transmitidas não têm campos de administrador).
+      const data = wireJson(items.length === 1 ? items[0].msg : { type: 'batch', items: items.map((p) => p.msg) });
+      for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) ws.send(data);
+      return;
+    }
+    // Com rota, cada painel recebe a sua seleção; cada mensagem é serializada uma vez só.
+    const json = new Map<unknown, string>();
+    const enc = (m: unknown) => {
+      let s = json.get(m);
+      if (s === undefined) json.set(m, (s = wireJson(m)));
+      return s;
+    };
+    for (const [ws, client] of clients) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const parts: string[] = [];
+      for (const p of items) {
+        const m = p.route ? p.route(client) : p.msg;
+        if (m !== undefined) parts.push(enc(m));
+      }
+      if (parts.length) ws.send(parts.length === 1 ? parts[0] : `{"type":"batch","items":[${parts.join(',')}]}`);
+    }
   }
 
   return {
@@ -387,15 +513,20 @@ export function startServer(opts: ServerOptions) {
      * Enfileira para todos os painéis; sai junto com as outras na próxima janela (`BATCH_MS`).
      * Com `key`, substitui a mensagem pendente de mesma chave, porque só o último estado importa:
      * a mesma oportunidade atualizada 5 vezes na janela vira uma atualização só.
+     * Com `route`, cada painel recebe o que ela devolver para ele (`undefined` = nada), na hora do envio.
      */
-    broadcast(msg: unknown, key?: string) {
+    broadcast(msg: unknown, key?: string, route?: Route) {
       if (!wss.clients.size) return;
       const prev = key ? pendingByKey.get(key) : undefined;
-      if (prev) prev.msg = undefined;
-      const item = { msg };
+      if (prev) prev.dead = true;
+      const item: Pending = { msg, route };
       pending.push(item);
       if (key) pendingByKey.set(key, item);
       flushTimer ??= setTimeout(flush, BATCH_MS);
+    },
+    /** Percorre os painéis conectados. */
+    eachClient(fn: (client: ClientState) => void) {
+      for (const c of clients.values()) fn(c);
     },
     /** Mensagem montada por cliente (ex.: idades só das chaves que ele está vendo). */
     broadcastEach(build: (client: ClientState) => unknown) {

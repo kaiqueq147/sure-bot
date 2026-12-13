@@ -16,7 +16,8 @@ import { pairKey, setPairBlocklist, type MatchPair } from './matching/matcher.js
 import { PairJudge } from './matching/pairJudge.js';
 import { LlmClient } from './core/llm.js';
 import { isAnchor } from './engine/ArbitrageEngine.js';
-import { startServer } from './server.js';
+import { startServer, type ClientState } from './server.js';
+import { evCounts, evDeltaFor, evFilter, isLegacy, lossOf, wantsOpp } from './panel.js';
 import { AuthService } from './auth/AuthService.js';
 import { BetbySource } from './sources/betby.js';
 import { CloudbetSource } from './sources/cloudbet.js';
@@ -150,13 +151,14 @@ const commissionPct: Record<BookId, number> = {
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.
+// Perda começa em 0: os motores só calculam sure perdendo quando um painel pede (updateDemand).
 const engines: ArbitrageEngine[] = [];
 for (let i = 0; i < books.length; i++) {
   for (let j = i + 1; j < books.length; j++) {
     engines.push(
       new ArbitrageEngine(
         store,
-        { ...config.engine, commissionPct },
+        { ...config.engine, maxLossPct: 0, commissionPct },
         books[i],
         books[j],
       ),
@@ -167,17 +169,30 @@ for (let i = 0; i < books.length; i++) {
 /**
  * Pares de todos os motores numa lista só. Só muda quando algum motor repareia: o mesmo array é
  * devolvido até lá, e ValueScanner/ThreeWayEngine reaproveitam os grupos que montaram dele.
+ * Com ~120 motores, algum repareia várias vezes por segundo, e cada lista nova fazia EV e 1X2
+ * remontarem todos os grupos (e o 1X2 recalcular tudo): a lista nova vale no máximo a cada 2s.
  */
+const PAIRS_MIN_GAP_MS = 2_000;
 let pairsCache: readonly MatchPair[] | undefined;
-for (const e of engines) e.on('pairs', () => (pairsCache = undefined));
-const allPairs = (): readonly MatchPair[] => (pairsCache ??= engines.flatMap((e) => e.matchedPairs()));
+let pairsStale = false;
+let pairsBuiltAt = 0;
+for (const e of engines) e.on('pairs', () => (pairsStale = true));
+const allPairs = (): readonly MatchPair[] => {
+  const now = Date.now();
+  if (!pairsCache || (pairsStale && now - pairsBuiltAt >= PAIRS_MIN_GAP_MS)) {
+    pairsCache = engines.flatMap((e) => e.matchedPairs());
+    pairsStale = false;
+    pairsBuiltAt = now;
+  }
+  return pairsCache;
+};
 
 // Toda operação usa casas diferentes em cada perna: a arbitragem dentro da própria Polymarket
 // (PolymarketSelfArb, SIM + NÃO do mesmo mercado) fica desligada.
 // 1X2 do futebol: melhor casa/empate/fora entre todas as casas pareadas (3 pernas).
 const threeWay = new ThreeWayEngine(store, allPairs, {
   minProfitPct: config.engine.minProfitPct,
-  maxLossPct: config.engine.maxLossPct,
+  maxLossPct: 0,
   maxProfitPct: config.engine.maxProfitPct,
   confirmMs: config.engine.confirmMs,
   frozenMs: config.engine.frozenMs,
@@ -229,7 +244,7 @@ const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.
 if (boostEnabled) {
   const boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
-    maxLossPct: config.engine.maxLossPct,
+    maxLossPct: 0,
     confirmMs: config.engine.confirmMs,
     commissionPct,
     match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
@@ -337,10 +352,17 @@ const withAges = (opp: Opportunity): Opportunity => ({
   }) as Opportunity['legs'],
 });
 
+/** Score de cada par (chave → score), refeito só quando a lista de pares muda. */
+let scoreCache: { pairs: readonly MatchPair[]; scores: Map<string, number> } | undefined;
+const pairScores = (): Map<string, number> => {
+  const pairs = allPairs();
+  if (scoreCache?.pairs !== pairs) scoreCache = { pairs, scores: new Map(pairs.map((p) => [pairKey(p.leftKey, p.rightKey), p.score])) };
+  return scoreCache.scores;
+};
+
 /** Cada linha de EV ganha o evento da casa e o score do pareamento direto com a melhor odd. */
 const withPairing = (bets: ValueBet[]): ValueBet[] => {
-  const scores = new Map<string, number>();
-  for (const p of allPairs()) scores.set(pairKey(p.leftKey, p.rightKey), p.score);
+  const scores = pairScores();
   return bets.map((bet) => {
     const best = bet.books[0];
     return {
@@ -371,11 +393,46 @@ const refreshHotEvents = () => {
   }, 500);
 };
 
-const opportunities = (): Opportunity[] =>
+/** Oportunidades abertas (de todos os motores), da maior para a menor; `keep` filtra antes de montar. */
+const opportunities = (keep?: (opp: Opportunity) => boolean): Opportunity[] =>
   arbSources
     .flatMap((e) => e.list())
+    .filter((o) => !keep || keep(o))
     .sort((a, b) => b.profitPct - a.profitPct)
     .map(withAges);
+
+// ------------------------------------------------------------------ o que cada painel recebe
+
+/** Painel antigo (aba aberta antes do deploy, sem `v`): recebe tudo, como antes, até recarregar. */
+const legacy = (c: ClientState) => isLegacy(c.prefs);
+const lossCap = () => config.engine.maxLossPct;
+const wants = (c: ClientState, opp: Opportunity) => wantsOpp(c.prefs, opp, lossCap());
+
+/**
+ * Vai para o painel agora? Ele mostra a operação e ela já foi confirmada: a pendente (validando
+ * a odd por ~1,5s) o painel nem exibe, e boa parte some antes de confirmar. Se o painel já a tem,
+ * segue recebendo as mudanças (inclusive voltar a validar).
+ */
+const sendTo = (c: ClientState, opp: Opportunity) => wants(c, opp) && (legacy(c) || opp.status === 'confirmed' || c.opps.has(opp.id));
+
+/** Lista de EV: só vai para quem pediu (aba EV aberta); os outros recebem as contagens. */
+const evWanted = (c: ClientState) => legacy(c) || c.prefs.ev === '1';
+/** Ids de EV que cada painel tem (só as apostas que passam nos filtros dele). */
+const evHave = new WeakMap<ClientState, Set<string>>();
+/** Lista de EV do painel: só o que passa nos filtros dele (com o filtro padrão, ~15% da lista). */
+function evListFor(c: ClientState): ValueBet[] {
+  const items = evItemsNow().filter(evFilter(c.prefs));
+  evHave.set(c, new Set(items.map((b) => b.id)));
+  return items;
+}
+/** Contagens do painel; painéis com os mesmos filtros dividem a conta dentro de um ciclo. */
+const evCountsCached = (cache: Map<string, Record<string, number>>, c: ClientState) => {
+  const p = c.prefs;
+  const sig = `${p.v}|${p.evMin}|${p.evDiff}|${p.evBase}|${p.evTop}|${p.evPre}|${p.q}`;
+  let counts = cache.get(sig);
+  if (!counts) cache.set(sig, (counts = evCounts(p, valueScanner.list())));
+  return counts;
+};
 /**
  * Idade das odds: chave do quote → [visto em, preço mudou em]. Com `keys` (as chaves que o
  * painel tem na tela) só essas; sem, todas as pernas abertas e linhas de EV. Com os esportes
@@ -416,8 +473,8 @@ const systemInfo = () => {
     memoryMb: { rss: Math.round(mem.rss / 1048576), heap: Math.round(mem.heapUsed / 1048576) },
     clients: server.clientCount(),
     quotes: store.all().length,
-    opportunities: opportunities().length,
-    ev: evList().length,
+    opportunities: arbSources.reduce((n, e) => n + e.list().length, 0),
+    ev: valueScanner.list().length,
     promos: promos().length,
     persistence: !!db,
     sources: sourceStatus(),
@@ -434,22 +491,69 @@ const server = startServer({
   host: config.host,
   auth,
   publicDir: path.join(rootDir, 'public'),
-  snapshot: () => ({
-    type: 'snapshot',
-    opportunities: opportunities(),
-    ev: evList(),
-    sources: sourceStatus(),
-    health: health.list(),
-    pairs: pairCount(),
-    persistence: !!db,
-    blocked: [...blocked.values()],
-    taken: db?.takenIds() ?? [],
-    promos: promos(),
-    fx: fx.get(),
-    maxLossPct: config.engine.maxLossPct,
-  }),
+  // Cada painel recebe só o que mostra: sem perda/casa fixa ligadas, as milhares de operações com
+  // perda e variantes de casa fixa ficam no servidor; a lista de EV só vai quando a aba EV abre.
+  snapshot: (c) => {
+    const opps = opportunities((o) => sendTo(c, o));
+    c.opps = new Set(opps.map((o) => o.id));
+    const ev = evWanted(c);
+    if (ev) c.subs.add('ev');
+    return {
+      type: 'snapshot',
+      opportunities: opps,
+      ...(ev ? { ev: evListFor(c) } : { evCounts: evCounts(c.prefs, valueScanner.list()) }),
+      sources: sourceStatus(),
+      health: health.list(),
+      pairs: pairCount(),
+      persistence: !!db,
+      blocked: [...blocked.values()],
+      taken: db?.takenIds() ?? [],
+      promos: promos(),
+      fx: fx.get(),
+      maxLossPct: config.engine.maxLossPct,
+    };
+  },
+  // Preferências mudaram: só a diferença (o que entrou no filtro e o que saiu dele).
+  onPrefs: (c) => {
+    const items: unknown[] = [];
+    const next = new Set<string>();
+    for (const e of arbSources) {
+      for (const opp of e.list()) {
+        if (!sendTo(c, opp)) continue;
+        next.add(opp.id);
+        if (!c.opps.has(opp.id)) items.push({ type: 'opportunity', opportunity: withAges(opp) });
+      }
+    }
+    for (const id of c.opps) if (!next.has(id)) items.push({ type: 'closed', id, reason: 'hidden' });
+    c.opps = next;
+    if (evWanted(c)) {
+      if (!c.subs.has('ev')) {
+        c.subs.add('ev');
+        items.push({ type: 'ev', items: evListFor(c) });
+      } else if (!legacy(c)) {
+        // Filtros da aba EV mudaram: entram as que passam agora, saem as que deixaram de passar.
+        const have = evHave.get(c) ?? new Set<string>();
+        const pass = evFilter(c.prefs);
+        const upsert: ValueBet[] = [];
+        const now = new Set<string>();
+        for (const bet of evItemsNow()) {
+          if (!pass(bet)) continue;
+          now.add(bet.id);
+          if (!have.has(bet.id)) upsert.push(bet);
+        }
+        const remove = [...have].filter((id) => !now.has(id));
+        evHave.set(c, now);
+        if (upsert.length || remove.length) items.push({ type: 'ev-delta', upsert, remove });
+      }
+    } else {
+      c.subs.delete('ev');
+      items.push({ type: 'ev-counts', counts: evCounts(c.prefs, valueScanner.list()) });
+    }
+    return items.length ? { type: 'batch', items } : undefined;
+  },
+  onClients: () => updateDemand(),
   api: {
-    opportunities,
+    opportunities: () => opportunities(),
     ev: evList,
     pairs: () => engines.flatMap((e) => e.listPairs()),
     quotes: () => store.all(),
@@ -515,7 +619,16 @@ const logged = new Map<string, { maxProfit: number; at: number }>();
 const inProfit = new Set<string>();
 for (const engine of arbSources) {
   engine.on('opportunity', (opp: Opportunity) => {
-    server.broadcast({ type: 'opportunity', opportunity: withAges(opp) }, `opp:${opp.id}`);
+    // Vai só para os painéis que mostram a operação; a mensagem é montada uma vez, no envio.
+    let msg: unknown;
+    server.broadcast(opp, `opp:${opp.id}`, (c) => {
+      if (sendTo(c, opp)) {
+        c.opps.add(opp.id);
+        return (msg ??= { type: 'opportunity', opportunity: withAges(opp) });
+      }
+      // Saiu do filtro do painel (ex.: virou perda além do limite dele): para ele, encerrou.
+      return !wants(c, opp) && c.opps.delete(opp.id) ? { type: 'closed', id: opp.id, reason: 'odds_moved' } : undefined;
+    });
     refreshHotEvents();
     // Variante de casa fixa repete um mercado já registrado: fica fora do histórico e do log.
     if (opp.pinnedBook) return;
@@ -542,7 +655,8 @@ for (const engine of arbSources) {
     log.info(`ARB +${opp.profitPct.toFixed(2)}% ${opp.eventName}${market} | ${legs}`);
   });
   engine.on('closed', (id: string, reason: string) => {
-    server.broadcast({ type: 'closed', id, reason }, `opp:${id}`);
+    const msg = { type: 'closed', id, reason };
+    server.broadcast(msg, `opp:${id}`, (c) => (c.opps.delete(id) ? msg : undefined));
     refreshHotEvents();
     inProfit.delete(id);
     db?.closeDetected(id, reason);
@@ -553,6 +667,48 @@ setInterval(() => {
   const min = Date.now() - LOG_FORGET_MS;
   for (const [id, l] of logged) if (l.at < min) logged.delete(id);
 }, 60_000);
+
+/**
+ * Os motores só montam o que algum painel aberto mostra: perda até o maior limite pedido e
+ * variantes de casa fixa só das casas fixadas. Eram ~2 mil operações (quase todas com perda)
+ * recalculadas e transmitidas o tempo todo sem ninguém olhando. Pedido maior vale na hora;
+ * menor espera alguns minutos (recarregar a página ou religar o filtro não refaz tudo).
+ */
+const DEMAND_DROP_MS = 5 * 60_000;
+let demand = { loss: 0, pins: new Set<BookId>() };
+let demandTimer: NodeJS.Timeout | undefined;
+function wantedDemand() {
+  let loss = 0;
+  const pins = new Set<BookId>();
+  server.eachClient((c) => {
+    loss = Math.max(loss, lossOf(c.prefs, lossCap()));
+    const focus = c.prefs.focus as BookId | undefined;
+    if (!legacy(c) && focus && books.includes(focus)) pins.add(focus);
+  });
+  return { loss, pins };
+}
+function applyDemand(loss: number, pins: Set<BookId>): void {
+  if (loss !== demand.loss || pins.size !== demand.pins.size || [...pins].some((b) => !demand.pins.has(b)))
+    log.info(`motores: perda até ${loss}% · casa fixa: ${[...pins].join(', ') || 'nenhuma'}`);
+  demand = { loss, pins };
+  for (const e of arbSources) e.setMaxLossPct(loss);
+  threeWay.setPinnedBooks(pins);
+}
+function updateDemand(): void {
+  const want = wantedDemand();
+  const loss = Math.max(demand.loss, want.loss);
+  const pins = new Set([...demand.pins, ...want.pins]);
+  applyDemand(loss, pins);
+  clearTimeout(demandTimer);
+  demandTimer = undefined;
+  if (want.loss < loss || want.pins.size < pins.size) {
+    demandTimer = setTimeout(() => {
+      const now = wantedDemand();
+      applyDemand(now.loss, now.pins);
+    }, DEMAND_DROP_MS);
+    demandTimer.unref();
+  }
+}
 
 history.start();
 db?.start();
@@ -565,13 +721,15 @@ health.start();
  * (o painel conta os segundos parados sozinho).
  */
 const evSent = new Map<string, string>();
-const evSignature = (bet: ValueBet) =>
-  JSON.stringify(bet, (k, v) => {
-    if (k === 'updatedAt') return undefined;
-    if (k === 'frozenMs') return v === undefined ? undefined : true;
-    if (k === 'warnings') return (v as string[]).map((w) => w.replace(/há \d+s/, 'há'));
-    return v;
-  });
+// Sem replacer: com uma função chamada a cada campo, eram ~6 MB de JSON por segundo em JS puro.
+const evSignature = (bet: ValueBet) => {
+  const { updatedAt: _at, warnings, books, ...rest } = bet;
+  return JSON.stringify([
+    rest,
+    warnings.map((w) => w.replace(/há \d+s/, 'há')),
+    books.map(({ updatedAt: _bookAt, frozenMs, ...b }) => [b, frozenMs !== undefined]),
+  ]);
+};
 /**
  * O scanner pode mudar várias vezes por segundo: o painel recebe no máximo um delta por
  * `EV_PUSH_MS`, calculado sobre a lista mais recente (as mudanças intermediárias se fundem).
@@ -583,11 +741,33 @@ valueScanner.on('changed', (raw: ValueBet[]) => {
   evLatest = raw;
   evTimer ??= setTimeout(pushEv, EV_PUSH_MS);
 });
+/**
+ * Lista de EV que os painéis inscritos têm (a base dos deltas). Sem inscritos o delta nem é
+ * calculado; quem se inscreve depois recebe a lista atual e a base recomeça dela.
+ */
+let evItems: ValueBet[] | undefined;
+function evItemsNow(): ValueBet[] {
+  if (!evItems) {
+    evItems = withPairing(valueScanner.list());
+    evSent.clear();
+    for (const bet of evItems) evSent.set(bet.id, evSignature(bet));
+  }
+  return evItems;
+}
+function evSubscribed(): boolean {
+  let any = false;
+  server.eachClient((c) => (any ||= c.subs.has('ev')));
+  return any;
+}
 function pushEv(): void {
   evTimer = undefined;
   const raw = evLatest;
   evLatest = undefined;
   if (!raw) return;
+  if (!evSubscribed()) {
+    evItems = undefined;
+    return;
+  }
   const items = withPairing(raw);
   const upsert: ValueBet[] = [];
   const ids = new Set<string>();
@@ -600,7 +780,20 @@ function pushEv(): void {
   }
   const remove = [...evSent.keys()].filter((id) => !ids.has(id));
   for (const id of remove) evSent.delete(id);
-  if (upsert.length || remove.length) server.broadcast({ type: 'ev-delta', upsert, remove });
+  evItems = items;
+  if (upsert.length || remove.length) {
+    const msg = { type: 'ev-delta', upsert, remove };
+    // Cada painel recebe só as apostas que passam nos filtros dele (e a saída das que deixaram de passar).
+    server.broadcast(msg, undefined, (c) => {
+      if (!c.subs.has('ev')) return undefined;
+      if (legacy(c)) return msg;
+      let have = evHave.get(c);
+      if (!have) evHave.set(c, (have = new Set()));
+      const mine = evDeltaFor(evFilter(c.prefs), have, upsert, remove);
+      if (mine.upsert.length === upsert.length && mine.remove.length === remove.length) return msg;
+      return mine.upsert.length || mine.remove.length ? { type: 'ev-delta', ...mine } : undefined;
+    });
+  }
 }
 valueScanner.start();
 
@@ -650,7 +843,14 @@ if (config.llm.pairCheck && config.llm.apiKey) {
 setInterval(() => {
   const base = { type: 'sources', sources: sourceStatus(), health: health.list(), pairs: pairCount(), fx: fx.get() };
   let all: Record<string, [number, number]> | undefined;
-  server.broadcastEach((client) => ({ ...base, ages: client.watch ? legAges(client.watch) : (all ??= legAges()) }));
+  const counts = new Map<string, Record<string, number>>();
+  server.broadcastEach((client) => ({
+    ...base,
+    // Painel novo que ainda não disse o que tem na tela: nada (usa a hora que veio em cada perna).
+    ages: client.watch ? legAges(client.watch) : legacy(client) ? (all ??= legAges()) : undefined,
+    // Sem a lista de EV, o painel recebe as contagens para o número da aba.
+    ...(client.subs.has('ev') ? {} : { evCounts: evCountsCached(counts, client) }),
+  }));
 }, 2_000);
 
 for (const s of sources) {
