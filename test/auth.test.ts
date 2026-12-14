@@ -160,7 +160,7 @@ test('servidor: login abre o painel; usuário comum não vê o admin; logout der
     assert.equal((await fetch(`${base}/api/admin/users`, { headers: { cookie: userCookie } })).status, 403);
     assert.equal((await fetch(`${base}/admin`, { headers: { cookie: userCookie }, redirect: 'manual' })).headers.get('location'), '/');
     const meRes = await fetch(`${base}/api/me`, { headers: { cookie: userCookie } });
-    assert.deepEqual(await meRes.json(), { id: maria.id, email: 'maria', name: 'Maria', role: 'user' });
+    assert.deepEqual(await meRes.json(), { id: maria.id, email: 'maria', name: 'Maria', role: 'user', hiddenBooks: [] });
 
     // revogar as sessões derruba o cookie antigo na hora
     assert.equal((await post(`${base}/api/admin/users/${maria.id}/revoke`, {}, adminCookie)).status, 200);
@@ -243,6 +243,78 @@ test('servidor: status das fontes só para administradores (API e WebSocket)', a
     assert.equal('health' in forUser, false);
     const forAdmin = await firstMessage(adminCookie);
     assert.deepEqual(forAdmin.sources, [{ book: 'stake' }]);
+  } finally {
+    await server.close();
+    auth.close();
+  }
+});
+
+test('casas exclusivas: só o usuário liberado vê; admin vê todas; mudança derruba o painel', async () => {
+  const { WebSocket } = await import('ws');
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  writeFileSync(path.join(pub, 'index.html'), '<!doctype html>');
+  const auth = await AuthService.create(OPTS);
+  const server = startServer({
+    port: 0,
+    host: '127.0.0.1',
+    publicDir: pub,
+    auth,
+    api: { seen: (_p, v) => ({ hidden: [...v.hidden], admin: v.admin }) },
+    snapshot: (c) => ({ type: 'snapshot', hiddenBooks: [...c.hidden] }),
+  });
+  auth.onAccessChange = (users) => server.dropClients((c) => (users === 'all' ? !c.admin : c.userId != null && users.includes(c.userId)));
+  await server.listening;
+  const base = `http://127.0.0.1:${server.port()}`;
+  const put = (url: string, body: unknown, cookie: string) =>
+    fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+  try {
+    const adminCookie = await loginCookie(base, 'chefe@exemplo.com', 'senha-do-admin');
+    const ana = (await (await post(`${base}/api/admin/users`, { email: 'ana', password: 'senha-da-ana', role: 'user' }, adminCookie)).json()) as { id: number };
+    const bia = (await (await post(`${base}/api/admin/users`, { email: 'bia', password: 'senha-da-bia', role: 'user' }, adminCookie)).json()) as { id: number };
+    const anaCookie = await loginCookie(base, 'ana', 'senha-da-ana');
+    const biaCookie = await loginCookie(base, 'bia', 'senha-da-bia');
+    const seen = async (cookie: string) => (await (await fetch(`${base}/api/seen`, { headers: { cookie } })).json()) as { hidden: string[] };
+
+    // sem casa exclusiva, ninguém tem nada escondido
+    assert.deepEqual((await seen(anaCookie)).hidden, []);
+
+    // casa desconhecida é recusada; usuário comum não mexe nisso
+    assert.equal((await put(`${base}/api/admin/books`, { exclusive: ['naoexiste'] }, adminCookie)).status, 400);
+    assert.equal((await put(`${base}/api/admin/books`, { exclusive: ['spartans'] }, anaCookie)).status, 403);
+
+    // painel da ana aberto: tornar uma casa exclusiva o derruba (ele reconecta com o acesso novo)
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port()}/ws`, { headers: { cookie: anaCookie } });
+    await new Promise((r) => ws.once('message', r));
+    const closed = new Promise<number>((r) => ws.once('close', (code) => r(code)));
+    assert.equal((await put(`${base}/api/admin/books`, { exclusive: ['spartans', 'betarobet'] }, adminCookie)).status, 200);
+    assert.equal(await closed, 4001);
+
+    assert.equal((await put(`${base}/api/admin/users/${ana.id}/books`, { books: ['spartans'] }, adminCookie)).status, 200);
+    assert.deepEqual((await seen(anaCookie)).hidden, ['betarobet']);
+    assert.deepEqual((await seen(biaCookie)).hidden.sort(), ['betarobet', 'spartans']);
+    assert.deepEqual((await seen(adminCookie)).hidden, []);
+    const me = (await (await fetch(`${base}/api/me`, { headers: { cookie: biaCookie } })).json()) as { hiddenBooks: string[] };
+    assert.deepEqual(me.hiddenBooks.sort(), ['betarobet', 'spartans']);
+
+    // o snapshot do WebSocket leva as casas escondidas do usuário
+    const snap = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const w = new WebSocket(`ws://127.0.0.1:${server.port()}/ws`, { headers: { cookie: anaCookie } });
+      w.once('message', (d) => {
+        resolve(JSON.parse(String(d)));
+        w.close();
+      });
+      w.once('error', reject);
+    });
+    assert.deepEqual(snap.hiddenBooks, ['betarobet']);
+
+    const list = (await (await fetch(`${base}/api/admin/books`, { headers: { cookie: adminCookie } })).json()) as { exclusive: string[]; grants: Record<string, string[]> };
+    assert.deepEqual(list.exclusive, ['betarobet', 'spartans']);
+    assert.deepEqual(list.grants[ana.id], ['spartans']);
+    assert.equal(list.grants[bia.id], undefined);
+
+    // excluir o usuário apaga as liberações dele
+    assert.equal((await fetch(`${base}/api/admin/users/${ana.id}`, { method: 'DELETE', headers: { 'content-type': 'application/json', cookie: adminCookie } })).status, 200);
+    assert.deepEqual(auth.store.userBooks(ana.id), []);
   } finally {
     await server.close();
     auth.close();

@@ -34,6 +34,7 @@
     <main class="admin-main">
       <nav class="admin-tabs" role="tablist" aria-label="Seções">
         <button type="button" role="tab" class="admin-tab" data-sec="users" aria-selected="true"><i class="ui" style="--icon: url(/icons/ui/users.svg)"></i>Usuários</button>
+        <button type="button" role="tab" class="admin-tab" data-sec="books" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/shield.svg)"></i>Casas exclusivas</button>
         <button type="button" role="tab" class="admin-tab" data-sec="logins" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i>Acessos</button>
         <button type="button" role="tab" class="admin-tab" data-sec="system" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/server.svg)"></i>Sistema</button>
         <button type="button" role="tab" class="admin-tab" data-sec="account" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/lock.svg)"></i>Minha conta</button>
@@ -58,6 +59,23 @@
         </div>
       </section>
 
+      <!-- Casas exclusivas -->
+      <section class="admin-sec" id="sec-books" role="tabpanel" hidden>
+        <div class="sec-head">
+          <div>
+            <h1>Casas exclusivas</h1>
+            <p class="muted">Casa exclusiva só aparece no painel para os usuários liberados abaixo: sures, EV, promoções, histórico e filtros. Administradores veem todas.</p>
+          </div>
+        </div>
+        <div class="xb-card">
+          <div class="xb-card-head"><h2>1. Quais casas são exclusivas</h2><span class="muted small" id="xb-count"></span></div>
+          <div class="xb-books" id="xb-books"></div>
+        </div>
+        <div class="xb-card">
+          <div class="xb-card-head"><h2>2. Quem vê cada uma</h2><span class="muted small">Muda na hora: o painel da pessoa recarrega sozinho.</span></div>
+          <div class="table-wrap xb-wrap"><table class="admin-table xb-table" id="xb-table"></table></div>
+        </div>
+      </section>
       <!-- Acessos -->
       <section class="admin-sec" id="sec-logins" role="tabpanel" hidden>
         <div class="sec-head">

@@ -23,6 +23,11 @@ const bookLogo = (book) => {
   const b = (book ?? '').replace(/_boost$/, '');
   return BOOK_LOGOS.has(b) ? `/icons/books/${b}.png` : null;
 };
+/**
+ * Casas exclusivas que este usuário não vê (definidas no admin). O servidor já não manda nada
+ * delas; aqui elas só saem dos filtros. Vem no snapshot e fica guardada para montar os filtros.
+ */
+const HIDDEN_BOOKS = new Set(JSON.parse(localStorage.getItem('hiddenBooks') || '[]'));
 const BOOK_LABEL = Object.fromEntries(Object.entries(BOOKS).map(([k, v]) => [k, v.label]));
 
 const GAMES = {
@@ -412,6 +417,15 @@ function apply(msg) {
       msg.items.forEach(apply);
       break;
     case 'snapshot': {
+      // Acesso às casas exclusivas mudou: guarda e recarrega para remontar os filtros.
+      if (Array.isArray(msg.hiddenBooks)) {
+        const next = [...msg.hiddenBooks].sort();
+        if (next.join(',') !== [...HIDDEN_BOOKS].sort().join(',')) {
+          localStorage.setItem('hiddenBooks', JSON.stringify(next));
+          location.reload();
+          return;
+        }
+      }
       quiet();
       const ids = new Set(msg.opportunities.map((o) => o.id));
       for (const [id, entry] of state.opps) if (!ids.has(id)) removeCard(id, entry);
@@ -2032,7 +2046,7 @@ function renderValidity(el, now = Date.now()) {
 }
 
 /** Casas com promoções, na ordem do filtro. */
-const PROMO_BOOKS = ['stake', 'play99', 'br365', 'fut365', 'chute', 'bingoemcasa', 'betarobet', 'spartans', 'oddsturbo'];
+const PROMO_BOOKS = ['stake', 'play99', 'br365', 'fut365', 'chute', 'bingoemcasa', 'betarobet', 'spartans', 'oddsturbo'].filter((b) => !HIDDEN_BOOKS.has(b));
 function buildPromoBooks() {
   const box = $('#promo-book');
   const mk = (value, label, color, logo) => {
@@ -2155,7 +2169,7 @@ function alertPromo(p) {
 }
 
 /** Casas que aparecem na escolha de alertas. */
-const ALERT_BOOK_IDS = Object.keys(BOOKS).filter((b) => b !== 'simulator' && !b.endsWith('_boost'));
+const ALERT_BOOK_IDS = Object.keys(BOOKS).filter((b) => b !== 'simulator' && !b.endsWith('_boost') && !HIDDEN_BOOKS.has(b));
 function bindAlertBooks() {
   const box = $('#alert-books');
   const save = () => {

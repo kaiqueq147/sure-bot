@@ -17,7 +17,7 @@ import { PairJudge } from './matching/pairJudge.js';
 import { LlmClient } from './core/llm.js';
 import { isAnchor } from './engine/ArbitrageEngine.js';
 import { startServer, type ClientState } from './server.js';
-import { evCounts, evDeltaFor, evFilter, isLegacy, lossOf, wantsOpp } from './panel.js';
+import { baseBook, booksHidden, evCounts, evDeltaFor, evFilter, evHidden, evView, isLegacy, lossOf, oppHidden, wantsOpp } from './panel.js';
 import { AuthService } from './auth/AuthService.js';
 import { BetbySource } from './sources/betby.js';
 import { CloudbetSource } from './sources/cloudbet.js';
@@ -217,6 +217,8 @@ const promos = (now = Date.now()): PromoListing[] =>
     .flat()
     .filter((p) => promoValid(p, now))
     .sort((a, b) => (b.boostPct ?? -1) - (a.boostPct ?? -1));
+/** Promoções que o usuário vê (sem as das casas exclusivas que não são dele). */
+const promosFor = (hidden: ReadonlySet<string>, list = promos()): PromoListing[] => (hidden.size ? list.filter((p) => !hidden.has(baseBook(p.book))) : list);
 /** Aumentada da Stake (sempre em mercado cobrível) como item da lista de promoções. */
 const stakeListing = (o: BoostOffer): PromoListing => ({
   id: `stake:${o.id}`,
@@ -406,7 +408,7 @@ const opportunities = (keep?: (opp: Opportunity) => boolean): Opportunity[] =>
 /** Painel antigo (aba aberta antes do deploy, sem `v`): recebe tudo, como antes, até recarregar. */
 const legacy = (c: ClientState) => isLegacy(c.prefs);
 const lossCap = () => config.engine.maxLossPct;
-const wants = (c: ClientState, opp: Opportunity) => wantsOpp(c.prefs, opp, lossCap());
+const wants = (c: ClientState, opp: Opportunity) => !oppHidden(c.hidden, opp) && wantsOpp(c.prefs, opp, lossCap());
 
 /**
  * Vai para o painel agora? Ele mostra a operação e ela já foi confirmada: a pendente (validando
@@ -421,16 +423,23 @@ const evWanted = (c: ClientState) => legacy(c) || c.prefs.ev === '1';
 const evHave = new WeakMap<ClientState, Set<string>>();
 /** Lista de EV do painel: só o que passa nos filtros dele (com o filtro padrão, ~15% da lista). */
 function evListFor(c: ClientState): ValueBet[] {
-  const items = evItemsNow().filter(evFilter(c.prefs));
+  const items = evItemsNow().filter(evPass(c));
   evHave.set(c, new Set(items.map((b) => b.id)));
-  return items;
+  return items.map((b) => evView(c.hidden, b));
 }
+/** Filtro de EV do painel, sem as apostas cuja casa é exclusiva de outros usuários. */
+function evPass(c: ClientState): (bet: ValueBet) => boolean {
+  const pass = evFilter(c.prefs);
+  return c.hidden.size ? (bet) => !evHidden(c.hidden, bet) && pass(bet) : pass;
+}
+/** Contagens de EV do painel (sem as casas escondidas dele). */
+const evCountsFor = (c: ClientState) => evCounts(c.prefs, c.hidden.size ? valueScanner.list().filter((b) => !evHidden(c.hidden, b)) : valueScanner.list());
 /** Contagens do painel; painéis com os mesmos filtros dividem a conta dentro de um ciclo. */
 const evCountsCached = (cache: Map<string, Record<string, number>>, c: ClientState) => {
   const p = c.prefs;
-  const sig = `${p.v}|${p.evMin}|${p.evDiff}|${p.evBase}|${p.evTop}|${p.evPre}|${p.q}`;
+  const sig = `${p.v}|${p.evMin}|${p.evDiff}|${p.evBase}|${p.evTop}|${p.evPre}|${p.q}|${[...c.hidden].sort().join(',')}`;
   let counts = cache.get(sig);
-  if (!counts) cache.set(sig, (counts = evCounts(p, valueScanner.list())));
+  if (!counts) cache.set(sig, (counts = evCountsFor(c)));
   return counts;
 };
 /**
@@ -501,14 +510,15 @@ const server = startServer({
     return {
       type: 'snapshot',
       opportunities: opps,
-      ...(ev ? { ev: evListFor(c) } : { evCounts: evCounts(c.prefs, valueScanner.list()) }),
+      ...(ev ? { ev: evListFor(c) } : { evCounts: evCountsFor(c) }),
       sources: sourceStatus(),
       health: health.list(),
       pairs: pairCount(),
       persistence: !!db,
       blocked: [...blocked.values()],
       taken: db?.takenIds() ?? [],
-      promos: promos(),
+      promos: promosFor(c.hidden),
+      hiddenBooks: [...c.hidden],
       fx: fx.get(),
       maxLossPct: config.engine.maxLossPct,
     };
@@ -533,13 +543,13 @@ const server = startServer({
       } else if (!legacy(c)) {
         // Filtros da aba EV mudaram: entram as que passam agora, saem as que deixaram de passar.
         const have = evHave.get(c) ?? new Set<string>();
-        const pass = evFilter(c.prefs);
+        const pass = evPass(c);
         const upsert: ValueBet[] = [];
         const now = new Set<string>();
         for (const bet of evItemsNow()) {
           if (!pass(bet)) continue;
           now.add(bet.id);
-          if (!have.has(bet.id)) upsert.push(bet);
+          if (!have.has(bet.id)) upsert.push(evView(c.hidden, bet));
         }
         const remove = [...have].filter((id) => !now.has(id));
         evHave.set(c, now);
@@ -547,25 +557,31 @@ const server = startServer({
       }
     } else {
       c.subs.delete('ev');
-      items.push({ type: 'ev-counts', counts: evCounts(c.prefs, valueScanner.list()) });
+      items.push({ type: 'ev-counts', counts: evCountsFor(c) });
     }
     return items.length ? { type: 'batch', items } : undefined;
   },
   onClients: () => updateDemand(),
   api: {
-    opportunities: () => opportunities(),
-    ev: evList,
+    opportunities: (_p, v) => opportunities((o) => !oppHidden(v.hidden, o)),
+    ev: (_p, v) => (v.hidden.size ? evList().filter((b) => !evHidden(v.hidden, b)).map((b) => evView(v.hidden, b)) : evList()),
     pairs: () => engines.flatMap((e) => e.listPairs()),
     quotes: () => store.all(),
     sources: sourceStatus,
-    history: (params) => history.get((params.get('keys') ?? '').split(',').filter(Boolean).slice(0, 100)),
+    history: (params, v) =>
+      history.get(
+        (params.get('keys') ?? '')
+          .split(',')
+          .filter((k) => k && !v.hidden.has(baseBook(k.split(':')[0])))
+          .slice(0, 100),
+      ),
     health: () => health.list(),
     taken: () => db?.takenIds() ?? [],
     blocked: () => [...blocked.values()].sort((x, y) => y.blockedAt - x.blockedAt),
-    report: (params) => {
+    report: (params, v) => {
       if (!db) return { error: 'persistência desativada (DB_ENABLED=false ou Node sem node:sqlite)' };
       const hours = Math.min(24 * 90, Math.max(1, Number(params.get('hours')) || 24));
-      return db.report(Date.now() - hours * 3_600_000);
+      return db.report(Date.now() - hours * 3_600_000, Date.now(), v.hidden.size ? (books) => booksHidden(v.hidden, books) : undefined);
     },
   },
   post: {
@@ -786,16 +802,19 @@ function pushEv(): void {
     // Cada painel recebe só as apostas que passam nos filtros dele (e a saída das que deixaram de passar).
     server.broadcast(msg, undefined, (c) => {
       if (!c.subs.has('ev')) return undefined;
-      if (legacy(c)) return msg;
+      if (legacy(c) && !c.hidden.size) return msg;
       let have = evHave.get(c);
       if (!have) evHave.set(c, (have = new Set()));
-      const mine = evDeltaFor(evFilter(c.prefs), have, upsert, remove);
-      if (mine.upsert.length === upsert.length && mine.remove.length === remove.length) return msg;
-      return mine.upsert.length || mine.remove.length ? { type: 'ev-delta', ...mine } : undefined;
+      const mine = evDeltaFor(evPass(c), have, upsert, remove);
+      if (!c.hidden.size && mine.upsert.length === upsert.length && mine.remove.length === remove.length) return msg;
+      return mine.upsert.length || mine.remove.length ? { type: 'ev-delta', upsert: mine.upsert.map((b) => evView(c.hidden, b)), remove: mine.remove } : undefined;
     });
   }
 }
 valueScanner.start();
+
+// Casas exclusivas mudaram no admin: os painéis afetados reconectam e recebem o snapshot com o acesso novo.
+if (auth) auth.onAccessChange = (users) => server.dropClients((c) => (users === 'all' ? !c.admin : c.userId != null && users.includes(c.userId)));
 
 // A lista de promoções é pequena e muda a cada varredura das fontes (minutos): vai inteira.
 let promosSig = '';
@@ -804,7 +823,9 @@ onPromos = () => {
   const sig = JSON.stringify(list, (k, v) => (k === 'updatedAt' ? undefined : v));
   if (sig === promosSig) return;
   promosSig = sig;
-  server.broadcast({ type: 'promos', promos: list }, 'promos');
+  const msg = { type: 'promos', promos: list };
+  // Quem tem casa exclusiva escondida recebe a lista sem as promoções dela.
+  server.broadcast(msg, 'promos', (c) => (c.hidden.size ? { type: 'promos', promos: promosFor(c.hidden, list) } : msg));
 };
 // As fontes varrem a cada poucos minutos: reavalia a validade antes disso para tirar as que venceram.
 setInterval(() => onPromos(), 10_000);

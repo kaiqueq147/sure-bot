@@ -118,3 +118,32 @@ export function evDeltaFor(
   for (const id of remove) if (have.delete(id)) rm.push(id);
   return { upsert: up, remove: rm };
 }
+
+// ------------------------------------------------------------------ casas exclusivas
+
+/** A operação usa alguma casa escondida deste usuário (perna ou casa da aumentada)? */
+export function oppHidden(hidden: ReadonlySet<string>, opp: Opportunity): boolean {
+  if (!hidden.size) return false;
+  return opp.legs.some((l) => hidden.has(baseBook(l.book))) || (!!opp.boost && hidden.has(baseBook(opp.boost.book)));
+}
+
+/** A aposta de valor fica de fora quando a melhor casa (a da aposta) está escondida. */
+export const evHidden = (hidden: ReadonlySet<string>, bet: ValueBet): boolean => !!hidden.size && !!bet.books[0] && hidden.has(baseBook(bet.books[0].book));
+
+const stripped = new WeakMap<ValueBet, Map<string, ValueBet>>();
+/**
+ * A aposta sem as linhas das casas escondidas (as outras casas da tabela de comparação). A
+ * mesma cópia serve a todos os painéis com o mesmo conjunto escondido.
+ */
+export function evView(hidden: ReadonlySet<string>, bet: ValueBet): ValueBet {
+  if (!hidden.size || !bet.books.some((b) => hidden.has(baseBook(b.book)))) return bet;
+  const sig = [...hidden].sort().join(',');
+  let bySig = stripped.get(bet);
+  if (!bySig) stripped.set(bet, (bySig = new Map()));
+  let view = bySig.get(sig);
+  if (!view) bySig.set(sig, (view = { ...bet, books: bet.books.filter((b) => !hidden.has(baseBook(b.book))) }));
+  return view;
+}
+
+/** Texto `casaA×casaB` do histórico usa alguma casa escondida? */
+export const booksHidden = (hidden: ReadonlySet<string>, books: string): boolean => !!hidden.size && books.split('×').some((b) => hidden.has(baseBook(b.trim())));

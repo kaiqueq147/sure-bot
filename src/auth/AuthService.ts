@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createLogger } from '../core/logger.js';
+import { BOOK_NAMES } from '../core/books.js';
 import { AuthStore, normEmail, type Role, type User } from './AuthStore.js';
 import { dummyPasswordHash, hashPassword, parseCookies, randomPassword, signSession, verifyPassword, verifySession } from './crypto.js';
 
@@ -32,8 +33,16 @@ const PUBLIC = [/^\/login(\.html)?$/, /^\/login\.(css|js)$/, /^\/hero-sures\.png
 /** Só administradores */
 const ADMIN_ONLY = [/^\/admin(\.html)?$/, /^\/admin\.(css|js)$/, /^\/api\/admin\//, /^\/api\/(sources|health|pairs|quotes)$/];
 
-export type PublicUser = Pick<User, 'id' | 'email' | 'name' | 'role'>;
-const publicUser = (u: User): PublicUser => ({ id: u.id, email: u.email, name: u.name, role: u.role });
+export type PublicUser = Pick<User, 'id' | 'email' | 'name' | 'role'> & { hiddenBooks: string[] };
+
+/** Casas que podem ser exclusivas (as do painel). */
+const KNOWN_BOOKS = new Set(Object.keys(BOOK_NAMES));
+const validBooks = (v: unknown): string[] => {
+  if (!Array.isArray(v)) throw new HttpError(400, 'Lista de casas inválida.');
+  const out = v.filter((b): b is string => typeof b === 'string' && KNOWN_BOOKS.has(b));
+  if (out.length !== v.length) throw new HttpError(400, 'Casa desconhecida na lista.');
+  return out;
+};
 
 class HttpError extends Error {
   constructor(
@@ -119,6 +128,25 @@ export class AuthService {
         log.warn(`administrador ${email} criado por ADMIN_FORCE_RESET; desligue essa variável`);
       }
     }
+  }
+
+  /** Avisado quando as casas exclusivas mudam (ids dos usuários afetados; `all` = todos). */
+  onAccessChange?: (users: number[] | 'all') => void;
+
+  private publicUser(u: User): PublicUser {
+    return { id: u.id, email: u.email, name: u.name, role: u.role, hiddenBooks: [...this.hiddenBooks(u)] };
+  }
+
+  /**
+   * Casas que o usuário não vê: as exclusivas que não foram liberadas para ele. Administradores
+   * veem todas; sem usuário (login desligado), também.
+   */
+  hiddenBooks(user: User | null | undefined): Set<string> {
+    if (!user || user.role === 'admin') return new Set();
+    const exclusive = this.store.exclusiveBooks();
+    if (!exclusive.length) return new Set();
+    const mine = new Set(this.store.userBooks(user.id));
+    return new Set(exclusive.filter((b) => !mine.has(b)));
   }
 
   isPublic(pathname: string): boolean {
@@ -251,7 +279,7 @@ export class AuthService {
         const r = await this.login(str(body.email), typeof body.password === 'string' ? body.password.slice(0, 500) : '', clientIp(req));
         if ('error' in r) return void json(res, r.status, { error: r.error }), true;
         this.issue(req, res, r.user);
-        json(res, 200, { ok: true, user: publicUser(r.user) });
+        json(res, 200, { ok: true, user: this.publicUser(r.user) });
         return true;
       }
       if (p === '/auth/logout' && method === 'POST') {
@@ -262,7 +290,7 @@ export class AuthService {
       // Daqui para baixo, só logado.
       const me = this.userOf(req);
       if (!me) throw new HttpError(401, 'faça login');
-      if (p === '/api/me' && method === 'GET') return void json(res, 200, publicUser(me)), true;
+      if (p === '/api/me' && method === 'GET') return void json(res, 200, this.publicUser(me)), true;
       if (p === '/api/me/password' && method === 'POST') {
         const body = await readBody(req);
         const hash = this.store.hashOf(me.id);
@@ -304,6 +332,17 @@ export class AuthService {
     if (route === 'users' && method === 'GET') return json(res, 200, this.store.list());
     if (route === 'logins' && method === 'GET') return json(res, 200, this.store.recentLogins(100));
     if (route === 'system' && method === 'GET') return json(res, 200, this.system());
+    if (route === 'books' && method === 'GET') {
+      return json(res, 200, { books: Object.entries(BOOK_NAMES).map(([id, name]) => ({ id, name })), exclusive: this.store.exclusiveBooks(), grants: this.store.allUserBooks() });
+    }
+    if (route === 'books' && method === 'PUT') {
+      const body = await readBody(req);
+      const exclusive = validBooks(body.exclusive);
+      this.store.setExclusiveBooks(exclusive);
+      log.info(`casas exclusivas: [${exclusive.join(', ')}] por ${me.email}`);
+      this.onAccessChange?.('all');
+      return json(res, 200, { exclusive: this.store.exclusiveBooks() });
+    }
     if (route === 'users' && method === 'POST') {
       const body = await readBody(req);
       const email = normEmail(str(body.email));
@@ -318,7 +357,7 @@ export class AuthService {
       log.info(`usuário criado: ${user.email} (${user.role}) por ${me.email}`);
       return json(res, 201, user);
     }
-    const m = route.match(/^users\/(\d+)(?:\/(password|revoke))?$/);
+    const m = route.match(/^users\/(\d+)(?:\/(password|revoke|books))?$/);
     if (!m) throw new HttpError(404, 'rota não existe');
     const id = Number(m[1]);
     const target = this.store.byId(id);
@@ -333,6 +372,14 @@ export class AuthService {
       log.info(`senha de ${target.email} redefinida por ${me.email}`);
       if (self) this.issue(req, res, this.store.byId(id)!);
       return json(res, 200, { ok: true });
+    }
+    if (m[2] === 'books' && method === 'PUT') {
+      const body = await readBody(req);
+      const books = validBooks(body.books);
+      this.store.setUserBooks(id, books);
+      log.info(`casas exclusivas de ${target.email}: [${books.join(', ')}] por ${me.email}`);
+      this.onAccessChange?.([id]);
+      return json(res, 200, { books: this.store.userBooks(id) });
     }
     if (m[2] === 'revoke' && method === 'POST') {
       this.store.revokeSessions(id);

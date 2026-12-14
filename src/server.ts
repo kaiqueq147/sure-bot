@@ -147,6 +147,16 @@ export interface ClientState {
   opps: Set<string>;
   /** Listas sob demanda que o painel assina (ex.: `ev`, depois que a aba EV abre) */
   subs: Set<string>;
+  /** Usuário do painel (null com login desligado) */
+  userId: number | null;
+  /** Casas exclusivas que este usuário não vê: nada delas sai para ele */
+  hidden: Set<string>;
+}
+
+/** Quem faz a requisição na API: as casas exclusivas que ele não vê. */
+export interface Viewer {
+  admin: boolean;
+  hidden: Set<string>;
 }
 
 /** Teto de preferências por cliente (chaves curtas e poucas). */
@@ -201,9 +211,9 @@ export interface ServerOptions {
   host?: string;
   publicDir: string;
   /** Rotas JSON de diagnóstico: `GET /api/<nome>` */
-  api: Record<string, (params: URLSearchParams) => unknown>;
+  api: Record<string, (params: URLSearchParams, viewer: Viewer) => unknown>;
   /** `POST /api/<nome>` com corpo JSON */
-  post?: Record<string, (body: unknown, params: URLSearchParams) => unknown>;
+  post?: Record<string, (body: unknown, params: URLSearchParams, viewer: Viewer) => unknown>;
   /** Mensagem enviada a cada cliente recém-conectado (já com as preferências dele) */
   snapshot: (client: ClientState) => unknown;
   /** O painel mudou as preferências: a resposta (se houver) vai só para ele */
@@ -228,9 +238,12 @@ export function startServer(opts: ServerOptions) {
     }
 
     const auth = opts.auth;
+    let viewer: Viewer = { admin: true, hidden: new Set() };
     if (auth) {
       if (await auth.handle(req, res, url)) return;
-      if (!auth.check(req, res, url)) return;
+      const who = auth.check(req, res, url);
+      if (!who) return;
+      if (who !== 'public') viewer = { admin: who.role === 'admin', hidden: auth.hiddenBooks(who) };
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -246,11 +259,11 @@ export function startServer(opts: ServerOptions) {
             return void json(403, { error: 'requisição recusada' });
           const handler = opts.post?.[name];
           if (!handler) return void json(404, { error: `rota POST /api/${name} não existe` });
-          return void json(200, handler(await readJson(req), url.searchParams));
+          return void json(200, handler(await readJson(req), url.searchParams, viewer));
         }
         const handler = opts.api[name];
         if (!handler) return void json(404, { error: `rota /api/${name} não existe` });
-        return void json(200, handler(url.searchParams));
+        return void json(200, handler(url.searchParams, viewer));
       } catch (err) {
         log.error(`falha em ${url.pathname}`, err);
         return void json(500, { error: (err as Error).message });
@@ -374,9 +387,11 @@ export function startServer(opts: ServerOptions) {
 
   wss.on('connection', (ws, req) => {
     alive.add(ws);
-    const admin = opts.auth ? opts.auth.userOf(req)?.role === 'admin' : true;
+    const user = opts.auth ? opts.auth.userOf(req) : null;
+    const admin = opts.auth ? user?.role === 'admin' : true;
     const prefs = parsePrefs(new URL(req.url ?? '/', 'http://localhost').searchParams);
-    const client: ClientState = { watch: null, admin, prefs, opps: new Set(), subs: new Set() };
+    const hidden = opts.auth ? opts.auth.hiddenBooks(user) : new Set<string>();
+    const client: ClientState = { watch: null, admin, prefs, opps: new Set(), subs: new Set(), userId: user?.id ?? null, hidden };
     clients.set(ws, client);
     ws.on('pong', () => alive.add(ws));
     ws.on('close', () => {
@@ -535,6 +550,10 @@ export function startServer(opts: ServerOptions) {
     },
     /** Envia já o que está na fila. */
     flush,
+    /** Derruba os painéis escolhidos: eles reconectam sozinhos e recebem um snapshot novo. */
+    dropClients(pick: (client: ClientState) => boolean) {
+      for (const [ws, client] of clients) if (pick(client)) ws.close(4001, 'acesso mudou');
+    },
     async close() {
       flush();
       clearInterval(heartbeat);

@@ -296,10 +296,12 @@ export class Persistence {
       .run(now, now, reason, id);
   }
 
-  detectedReport(fromMs: number, toMs = Date.now()): DetectedReport {
-    const rows = this.db
+  /** `hide`: casas (texto `a×b`) que ficam de fora, as exclusivas que o usuário não vê. */
+  detectedReport(fromMs: number, toMs = Date.now(), hide?: (books: string) => boolean): DetectedReport {
+    const all = this.db
       .prepare('SELECT * FROM detected WHERE first_seen BETWEEN ? AND ?')
       .all(fromMs, toMs) as unknown as DetectedRow[];
+    const rows = hide ? all.filter((r) => !hide(r.books)) : all;
     const items = rows.map((r) => ({
       game: r.game,
       books: r.books,
@@ -352,12 +354,12 @@ export class Persistence {
     };
   }
 
-  report(fromMs: number, toMs = Date.now()): Report {
+  report(fromMs: number, toMs = Date.now(), hide?: (books: string) => boolean): Report {
     this.prune();
     const rows = this.db
       .prepare('SELECT * FROM taken WHERE taken_at BETWEEN ? AND ? ORDER BY taken_at DESC')
       .all(fromMs, toMs) as unknown as TakenRow[];
-    const items = rows.map(fromRow);
+    const items = rows.map(fromRow).filter((t) => !hide || !hide(t.books));
     const group = (key: (t: TakenTrade) => string): ReportGroup[] => {
       const m = new Map<string, TakenTrade[]>();
       for (const t of items) {
@@ -389,7 +391,7 @@ export class Persistence {
       byMarket: group((t) => t.marketLabel.replace(/ [+-]?\d+(\.\d+)?$/, '')),
       byHour,
       items: items.slice(0, 300),
-      detected: this.detectedReport(fromMs, toMs),
+      detected: this.detectedReport(fromMs, toMs, hide),
     };
   }
 

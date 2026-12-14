@@ -83,8 +83,8 @@ function confirmBox(text, okLabel = 'Confirmar') {
 }
 
 // ---------- abas ----------
-const SECTIONS = ['users', 'logins', 'system', 'account'];
-const loaders = { users: loadUsers, logins: loadLogins, system: loadSystem, account: () => {} };
+const SECTIONS = ['users', 'books', 'logins', 'system', 'account'];
+const loaders = { users: loadUsers, books: loadBooks, logins: loadLogins, system: loadSystem, account: async () => {} };
 let systemTimer;
 
 function openSection(sec) {
@@ -264,6 +264,148 @@ for (const dlg of document.querySelectorAll('dialog.modal')) {
   dlg.addEventListener('click', (e) => {
     if (e.target === dlg) dlg.close();
   });
+}
+
+// ---------- casas exclusivas ----------
+const BOOK_COLOR = {
+  polymarket: '#2d6cf6', thunderpick: '#a855f7', duel: '#f97316', cloudbet: '#10b981', golazo: '#16a34a', stake: '#1475e1',
+  play99: '#e11d74', br365: '#0ea5a4', fut365: '#84cc16', chute: '#facc15', oddsturbo: '#f4511e', bingoemcasa: '#f2793d',
+  betarobet: '#7c3aed', spartans: '#b91c1c',
+};
+const bookLogo = (id) => el('img', { class: 'xb-logo', src: `/icons/books/${id}.png`, alt: '', width: 28, height: 28, loading: 'lazy' });
+let booksState = null;
+
+async function loadBooks() {
+  const [data, users] = await Promise.all([api('/api/admin/books'), api('/api/admin/users')]);
+  booksState = { ...data, users };
+  renderBooks();
+}
+
+function renderBooks() {
+  const { books, exclusive, grants, users } = booksState;
+  const ex = new Set(exclusive);
+  const names = Object.fromEntries(books.map((b) => [b.id, b.name]));
+  $('#xb-count').textContent = ex.size ? `${ex.size} de ${books.length} exclusivas` : 'Nenhuma: todos veem todas as casas';
+
+  $('#xb-books').replaceChildren(
+    ...books.map((b) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          class: `xb-book${ex.has(b.id) ? ' on' : ''}`,
+          style: `--b: ${BOOK_COLOR[b.id] || '#55a6ff'}`,
+          'aria-pressed': String(ex.has(b.id)),
+          title: ex.has(b.id) ? 'Exclusiva: clique para liberar para todos' : 'Para todos: clique para tornar exclusiva',
+          onclick: () => toggleExclusive(b.id),
+        },
+        bookLogo(b.id),
+        el('span', { class: 'xb-name', text: b.name }),
+        el('span', { class: 'xb-state' }, icon(ex.has(b.id) ? 'lock' : 'eye'), ex.has(b.id) ? 'Exclusiva' : 'Todos'),
+      ),
+    ),
+  );
+
+  const table = $('#xb-table');
+  const people = users.filter((u) => u.role !== 'admin');
+  if (!ex.size) {
+    table.replaceChildren(el('tbody', {}, el('tr', {}, el('td', { class: 'empty', text: 'Marque acima as casas que devem ser exclusivas.' }))));
+    return;
+  }
+  const cols = [...ex].sort((a, b) => (names[a] || a).localeCompare(names[b] || b));
+  const head = el(
+    'thead',
+    {},
+    el(
+      'tr',
+      {},
+      el('th', { text: 'Usuário' }),
+      ...cols.map((id) => el('th', { class: 'xb-col', style: `--b: ${BOOK_COLOR[id] || '#55a6ff'}` }, el('span', { class: 'xb-colhead' }, bookLogo(id), el('small', { text: names[id] || id })))),
+      el('th', { class: 'xb-col', text: 'Todas' }),
+    ),
+  );
+  const body = el('tbody');
+  if (!people.length) body.append(el('tr', {}, el('td', { class: 'empty', colspan: cols.length + 2, text: 'Nenhum usuário comum. Administradores já veem todas as casas.' })));
+  for (const u of people) {
+    const mine = new Set(grants[u.id] || []);
+    const save = async (next) => {
+      try {
+        const r = await api(`/api/admin/users/${u.id}/books`, { method: 'PUT', body: { books: [...next] } });
+        grants[u.id] = r.books;
+        toast(`Casas de ${u.name || u.email} atualizadas.`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+      renderBooks();
+    };
+    const all = cols.every((id) => mine.has(id));
+    body.append(
+      el(
+        'tr',
+        { class: u.active ? '' : 'inactive' },
+        el(
+          'td',
+          {},
+          el(
+            'div',
+            { class: 'user-cell' },
+            el('span', { class: 'avatar', 'aria-hidden': 'true', text: (u.name || u.email).trim().slice(0, 2).toUpperCase() }),
+            el('div', {}, el('strong', { text: u.name || u.email }), u.name ? el('small', { text: u.email }) : null),
+          ),
+        ),
+        ...cols.map((id) =>
+          el(
+            'td',
+            { class: 'xb-col', style: `--b: ${BOOK_COLOR[id] || '#55a6ff'}` },
+            el(
+              'label',
+              { class: 'xb-switch', title: `${names[id] || id} para ${u.name || u.email}` },
+              el('input', {
+                type: 'checkbox',
+                checked: mine.has(id),
+                'aria-label': `${names[id] || id} para ${u.email}`,
+                onchange: (e) => {
+                  const next = new Set(mine);
+                  if (e.target.checked) next.add(id);
+                  else next.delete(id);
+                  save(next);
+                },
+              }),
+              el('span', { class: 'xb-track' }),
+            ),
+          ),
+        ),
+        el(
+          'td',
+          { class: 'xb-col' },
+          el('button', {
+            type: 'button',
+            class: 'btn-ghost xb-all',
+            text: all ? 'Tirar todas' : 'Liberar todas',
+            onclick: () => save(all ? new Set([...mine].filter((b) => !ex.has(b))) : new Set([...mine, ...cols])),
+          }),
+        ),
+      ),
+    );
+  }
+  table.replaceChildren(head, body);
+}
+
+async function toggleExclusive(id) {
+  const ex = new Set(booksState.exclusive);
+  const on = !ex.has(id);
+  const name = booksState.books.find((b) => b.id === id)?.name || id;
+  if (on && !(await confirmBox(`Tornar ${name} exclusiva? Ela some na hora do painel de quem não estiver liberado.`, 'Tornar exclusiva'))) return;
+  if (on) ex.add(id);
+  else ex.delete(id);
+  try {
+    const r = await api('/api/admin/books', { method: 'PUT', body: { exclusive: [...ex] } });
+    booksState.exclusive = r.exclusive;
+    toast(on ? `${name} agora é exclusiva.` : `${name} voltou a aparecer para todos.`);
+  } catch (err) {
+    toast(err.message, true);
+  }
+  renderBooks();
 }
 
 // ---------- acessos ----------

@@ -93,3 +93,39 @@
   .admin-main { padding: 16px 16px 40px; }
   .admin-table th:nth-child(5), .admin-table td:nth-child(5) { display: none; }
 }
+
+/* ---------- casas exclusivas ---------- */
+.xb-card { margin-bottom: 16px; padding: 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--border); }
+.xb-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.xb-card-head h2 { margin: 0; font-size: 15px; }
+.xb-books { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 8px; }
+.xb-book {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; cursor: pointer; text-align: left;
+  border: 1px solid var(--border); background: rgba(4, 12, 28, .35); color: var(--text); font: inherit;
+  transition: border-color .15s, background .15s, transform .15s;
+}
+.xb-book:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--b) 55%, transparent); }
+.xb-book.on {
+  border-color: var(--b);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--b) 26%, transparent), color-mix(in srgb, var(--b) 8%, transparent));
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--b) 22%, transparent);
+}
+.xb-logo { width: 28px; height: 28px; flex: none; border-radius: 8px; object-fit: cover; box-shadow: 0 0 0 1px rgba(255, 255, 255, .1); }
+.xb-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xb-state { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: var(--muted); border: 1px solid var(--border); white-space: nowrap; }
+.xb-state .ui { width: 11px; height: 11px; }
+.xb-book.on .xb-state { color: #071225; background: var(--b); border-color: var(--b); }
+.xb-wrap { background: rgba(4, 12, 28, .25); }
+.xb-table th.xb-col, .xb-table td.xb-col { text-align: center; width: 92px; }
+.xb-colhead { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
+.xb-colhead .xb-logo { width: 24px; height: 24px; }
+.xb-colhead small { font-size: 11px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.xb-table tr.inactive { opacity: .55; }
+.xb-switch { position: relative; display: inline-flex; cursor: pointer; }
+.xb-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.xb-track { width: 38px; height: 21px; border-radius: 999px; border: 1px solid var(--border); background: rgba(146, 188, 245, .15); position: relative; transition: background .15s, border-color .15s; }
+.xb-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #c9d8ef; transition: transform .15s; }
+.xb-switch input:checked + .xb-track { background: color-mix(in srgb, var(--b) 60%, transparent); border-color: var(--b); }
+.xb-switch input:checked + .xb-track::after { transform: translateX(17px); background: #fff; }
+.xb-switch input:focus-visible + .xb-track { outline: 2px solid var(--b); outline-offset: 2px; }
+.xb-all { height: 30px; padding: 0 10px; font-size: 12px; white-space: nowrap; }

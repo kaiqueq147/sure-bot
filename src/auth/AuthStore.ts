@@ -81,6 +81,12 @@ export class AuthStore {
         reason TEXT
       );
       CREATE INDEX IF NOT EXISTS login_events_at ON login_events(at);
+      -- Casas exclusivas liberadas para cada usuário (as exclusivas ficam em meta.exclusive_books).
+      CREATE TABLE IF NOT EXISTS user_books (
+        user_id INTEGER NOT NULL,
+        book TEXT NOT NULL,
+        PRIMARY KEY (user_id, book)
+      );
     `);
   }
 
@@ -159,7 +165,43 @@ export class AuthStore {
   }
 
   remove(id: number): boolean {
+    this.db.prepare('DELETE FROM user_books WHERE user_id = ?').run(id);
     return Number(this.db.prepare('DELETE FROM users WHERE id = ?').run(id).changes) > 0;
+  }
+
+  // ---- casas exclusivas ----
+
+  /** Casas que só aparecem para os usuários liberados (administradores veem todas). */
+  exclusiveBooks(): string[] {
+    const row = this.db.prepare(`SELECT value FROM meta WHERE key = 'exclusive_books'`).get() as { value: string } | undefined;
+    try {
+      const list = row ? (JSON.parse(row.value) as unknown) : [];
+      return Array.isArray(list) ? list.filter((b): b is string => typeof b === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  setExclusiveBooks(books: string[]): void {
+    this.db.prepare(`INSERT INTO meta (key, value) VALUES ('exclusive_books', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify([...new Set(books)].sort()));
+  }
+
+  /** Casas exclusivas liberadas para o usuário. */
+  userBooks(id: number): string[] {
+    return (this.db.prepare('SELECT book FROM user_books WHERE user_id = ? ORDER BY book').all(id) as Array<{ book: string }>).map((r) => r.book);
+  }
+
+  /** Liberações de todos os usuários: id → casas. */
+  allUserBooks(): Record<number, string[]> {
+    const out: Record<number, string[]> = {};
+    for (const r of this.db.prepare('SELECT user_id, book FROM user_books ORDER BY book').all() as Array<{ user_id: number; book: string }>) (out[r.user_id] ??= []).push(r.book);
+    return out;
+  }
+
+  setUserBooks(id: number, books: string[]): void {
+    this.db.prepare('DELETE FROM user_books WHERE user_id = ?').run(id);
+    const ins = this.db.prepare('INSERT INTO user_books (user_id, book) VALUES (?, ?)');
+    for (const b of new Set(books)) ins.run(id, b);
   }
 
   touchLogin(id: number, now = Date.now()): void {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evCounts, evDeltaFor, evFilter, lossOf, wantsOpp } from '../src/panel.js';
+import { booksHidden, evCounts, evDeltaFor, evFilter, evHidden, evView, lossOf, oppHidden, wantsOpp } from '../src/panel.js';
 import type { Opportunity, ValueBet } from '../src/types.js';
 
 const opp = (over: Partial<Opportunity> & { books?: string[] } = {}): Opportunity =>
@@ -75,4 +75,28 @@ test('painel: delta de EV por painel (entra o que passa, sai o que deixou de pas
   assert.deepEqual(delta.upsert.map((b) => b.id), ['c']);
   assert.deepEqual(delta.remove, ['a', 'b'], 'saiu do filtro e foi removida; "z" ele nunca teve');
   assert.deepEqual([...have].sort(), ['c']);
+});
+
+test('casas exclusivas: operação, aposta de valor e histórico sem as casas escondidas', () => {
+  const hidden = new Set(['spartans']);
+  assert.equal(oppHidden(new Set(), opp({ books: ['spartans', 'duel'] })), false);
+  assert.equal(oppHidden(hidden, opp({ books: ['stake', 'duel'] })), false);
+  assert.equal(oppHidden(hidden, opp({ books: ['spartans', 'duel'] })), true);
+  // a perna "_boost" e a casa da aumentada contam como a própria casa
+  assert.equal(oppHidden(hidden, opp({ books: ['spartans_boost', 'duel'] })), true);
+  assert.equal(oppHidden(hidden, opp({ books: ['stake', 'duel'], boost: { book: 'spartans' } } as never)), true);
+
+  const b = bet({ books: [{ book: 'spartans', odds: 2.2 }, { book: 'stake', odds: 2 }, { book: 'duel', odds: 1.9 }] } as never);
+  assert.equal(evHidden(hidden, b), true, 'a melhor casa (a da aposta) escondida tira a aposta');
+  const b2 = bet({ books: [{ book: 'stake', odds: 2.2 }, { book: 'spartans', odds: 2 }, { book: 'duel', odds: 1.9 }] } as never);
+  assert.equal(evHidden(hidden, b2), false);
+  const view = evView(hidden, b2);
+  assert.deepEqual(view.books.map((x) => x.book), ['stake', 'duel'], 'as outras linhas da casa escondida saem');
+  assert.equal(evView(hidden, b2), view, 'mesma cópia para o mesmo conjunto');
+  assert.equal(b2.books.length, 3, 'original intacto');
+  assert.equal(evView(new Set(), b2), b2);
+
+  assert.equal(booksHidden(hidden, 'duel×spartans'), true);
+  assert.equal(booksHidden(hidden, 'duel×stake_boost'), false);
+  assert.equal(booksHidden(new Set(), 'duel×spartans'), false);
 });
