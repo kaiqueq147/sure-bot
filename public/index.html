@@ -52,11 +52,18 @@
           <button type="button" class="pill health-btn" aria-controls="health-panel" id="health-btn" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i>Fontes</button>
           <details class="alerts">
             <summary class="pill"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i>Alertas</summary>
-            <div class="alerts-menu">
-              <label class="check"><input type="checkbox" id="sound" /> Som</label>
-              <button id="notify-btn" type="button"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i><span>Ativar notificações</span></button>
-              <label class="check"><input type="checkbox" id="alert-promos" /> Novas aumentadas e Super Odds</label>
-              <small class="alert-books-hint">As casas que alertam são as do filtro <strong>Casas</strong>.</small>
+            <div class="alerts-menu notify-menu">
+              <div class="notify-top">
+                <strong>Alertas por aba</strong>
+                <label class="switch" title="Liga e desliga todos os sons"><input type="checkbox" id="sound" /><span class="switch-track"></span><i class="ui" style="--icon: url(/icons/ui/volume-2.svg)"></i></label>
+                <input type="range" id="notify-volume" min="0" max="100" step="5" aria-label="Volume" title="Volume" />
+              </div>
+              <div class="notify-tabs" id="notify-tabs"></div>
+              <div class="notify-foot">
+                <button id="notify-btn" type="button"><i class="ui" style="--icon: url(/icons/ui/bell.svg)"></i><span>Ativar notificações</span></button>
+                <button id="notify-test" type="button"><i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i><span>Testar</span></button>
+              </div>
+              <small class="alert-books-hint"><b>Tela</b>: aviso no painel aberto. <b>Desktop</b>: notificação do sistema com o painel em segundo plano. As casas que alertam são as do filtro <strong>Casas</strong>.</small>
             </div>
           </details>
           <details class="user-menu" id="user-menu" hidden>
@@ -437,5 +444,6 @@
     </template>
 
     <script src="/app.js" type="module"></script>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
   </body>
 </html>

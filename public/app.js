@@ -126,11 +126,13 @@ const state = {
   /** Teto para a maior odd entre as casas na aba EV (0 = sem limite) */
   maxTopOdds: Number(localStorage.getItem('maxTopOdds') ?? 0),
   onlyPrematch: false,
+  /** Som geral dos alertas (cada aba escolhe o seu toque) */
   sound: localStorage.getItem('sound') === '1',
+  volume: Number(localStorage.getItem('notifyVolume') ?? 60) / 100,
+  /** Alertas por aba: liga/desliga, toque, aviso na tela, notificação do sistema e valor mínimo */
+  notify: readNotify(),
   /** Filtro Casas: só sures com todas as pernas nestas casas aparecem e alertam (null = todas) */
   alertBooks: readAlertBooks(),
-  /** Alertar quando aparece uma aumentada/Super Odd nova (das casas escolhidas) */
-  alertPromos: localStorage.getItem('alertPromos') !== '0',
   /** Idade das odds das pernas: chave do quote → [visto em, preço mudou em] */
   ages: {},
   /** Aposta máxima aceita por casa (casa → $); casa ausente = sem limite */
@@ -1431,14 +1433,15 @@ function passesEvFilter(bet, matchGame = true) {
 }
 
 function alertEv(bet) {
-  if (state.sound) beep();
-  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    const best = bet.books[0];
-    new Notification(`EV ${pct(bet.evPct)} · ${bet.selection}`, {
-      body: `${BOOK_LABEL[best.book]} @ ${fmtOdds(best.odds)} · odd justa ${fmtOdds(bet.fairOdds)}\n${bet.eventName}`,
-      tag: bet.id,
-    });
-  }
+  const best = bet.books[0];
+  notify('ev', {
+    title: `${bet.selection} @ ${fmtOdds(best.odds)}`,
+    body: `${BOOK_LABEL[best.book]} · odd justa ${fmtOdds(bet.fairOdds)}\n${bet.eventName}`,
+    value: bet.evPct,
+    tag: bet.id,
+    game: bet.game,
+    open: () => state.ev.get(bet.id)?.el,
+  });
 }
 
 function setTab(tab) {
@@ -1454,6 +1457,7 @@ function setTab(tab) {
   $('#tab-ev').hidden = v !== 'ev';
   $('#tab-hist').hidden = v !== 'hist';
   $('#tab-promo').hidden = v !== 'promo';
+  clearTabAlert(tab);
   for (const b of document.querySelectorAll('.tab')) {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
@@ -1835,7 +1839,7 @@ function setPromos(list) {
   state.promos = list;
   const fresh = promoSeen ? list.filter((p) => !promoSeen.has(p.id)) : [];
   promoSeen = new Set([...(promoSeen ?? []), ...list.map((p) => p.id)]);
-  if (state.alertPromos && fresh.length) {
+  if (state.notify.promo.on && fresh.length) {
     const good = new Set(goodPromos().map((p) => p.id));
     for (const p of fresh) if (good.has(p.id) && alertOn(p.book) && shouldAlert(`promo:${p.id}`)) alertPromo(p);
   }
@@ -2036,13 +2040,15 @@ bindPromoControls();
 // ------------------------------------------------------------------ alertas
 
 function alertUser(opp) {
-  if (state.sound) beep();
-  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    new Notification(`${opp.boost ? "⚡ Aumentada " : ""}${pct(opp.profitPct, 2)} · ${opp.eventName}`, {
-      body: opp.legs.map((l) => `${BOOK_LABEL[l.book]}: ${l.selection} @ ${l.odds.toFixed(2)}`).join('\n'),
-      tag: opp.id,
-    });
-  }
+  const tab = isBoostOpp(opp) ? 'boost' : isLiveOpp(opp) ? 'live' : 'arb';
+  notify(tab, {
+    title: opp.eventName,
+    body: opp.legs.map((l) => `${BOOK_LABEL[l.book]}: ${l.selection} @ ${l.odds.toFixed(2)}`).join('\n'),
+    value: opp.profitPct,
+    tag: opp.id,
+    game: opp.game,
+    open: () => state.opps.get(opp.id)?.el,
+  });
 }
 
 /** A casa está marcada no filtro Casas (a aumentada conta como a própria casa). */
@@ -2078,14 +2084,13 @@ function bindFocusBook() {
 }
 
 function alertPromo(p) {
-  if (state.sound) beep();
-  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-    const gain = p.boostPct != null ? ` (+${p.boostPct.toFixed(0)}%)` : '';
-    new Notification(`⚡ ${BOOK_LABEL[p.book] ?? p.book}: nova ${p.kind === 'special' ? 'promoção' : 'aumentada'}${gain}`, {
-      body: `${p.eventName}\n${p.selection} @ ${p.baseOdds ? `${fmtOdds(p.baseOdds)} → ` : ''}${fmtOdds(p.odds)}`,
-      tag: `promo:${p.id}`,
-    });
-  }
+  notify('promo', {
+    title: `${BOOK_LABEL[p.book] ?? p.book}: nova ${p.kind === 'special' ? 'promoção' : 'aumentada'}`,
+    body: `${p.eventName}\n${p.selection} @ ${p.baseOdds ? `${fmtOdds(p.baseOdds)} → ` : ''}${fmtOdds(p.odds)}`,
+    // Super Odd sem odd normal não tem % de aumento: passa por qualquer mínimo.
+    value: p.boostPct ?? null,
+    tag: `promo:${p.id}`,
+  });
 }
 
 /** Casas que aparecem na escolha de alertas. */
@@ -2131,12 +2136,6 @@ function bindAlertBooks() {
     save();
     render();
   });
-  const promos = $('#alert-promos');
-  promos.checked = state.alertPromos;
-  promos.addEventListener('change', () => {
-    state.alertPromos = promos.checked;
-    localStorage.setItem('alertPromos', promos.checked ? '1' : '0');
-  });
   render();
   $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size}/${ALERT_BOOK_IDS.length}` : '';
 }
@@ -2173,17 +2172,239 @@ function setServerMaxLoss(v) {
   }
 }
 
+// ------------------------------------------------------------------ alertas por aba
+
+/** Aparência e unidade do mínimo de cada aba com alerta. */
+const NOTIFY_TABS = {
+  arb: { label: 'Arbitragem', icon: 'scale', color: '#79b8ff', min: 'Lucro' },
+  live: { label: 'Ao vivo', icon: 'radio', color: '#ff8f9b', min: 'Lucro' },
+  boost: { label: 'Aumentadas', icon: 'zap', color: '#ffd17a', min: 'Lucro' },
+  promo: { label: 'Promoções', icon: 'percent', color: '#c59bff', min: 'Aumento' },
+  ev: { label: 'Valor (EV+)', icon: 'sparkles', color: '#70ddb4', min: 'EV' },
+};
+const SOUND_LABEL = { chime: 'Sino', beep: 'Bipe', cash: 'Moedas', alarm: 'Sirene', soft: 'Suave', ping: 'Gota', none: 'Mudo' };
+
+function readNotify() {
+  // Toques diferentes por padrão: dá para saber a aba só de ouvir.
+  const def = {
+    arb: { sound: 'chime' },
+    live: { sound: 'alarm' },
+    boost: { sound: 'cash' },
+    promo: { sound: 'soft', on: localStorage.getItem('alertPromos') !== '0' },
+    ev: { sound: 'ping' },
+  };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('notifyCfg') || '{}') || {}; } catch {}
+  const out = {};
+  for (const [k, d] of Object.entries(def)) out[k] = { on: true, toast: true, desktop: true, min: 0, ...d, ...(saved[k] ?? {}) };
+  return out;
+}
+const saveNotify = () => {
+  try { localStorage.setItem('notifyCfg', JSON.stringify(state.notify)); } catch {}
+};
+
 let audioCtx;
-function beep() {
+/** Notas de cada toque: [início s, frequência Hz, duração s, forma de onda, volume relativo]. */
+const SOUND_FX = {
+  beep: [[0, 880, 0.25, 'sine', 1]],
+  chime: [[0, 880, 0.45, 'sine', 1], [0.13, 1318.5, 0.6, 'sine', 0.8]],
+  cash: [[0, 1568, 0.09, 'square', 0.35], [0.09, 2093, 0.3, 'square', 0.35], [0.2, 2637, 0.35, 'sine', 0.5]],
+  alarm: [[0, 988, 0.13, 'sawtooth', 0.45], [0.16, 740, 0.13, 'sawtooth', 0.45], [0.32, 988, 0.13, 'sawtooth', 0.45], [0.48, 740, 0.13, 'sawtooth', 0.45]],
+  soft: [[0, 523.3, 0.5, 'triangle', 1], [0.16, 659.3, 0.6, 'triangle', 0.9]],
+  ping: [[0, 1760, 0.18, 'sine', 0.9], [0.05, 2637, 0.3, 'sine', 0.4]],
+};
+function playSound(name) {
+  const notes = SOUND_FX[name];
+  if (!notes || state.volume <= 0) return;
   audioCtx ??= new AudioContext();
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  osc.frequency.value = 880;
-  gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.25);
-  osc.connect(gain).connect(audioCtx.destination);
-  osc.start();
-  osc.stop(audioCtx.currentTime + 0.25);
+  const t0 = audioCtx.currentTime + 0.01;
+  for (const [at, freq, dur, type, vol] of notes) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    const peak = 0.22 * state.volume * vol;
+    gain.gain.setValueAtTime(0.0001, t0 + at);
+    gain.gain.exponentialRampToValueAtTime(peak, t0 + at + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t0 + at);
+    osc.stop(t0 + at + dur + 0.02);
+  }
+}
+
+/** Alertas que chegaram com o painel em segundo plano (vão para o título da página). */
+let unseen = 0;
+const baseTitle = document.title;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    unseen = 0;
+    document.title = baseTitle;
+  }
+});
+
+function clearTabAlert(tab) {
+  for (const b of document.querySelectorAll(`.tab[data-tab="${tab}"]`)) b.classList.remove('has-alert');
+}
+
+/**
+ * Dispara o alerta de uma aba conforme a configuração dela: toque, aviso na tela (painel aberto),
+ * notificação do sistema (painel em segundo plano) e ponto pulsando na aba.
+ * `value` em %; null passa por qualquer mínimo.
+ */
+function notify(tab, { title, body, value = null, tag, game, open }, force = false) {
+  const cfg = state.notify[tab];
+  const meta = NOTIFY_TABS[tab];
+  if (!cfg || (!force && (!cfg.on || (value != null && value < cfg.min - 1e-9)))) return;
+  if (state.sound && cfg.sound !== 'none') playSound(cfg.sound);
+  const go = () => goToAlert(tab, game, open);
+  if (document.hidden) {
+    unseen++;
+    document.title = `(${unseen}) ${baseTitle}`;
+    if (cfg.desktop && 'Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification(`${meta.label}${value != null ? ` · ${pct(value, 2)}` : ''}`, { body: `${title}\n${body}`, tag, icon: '/hero-sures-112.png' });
+      n.onclick = () => {
+        window.focus();
+        go();
+        n.close();
+      };
+    }
+  } else if (cfg.toast) showToast(tab, { title, body, value, go });
+  if (state.tab !== tab) for (const b of document.querySelectorAll(`.tab[data-tab="${tab}"]`)) b.classList.add('has-alert');
+}
+
+/** Abre a aba do alerta (e a categoria certa) e destaca o card, se ele ainda existir. */
+function goToAlert(tab, game, open) {
+  if (game && tab !== 'boost' && tab !== 'promo' && isSport(game) !== (state.universe === 'sports')) {
+    state.universe = isSport(game) ? 'sports' : 'esports';
+    localStorage.setItem('universe', state.universe);
+  }
+  if (state.tab !== tab) setTab(tab);
+  else clearTabAlert(tab);
+  setTimeout(() => {
+    const el = open?.();
+    if (!el || el.hidden || !el.isConnected) return window.scrollTo({ top: 0, behavior: 'smooth' });
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.remove('alert-flash');
+    void el.offsetWidth;
+    el.classList.add('alert-flash');
+  }, 120);
+}
+
+const TOAST_MS = 9000;
+const TOAST_MAX = 4;
+function showToast(tab, { title, body, value, go }) {
+  const meta = NOTIFY_TABS[tab];
+  const box = $('#toasts');
+  if (!box) return;
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.style.setProperty('--tc', meta.color);
+  t.style.setProperty('--life', `${TOAST_MS}ms`);
+  t.setAttribute('role', 'status');
+  t.innerHTML = `<span class="toast-ico"><i class="ui" style="--icon: url(/icons/ui/${meta.icon}.svg)"></i></span>
+    <div class="toast-main"><div class="toast-head"><span class="toast-tab"></span><b class="toast-val"></b></div>
+    <strong class="toast-title"></strong><small class="toast-body"></small></div>
+    <button type="button" class="toast-x" aria-label="Fechar">×</button><span class="toast-bar"></span>`;
+  $('.toast-tab', t).textContent = meta.label;
+  $('.toast-val', t).textContent = value != null ? pct(value, 2) : 'nova';
+  $('.toast-title', t).textContent = title;
+  $('.toast-body', t).textContent = body;
+  let timer;
+  let left = TOAST_MS;
+  let started = Date.now();
+  const close = () => {
+    clearTimeout(timer);
+    t.classList.add('out');
+    setTimeout(() => t.remove(), 220);
+  };
+  const run = () => {
+    started = Date.now();
+    timer = setTimeout(close, left);
+  };
+  t.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    left -= Date.now() - started;
+    t.classList.add('paused');
+  });
+  t.addEventListener('mouseleave', () => {
+    t.classList.remove('paused');
+    run();
+  });
+  t.addEventListener('click', (e) => {
+    if (!e.target.closest('.toast-x')) go();
+    close();
+  });
+  box.prepend(t);
+  while (box.children.length > TOAST_MAX) box.lastElementChild.remove();
+  run();
+}
+
+/** Monta o painel de alertas: um cartão por aba com interruptor, toque, canais e mínimo. */
+function bindNotify() {
+  const box = $('#notify-tabs');
+  const sounds = Object.entries(SOUND_LABEL).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  for (const [k, meta] of Object.entries(NOTIFY_TABS)) {
+    const cfg = state.notify[k];
+    const card = document.createElement('div');
+    card.className = 'ntab';
+    card.dataset.k = k;
+    card.style.setProperty('--tc', meta.color);
+    card.innerHTML = `<div class="ntab-head">
+        <span class="ntab-ico"><i class="ui" style="--icon: url(/icons/ui/${meta.icon}.svg)"></i></span>
+        <span class="ntab-name">${meta.label}</span>
+        <label class="switch" title="Alertar nesta aba"><input type="checkbox" data-f="on" /><span class="switch-track"></span></label>
+      </div>
+      <div class="ntab-opts">
+        <span class="ntab-sound"><select data-f="sound" aria-label="Toque de ${meta.label}">${sounds}</select><button type="button" class="ntab-play" title="Ouvir"><i class="ui" style="--icon: url(/icons/ui/volume-2.svg)"></i></button></span>
+        <button type="button" class="ntab-chip" data-f="toast" title="Aviso no painel aberto">Tela</button>
+        <button type="button" class="ntab-chip" data-f="desktop" title="Notificação do sistema com o painel em segundo plano">Desktop</button>
+        <label class="ntab-min" title="${meta.min} mínimo para alertar">${meta.min} ≥ <input type="number" data-f="min" min="0" step="0.5" inputmode="decimal" />%</label>
+      </div>`;
+    const sync = () => {
+      card.classList.toggle('off', !cfg.on);
+      $('[data-f=on]', card).checked = cfg.on;
+      $('[data-f=sound]', card).value = cfg.sound;
+      for (const f of ['toast', 'desktop']) $(`[data-f=${f}]`, card).setAttribute('aria-pressed', String(!!cfg[f]));
+      $('[data-f=min]', card).value = cfg.min;
+    };
+    card.addEventListener('change', (e) => {
+      const f = e.target.dataset.f;
+      if (f === 'on') cfg.on = e.target.checked;
+      else if (f === 'sound') {
+        cfg.sound = e.target.value;
+        playSound(cfg.sound);
+      } else if (f === 'min') cfg.min = Math.max(0, Number(String(e.target.value).replace(',', '.')) || 0);
+      saveNotify();
+      sync();
+    });
+    card.addEventListener('click', (e) => {
+      const chip = e.target.closest('.ntab-chip');
+      if (chip) {
+        cfg[chip.dataset.f] = !cfg[chip.dataset.f];
+        saveNotify();
+        sync();
+      } else if (e.target.closest('.ntab-play')) playSound(cfg.sound);
+    });
+    sync();
+    box.append(card);
+  }
+  const vol = $('#notify-volume');
+  vol.value = Math.round(state.volume * 100);
+  vol.addEventListener('change', () => {
+    state.volume = Number(vol.value) / 100;
+    localStorage.setItem('notifyVolume', vol.value);
+    playSound('beep');
+  });
+  $('#notify-test').addEventListener('click', () => {
+    const tabs = Object.keys(NOTIFY_TABS).filter((k) => state.notify[k].on);
+    tabs.forEach((k, i) =>
+      setTimeout(
+        () => notify(k, { title: `Exemplo de alerta · ${NOTIFY_TABS[k].label}`, body: 'Casa A: Time 1 @ 2,10\nCasa B: Time 2 @ 2,05', value: k === 'promo' ? 25 : 2.4 }, true),
+        i * 900,
+      ),
+    );
+  });
 }
 
 // ------------------------------------------------------------------ controles
@@ -2423,8 +2644,9 @@ function initControls() {
   sound.addEventListener('change', () => {
     state.sound = sound.checked;
     localStorage.setItem('sound', state.sound ? '1' : '0');
-    if (state.sound) beep();
+    if (state.sound) playSound(state.notify.arb.sound);
   });
+  bindNotify();
 
   bindAlertBooks();
   bindLossMode();
