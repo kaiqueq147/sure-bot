@@ -17,6 +17,12 @@ const BOOKS = {
   spartans: { label: 'Spartans', color: '#b91c1c' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
+/** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
+const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'betarobet', 'spartans']);
+const bookLogo = (book) => {
+  const b = (book ?? '').replace(/_boost$/, '');
+  return BOOK_LOGOS.has(b) ? `/icons/books/${b}.png` : null;
+};
 const BOOK_LABEL = Object.fromEntries(Object.entries(BOOKS).map(([k, v]) => [k, v.label]));
 
 const GAMES = {
@@ -1875,11 +1881,19 @@ function renderPromos() {
   const good = goodPromos();
   promoSig = good.map((p) => `${p.id}|${p.odds}`).join(',');
   const q = norm(state.promoSearch);
-  const list = good.filter((p) =>
-    (state.promoBook === 'all' || p.book === state.promoBook) &&
+  // Contador de cada casa: os outros filtros valem, o de casa não.
+  const other = good.filter((p) =>
     (state.promoKind === 'all' || p.kind === state.promoKind) &&
     (!state.promoSureOnly || p.coverable) &&
     (!q || norm(`${p.eventName} ${p.league ?? ''} ${p.market} ${p.selection}`).includes(q)));
+  const list = other.filter((p) => state.promoBook === 'all' || p.book === state.promoBook);
+  const perBook = {};
+  for (const p of other) perBook[p.book] = (perBook[p.book] ?? 0) + 1;
+  for (const b of $('#promo-book').querySelectorAll('button[data-value]')) {
+    const n = b.dataset.value === 'all' ? other.length : perBook[b.dataset.value] ?? 0;
+    $('.seg-count', b).textContent = n;
+    b.classList.toggle('empty', n === 0);
+  }
   $('#promo-empty').hidden = list.length > 0;
   $('p', $('#promo-empty')).textContent = state.promos.length ? 'Nenhuma promoção para os filtros atuais' : 'Nenhuma promoção no momento';
   $('#result-count').textContent = `${list.length} ${list.length === 1 ? 'promoção' : 'promoções'}`;
@@ -1892,6 +1906,15 @@ function promoCard(p) {
   const book = BOOKS[p.book] ?? { label: p.book, color: '#8a96ad' };
   $('.promo-book', el).style.setProperty('--b', book.color);
   $('.promo-book-name', el).textContent = book.label;
+  const logo = bookLogo(p.book);
+  if (logo) {
+    const img = document.createElement('img');
+    img.className = 'book-logo';
+    img.src = logo;
+    img.alt = '';
+    img.width = img.height = 16;
+    $('.promo-book .dot', el).replaceWith(img);
+  }
   const game = $('.game', el);
   if (p.game) gameBadge(game, p.game);
   else {
@@ -2008,7 +2031,45 @@ function renderValidity(el, now = Date.now()) {
   return !offerExpired(endsAt, now);
 }
 
+/** Casas com promoções, na ordem do filtro. */
+const PROMO_BOOKS = ['stake', 'play99', 'br365', 'fut365', 'chute', 'bingoemcasa', 'betarobet', 'spartans', 'oddsturbo'];
+function buildPromoBooks() {
+  const box = $('#promo-book');
+  const mk = (value, label, color, logo) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.value = value;
+    b.setAttribute('aria-pressed', String(state.promoBook === value));
+    b.style.setProperty('--b', color);
+    b.title = label;
+    if (logo) {
+      const img = document.createElement('img');
+      img.className = 'seg-logo';
+      img.src = logo;
+      img.alt = '';
+      img.width = img.height = 20;
+      img.loading = 'lazy';
+      b.append(img);
+    } else {
+      const i = document.createElement('i');
+      i.className = 'ui seg-logo';
+      i.style.setProperty('--icon', 'url(/icons/ui/layers.svg)');
+      b.append(i);
+    }
+    const name = document.createElement('span');
+    name.className = 'seg-name';
+    name.textContent = label;
+    const count = document.createElement('b');
+    count.className = 'seg-count';
+    count.textContent = '0';
+    b.append(name, count);
+    return b;
+  };
+  box.replaceChildren(mk('all', 'Todas', '#79b8ff', null), ...PROMO_BOOKS.map((id) => mk(id, BOOKS[id].label, BOOKS[id].color, bookLogo(id))));
+}
+
 function bindPromoControls() {
+  buildPromoBooks();
   for (const [id, key] of [['#promo-book', 'promoBook'], ['#promo-kind', 'promoKind']]) {
     $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button[data-value]');
