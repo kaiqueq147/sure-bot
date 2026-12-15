@@ -2012,7 +2012,11 @@ const promoKey = (p) => `${p.book}:${p.id.split(':')[1]}`;
 function goodPromos(sures = sureKeys()) {
   const now = Date.now();
   // "Só alvos": tudo o que bate um alvo, mesmo abaixo do aumento mínimo ou fechando sure.
-  if (state.targetOnly) return state.promos.filter((p) => !offerExpired(p.endsAt, now) && targetHits(p).length);
+  // Se nada bate agora, mostra todas (com aviso), para a aba não parecer vazia.
+  if (state.targetOnly) {
+    const hits = state.promos.filter((p) => !offerExpired(p.endsAt, now) && targetHits(p).length);
+    if (hits.length) return hits;
+  }
   return state.promos.filter((p) => !offerExpired(p.endsAt, now) && !sures.has(promoKey(p)) && (p.kind === 'special' || (p.boostPct ?? 0) >= state.promoMinBoost));
 }
 
@@ -2086,15 +2090,12 @@ function renderPromos() {
     b.classList.toggle('empty', n === 0);
   }
   $('#promo-empty').hidden = list.length > 0;
-  // "Só alvos" ligado e nada bate: diz isso (senão parece que as casas não têm promoção).
-  const onlyTargets = state.targetOnly && state.promos.length > 0;
-  $('p', $('#promo-empty')).textContent = onlyTargets
-    ? `${state.promos.length} promoções, mas nenhuma bate seus alvos agora (${state.targets.map(targetLabel).join(' · ') || 'nenhum alvo'}). O filtro "só as que batem um alvo" está ligado.`
-    : state.promos.length
-      ? 'Nenhuma promoção para os filtros atuais'
-      : 'Nenhuma promoção no momento';
-  $('#promo-show-all').hidden = !onlyTargets;
-  $('small', $('#promo-empty')).hidden = onlyTargets;
+  // "Só alvos" ligado e nada bate: a lista volta a mostrar todas, com um aviso no topo.
+  const noHits = state.targetOnly && !state.promos.some((p) => !offerExpired(p.endsAt) && targetHits(p).length);
+  const fallback = $('#promo-target-fallback');
+  fallback.hidden = !noHits;
+  if (noHits) $('span', fallback).textContent = `Nenhuma promoção bate seus alvos agora (${state.targets.map(targetLabel).join(' · ') || 'nenhum alvo'}): mostrando todas. Você é avisado quando uma bater.`;
+  $('p', $('#promo-empty')).textContent = state.promos.length ? 'Nenhuma promoção para os filtros atuais' : 'Nenhuma promoção no momento';
   $('#result-count').textContent = `${list.length} ${list.length === 1 ? 'promoção' : 'promoções'}`;
   const feed = $('#promo-feed');
   feed.replaceChildren(...list.map((p) => promoCard(p)));
@@ -2400,10 +2401,6 @@ function bindTargets() {
     updateEmpty();
   });
   btn.classList.toggle('filtering', state.targetOnly);
-  $('#promo-show-all').addEventListener('click', () => {
-    only.checked = false;
-    only.dispatchEvent(new Event('change'));
-  });
   syncKind();
   updateTargetCount();
 }

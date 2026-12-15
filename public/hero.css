@@ -1707,5 +1707,9 @@ body.compact .feed > .quote-card .bet-lines tbody:has(.mirrors:not([hidden])) .s
   .promo-targets-btn { flex: 1 1 auto; justify-content: center; }
   .pt-add > * { flex: 1 1 auto; }
 }
-#promo-show-all { display: block; margin: 10px auto 0; }
-#promo-show-all[hidden] { display: none; }
+.promo-target-fallback {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid rgba(143, 215, 255, .35); background: rgba(143, 215, 255, .08); color: #d6efff; font-size: 13px;
+}
+.promo-target-fallback[hidden] { display: none; }
+.promo-target-fallback .ui { width: 16px; height: 16px; flex: none; color: #8fd7ff; }
