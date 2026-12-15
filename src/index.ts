@@ -1032,6 +1032,7 @@ setInterval(() => {
 // requisição é feita e nada dela chega ao painel.
 if (config.simulator) mountBook('simulator');
 for (const book of configuredBooks) if (!disabledBooks.has(book)) mountBook(book);
+if (disabledBooks.size) log.info(`casas removidas (sem consulta nem dados): ${[...disabledBooks].map(bookName).join(', ')}`);
 for (const s of listSources()) {
   Promise.resolve(s.start()).catch((err) => log.error(`falha ao iniciar ${s.name}`, err));
 }
