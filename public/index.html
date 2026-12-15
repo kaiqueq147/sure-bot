@@ -46,6 +46,9 @@
         <button type="button" class="tab" data-tab="hist">
           <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i>Histórico
         </button>
+        <button type="button" class="tab" data-tab="calc">
+          <i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i>Calculadora
+        </button>
       </nav>
         <div class="connection">
           <span class="pill" id="conn-pill"><i></i>Conectando…</span>
@@ -95,6 +98,9 @@
       </button>
       <button type="button" class="tab" data-tab="hist">
         <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="tab-label">Histórico</span>
+      </button>
+      <button type="button" class="tab" data-tab="calc">
+        <i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i><span class="tab-label">Calculadora</span>
       </button>
       <section class="sources" aria-label="Fontes de odds">
         <span><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i> Fontes de odds</span>
@@ -289,6 +295,38 @@
         <div id="ev-feed" class="feed"></div>
         <button type="button" class="more" id="ev-more" data-kind="ev" hidden></button>
       </section>
+      <section id="tab-calc" class="calc" hidden>
+        <div class="calc-head">
+          <p class="calc-lead">Digite a odd que a casa está mostrando agora e veja quanto apostar em cada lado. Se você já apostou em uma casa e a odd da outra mudou, marque <strong>Já apostei</strong> nela: a calculadora refaz só o que falta.</p>
+          <div class="calc-opts">
+            <label class="calc-field calc-total">
+              <span>Total a apostar</span>
+              <span class="calc-adorn"><span class="calc-cur-sym">R$</span><input type="number" id="calc-total" min="0" step="10" inputmode="decimal" /></span>
+            </label>
+            <div class="promo-seg calc-seg" id="calc-cur" role="group" aria-label="Moeda">
+              <button type="button" data-value="BRL" aria-pressed="true">R$</button>
+              <button type="button" data-value="USD" aria-pressed="false">US$</button>
+            </div>
+            <label class="calc-field">
+              <span>Arredondar apostas</span>
+              <select id="calc-round">
+                <option value="0.01">Centavos</option>
+                <option value="0.5">0,50</option>
+                <option value="1">1</option>
+                <option value="5">5</option>
+                <option value="10">10</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <p class="calc-source" id="calc-source" hidden></p>
+        <div class="calc-legs" id="calc-legs"></div>
+        <div class="calc-actions">
+          <button type="button" id="calc-add"><i class="ui" style="--icon: url(/icons/ui/plus.svg)"></i>Adicionar resultado</button>
+          <button type="button" id="calc-reset"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar</button>
+        </div>
+        <div class="calc-summary" id="calc-summary" aria-live="polite"></div>
+      </section>
       <section id="tab-hist" hidden>
         <div class="hist-box blocked-box" id="blocked-box" hidden>
           <h3>Pares bloqueados <small class="muted">(marcados como "par errado"; o bot não pareia esses eventos)</small></h3>
@@ -404,6 +442,7 @@
           <ul class="warnings" tabindex="0" aria-label="Avisos"></ul>
           <span class="age"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="age-text"></span></span>
           <div class="card-actions">
+            <button type="button" class="to-calc" title="Levar para a calculadora (para refazer as apostas se a odd mudar)" aria-label="Abrir na calculadora"><i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i></button>
             <button type="button" class="open-both"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i><span class="open-both-text">Abrir casas</span></button>
           </div>
         </footer>

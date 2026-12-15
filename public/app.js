@@ -232,7 +232,7 @@ const state = {
 /** O que a tela mostra agora: arb | ev | hist. */
 const view = () => (state.tab === 'boost' || state.tab === 'live' ? 'arb' : state.tab);
 /** Abas fora do fluxo de cards de arbitragem/EV (sem ordenação, limite de página e filtros do topo). */
-const isPanelTab = (v) => v === 'hist' || v === 'promo';
+const isPanelTab = (v) => v === 'hist' || v === 'promo' || v === 'calc';
 /** Sure com odd aumentada (vai para a aba "Aumentadas", não para "Arbitragem"). */
 const isBoostOpp = (opp) => !!opp.boost;
 /** Jogo já começou (mesmo critério do motor de EV: horário de início no passado). */
@@ -255,7 +255,7 @@ function savedUniverse() {
 function savedTab() {
   const t = localStorage.getItem('tab');
   if (t === 'sports') return localStorage.getItem('sportsView') === 'ev' ? 'ev' : 'arb';
-  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' || t === 'live' ? t : 'arb';
+  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' || t === 'live' || t === 'calc' ? t : 'arb';
 }
 /** Cards por "página" de cada lista. */
 const PAGE = 60;
@@ -1055,6 +1055,7 @@ function createCard(id) {
   el.dataset.id = id;
   $('.open-both', el).addEventListener('click', () => openLegs(id, el));
   $('.take', el).addEventListener('click', () => takeOpportunity(id));
+  $('.to-calc', el).addEventListener('click', () => openInCalc(id));
   $('.wrong-pair', el).addEventListener('click', () => {
     const { opp } = state.opps.get(id);
     const [a, b] = opp.pairEvents;
@@ -1565,6 +1566,260 @@ function alertEv(bet) {
   });
 }
 
+// ------------------------------------------------------------------ calculadora
+
+/**
+ * Calculadora de sure: o usuário digita a odd que a casa mostra agora (ou traz um card com o botão
+ * da calculadora) e ela refaz as apostas. "Já apostei" trava a aposta feita; as outras pernas são
+ * recalculadas para o mesmo retorno (cobrir o que já foi apostado quando a outra odd mudou).
+ */
+const CALC_KEY = 'calc';
+const calc = (() => {
+  try {
+    const s = JSON.parse(localStorage.getItem(CALC_KEY) ?? 'null');
+    if (s && Array.isArray(s.legs) && s.legs.length >= 2) return s;
+  } catch {
+    /* estado antigo ilegível: começa do zero */
+  }
+  return null;
+})() ?? { cur: 'BRL', total: 100, round: 0.01, legs: [calcLeg(), calcLeg()], source: null };
+
+function calcLeg(name = '', odd = '', fee = '') {
+  return { name, odd, fee, locked: false, stake: '', orig: odd === '' ? null : Number(odd) };
+}
+const calcEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const saveCalc = () => localStorage.setItem(CALC_KEY, JSON.stringify(calc));
+const calcNum = (v) => {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  return Number.isFinite(n) ? n : NaN;
+};
+const fmtCalc = (v) => (calc.cur === 'BRL' ? fmtBRL(v) : `US$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const fmtCalcSigned = (v) => `${v >= 0 ? '+' : '−'}${fmtCalc(Math.abs(v))}`;
+const fmtCalcOther = (v) => (calc.cur === 'BRL' ? `≈ ${fmtMoney(v / state.usdBrl)}` : `≈ ${fmtBRL(v * state.usdBrl)}`);
+
+/** Odd efetiva (com a taxa/comissão da exchange descontada do lucro). */
+function calcEff(leg) {
+  const o = calcNum(leg.odd);
+  if (!(o > 1)) return NaN;
+  const fee = calcNum(leg.fee);
+  return applyCommission(o, fee > 0 && fee < 100 ? fee : 0);
+}
+
+/** Apostas, retorno e lucro de cada resultado. */
+function solveCalc() {
+  const effs = calc.legs.map(calcEff);
+  if (effs.some((e) => !(e > 1))) return null;
+  const margin = effs.reduce((a, e) => a + 1 / e, 0);
+  const step = Number(calc.round) || 0.01;
+  const rnd = (v) => Math.max(0, Math.round(v / step) * step);
+  const locked = calc.legs.map((l) => l.locked && calcNum(l.stake) > 0);
+  let stakes;
+  if (locked.some(Boolean)) {
+    // retorno alvo = o maior retorno entre as apostas já feitas; as outras cobrem esse retorno
+    const target = Math.max(...calc.legs.map((l, i) => (locked[i] ? calcNum(l.stake) * effs[i] : 0)));
+    stakes = calc.legs.map((l, i) => (locked[i] ? calcNum(l.stake) : rnd(target / effs[i])));
+  } else {
+    const total = calcNum(calc.total);
+    if (!(total > 0)) return { effs, margin, stakes: null };
+    stakes = effs.map((e) => rnd(total / e / margin));
+  }
+  const spent = stakes.reduce((a, s) => a + s, 0);
+  const returns = stakes.map((s, i) => s * effs[i]);
+  const profits = returns.map((r) => r - spent);
+  return { effs, margin, stakes, spent, returns, profits, locked };
+}
+
+function renderCalcTab() {
+  const box = $('#calc-legs');
+  box.replaceChildren();
+  const names = [...new Set(Object.values(BOOK_LABEL))].filter((n) => n !== 'Simulador').sort();
+  if (!$('#calc-books')) {
+    const dl = document.createElement('datalist');
+    dl.id = 'calc-books';
+    dl.innerHTML = names.map((n) => `<option value="${calcEsc(n)}"></option>`).join('');
+    document.body.append(dl);
+  }
+  calc.legs.forEach((leg, i) => {
+    const el = document.createElement('article');
+    el.className = 'calc-leg';
+    el.dataset.i = i;
+    el.innerHTML = `
+      <header><span class="calc-n">${i + 1}</span><input class="calc-name" list="calc-books" placeholder="Casa / seleção" maxlength="60" />
+        ${calc.legs.length > 2 ? '<button type="button" class="calc-del" title="Remover resultado" aria-label="Remover resultado"><i class="ui" style="--icon: url(/icons/ui/trash-2.svg)"></i></button>' : ''}</header>
+      <div class="calc-inputs">
+        <label class="calc-field calc-odd"><span>Odd agora</span><input type="number" class="calc-odd-in" min="1.01" step="0.01" inputmode="decimal" placeholder="2,00" /><small class="calc-was"></small></label>
+        <label class="calc-field calc-fee"><span>Taxa %</span><input type="number" class="calc-fee-in" min="0" max="99" step="0.5" inputmode="decimal" placeholder="0" title="Comissão da exchange sobre o lucro (ex.: Betfair 6,5%). Casas comuns: deixe vazio." /></label>
+      </div>
+      <label class="calc-lock"><input type="checkbox" class="calc-lock-in" /> Já apostei
+        <span class="calc-adorn"><span class="calc-cur-sym"></span><input type="number" class="calc-stake-in" min="0" step="1" inputmode="decimal" placeholder="valor" /></span></label>
+      <dl class="calc-out">
+        <div class="calc-bet"><dt>Apostar</dt><dd class="o-stake">—</dd></div>
+        <div><dt>Retorno se ganhar</dt><dd class="o-ret">—</dd></div>
+        <div><dt>Lucro se ganhar</dt><dd class="o-profit">—</dd></div>
+      </dl>`;
+    $('.calc-name', el).value = leg.name;
+    $('.calc-odd-in', el).value = leg.odd;
+    $('.calc-fee-in', el).value = leg.fee;
+    $('.calc-lock-in', el).checked = leg.locked;
+    $('.calc-stake-in', el).value = leg.stake;
+    box.append(el);
+  });
+  $('#calc-total').value = calc.total;
+  $('#calc-round').value = String(calc.round);
+  for (const b of $('#calc-cur').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.value === calc.cur));
+  $('#calc-add').disabled = calc.legs.length >= 4;
+  const src = $('#calc-source');
+  src.hidden = !calc.source;
+  if (calc.source) src.innerHTML = `<i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span>Trazido do card: <strong>${calcEsc(calc.source)}</strong>. As odds ao lado de "era" são as do card; troque pela odd que a casa mostra agora.</span>`;
+  updateCalc();
+}
+
+/** Só atualiza os números (sem refazer o DOM, para não perder o foco do campo). */
+function updateCalc() {
+  for (const s of document.querySelectorAll('#tab-calc .calc-cur-sym')) s.textContent = calc.cur === 'BRL' ? 'R$' : 'US$';
+  const r = solveCalc();
+  const anyLock = !!r?.locked?.some(Boolean);
+  $('#calc-total').disabled = anyLock;
+  $('#calc-total').title = anyLock ? 'Com uma aposta já feita, o total sai do valor que você apostou' : '';
+  for (const el of document.querySelectorAll('#calc-legs .calc-leg')) {
+    const i = Number(el.dataset.i);
+    const leg = calc.legs[i];
+    el.classList.toggle('locked', leg.locked);
+    $('.calc-stake-in', el).disabled = !leg.locked;
+    const was = $('.calc-was', el);
+    const now = calcNum(leg.odd);
+    if (leg.orig && now > 1 && Math.abs(now - leg.orig) > 1e-9) {
+      was.textContent = `era ${fmtOdds(leg.orig)} ${now > leg.orig ? '↑' : '↓'}`;
+      was.className = `calc-was ${now > leg.orig ? 'up' : 'down'}`;
+    } else {
+      was.textContent = leg.orig ? `era ${fmtOdds(leg.orig)}` : '';
+      was.className = 'calc-was';
+    }
+    const ok = r?.stakes;
+    $('.o-stake', el).textContent = ok ? fmtCalc(r.stakes[i]) : '—';
+    $('.o-stake', el).title = ok ? fmtCalcOther(r.stakes[i]) : '';
+    $('.o-ret', el).textContent = ok ? fmtCalc(r.returns[i]) : '—';
+    const p = $('.o-profit', el);
+    p.textContent = ok ? fmtCalcSigned(r.profits[i]) : '—';
+    p.className = `o-profit ${ok ? (r.profits[i] >= 0 ? 'pos' : 'neg') : ''}`;
+  }
+  const sum = $('#calc-summary');
+  if (!r) {
+    sum.className = 'calc-summary';
+    sum.innerHTML = '<p class="muted">Preencha a odd de todos os resultados (maior que 1).</p>';
+    return;
+  }
+  const theo = (1 / r.margin - 1) * 100;
+  if (!r.stakes) {
+    sum.className = `calc-summary ${theo >= 0 ? 'good' : 'bad'}`;
+    sum.innerHTML = `<div><span>Lucro teórico</span><strong>${pct(theo, 2)}</strong></div><p class="muted">Informe o total a apostar.</p>`;
+    return;
+  }
+  const min = Math.min(...r.profits);
+  const max = Math.max(...r.profits);
+  // diferença só de arredondamento: o lucro é o mesmo em qualquer resultado
+  const same = max - min < Math.max(0.05, (Number(calc.round) || 0.01) * 2);
+  const roi = (min / r.spent) * 100;
+  sum.className = `calc-summary ${min >= 0 ? 'good' : 'bad'}`;
+  const verdict = min >= 0 ? 'Ainda é sure' : max < 0 ? 'Perde em qualquer resultado' : 'Não cobre todos os resultados';
+  sum.innerHTML = `
+    <div class="calc-verdict"><i class="ui" style="--icon: url(/icons/ui/${min >= 0 ? 'circle-check' : 'triangle-alert'}.svg)"></i><strong>${verdict}</strong></div>
+    <div><span>Lucro teórico</span><strong>${pct(theo, 2)}</strong></div>
+    <div><span>Total apostado</span><strong>${fmtCalc(r.spent)}</strong><small>${fmtCalcOther(r.spent)}</small></div>
+    <div><span>${same ? (min >= 0 ? 'Lucro garantido' : 'Prejuízo') : 'Lucro (pior / melhor)'}</span><strong class="${min >= 0 ? 'pos' : 'neg'}">${same ? fmtCalcSigned(min) : `${fmtCalcSigned(min)} / ${fmtCalcSigned(max)}`}</strong><small>${pct(roi, 2)} do total</small></div>`;
+}
+
+/** Leva um card de sure para a calculadora, com as odds dele como "era". */
+function openInCalc(id) {
+  const entry = state.opps.get(id);
+  if (!entry) return;
+  const { opp } = entry;
+  calc.legs = opp.legs.map((l) => {
+    const sel = l.selection || (l.side === 'D' ? 'Empate' : '');
+    const o = Number(l.odds);
+    // taxa equivalente: o que separa a odd cotada da efetiva (comissão/taxa da exchange)
+    const eff = Number(l.effectiveOdds ?? o);
+    const fee = o > 1 && eff < o ? Math.round((1 - (eff - 1) / (o - 1)) * 1000) / 10 : '';
+    const leg = calcLeg(`${BOOK_LABEL[l.book] ?? l.book}${sel ? ` · ${sel}` : ''}${l.lay ? ' (lay)' : ''}`, String(o), fee === '' ? '' : String(fee));
+    return leg;
+  });
+  calc.total = calc.cur === 'BRL' ? Math.round(state.bankroll * state.usdBrl) : state.bankroll;
+  calc.source = `${opp.eventName}${opp.marketLabel ? ` · ${opp.marketLabel}` : ''}`;
+  saveCalc();
+  setTab('calc');
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function initCalc() {
+  const legs = $('#calc-legs');
+  legs.addEventListener('input', (e) => {
+    const el = e.target.closest('.calc-leg');
+    if (!el) return;
+    const leg = calc.legs[Number(el.dataset.i)];
+    const t = e.target;
+    if (t.classList.contains('calc-name')) leg.name = t.value;
+    else if (t.classList.contains('calc-odd-in')) leg.odd = t.value;
+    else if (t.classList.contains('calc-fee-in')) leg.fee = t.value;
+    else if (t.classList.contains('calc-stake-in')) leg.stake = t.value;
+    else if (t.classList.contains('calc-lock-in')) {
+      leg.locked = t.checked;
+      if (t.checked && !(calcNum(leg.stake) > 0)) {
+        // sugere a aposta que a calculadora mandava fazer antes de travar
+        leg.locked = false;
+        const r = solveCalc();
+        leg.locked = true;
+        if (r?.stakes) leg.stake = String(Math.round(r.stakes[Number(el.dataset.i)] * 100) / 100);
+        $('.calc-stake-in', el).value = leg.stake;
+        $('.calc-stake-in', el).focus();
+      }
+    }
+    saveCalc();
+    updateCalc();
+  });
+  legs.addEventListener('click', (e) => {
+    const del = e.target.closest('.calc-del');
+    if (!del) return;
+    calc.legs.splice(Number(del.closest('.calc-leg').dataset.i), 1);
+    saveCalc();
+    renderCalcTab();
+  });
+  $('#calc-total').addEventListener('input', (e) => {
+    calc.total = e.target.value;
+    saveCalc();
+    updateCalc();
+  });
+  $('#calc-round').addEventListener('change', (e) => {
+    calc.round = Number(e.target.value);
+    saveCalc();
+    updateCalc();
+  });
+  $('#calc-cur').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-value]');
+    if (!b || b.dataset.value === calc.cur) return;
+    // converte os valores digitados para a nova moeda
+    const k = b.dataset.value === 'BRL' ? state.usdBrl : 1 / state.usdBrl;
+    const conv = (v) => (calcNum(v) > 0 ? String(Math.round(calcNum(v) * k * 100) / 100) : v);
+    calc.total = conv(calc.total);
+    for (const l of calc.legs) l.stake = conv(l.stake);
+    calc.cur = b.dataset.value;
+    saveCalc();
+    renderCalcTab();
+  });
+  $('#calc-add').addEventListener('click', () => {
+    if (calc.legs.length >= 4) return;
+    calc.legs.push(calcLeg());
+    saveCalc();
+    renderCalcTab();
+    $(`#calc-legs .calc-leg:last-child .calc-odd-in`)?.focus();
+  });
+  $('#calc-reset').addEventListener('click', () => {
+    calc.legs = [calcLeg(), calcLeg()];
+    calc.source = null;
+    saveCalc();
+    renderCalcTab();
+  });
+}
+
 function setTab(tab) {
   state.tab = tab;
   localStorage.setItem('tab', tab);
@@ -1572,12 +1827,13 @@ function setTab(tab) {
   document.body.dataset.tab = v;
   document.body.dataset.subtab = tab;
   document.body.dataset.universe = state.universe;
-  $('#panel-title').textContent = { arb: 'Arbitragens', live: 'Arbitragens ao vivo', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico' }[tab];
+  $('#panel-title').textContent = { arb: 'Arbitragens', live: 'Arbitragens ao vivo', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico', calc: 'Calculadora' }[tab];
   for (const b of document.querySelectorAll('#universe .uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
   $('#tab-arb').hidden = v !== 'arb';
   $('#tab-ev').hidden = v !== 'ev';
   $('#tab-hist').hidden = v !== 'hist';
   $('#tab-promo').hidden = v !== 'promo';
+  $('#tab-calc').hidden = v !== 'calc';
   clearTabAlert(tab);
   for (const b of document.querySelectorAll('.tab')) {
     b.classList.toggle('active', b.dataset.tab === tab);
@@ -1592,6 +1848,7 @@ function setTab(tab) {
   chipsSig = '';
   if (tab === 'hist') return void loadReport();
   if (tab === 'promo') return void renderPromos();
+  if (tab === 'calc') return void renderCalcTab();
   reportRequest?.abort();
   clearTimeout(reportTimer);
   renderSortOptions();
@@ -3007,6 +3264,7 @@ function initControls() {
     localStorage.setItem(`sort-${kind}`, e.target.value);
     scheduleSort();
   });
+  initCalc();
   setTab(state.tab);
 
   const compact = $('#compact');
