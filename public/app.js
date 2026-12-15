@@ -24,8 +24,8 @@ const BOOKS = {
 /** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
 const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans']);
 /**
- * Sites que usam o sportsbook da Altenar com as mesmas odds: a perna "Altenar" abre o jogo em
- * qualquer um deles (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).
+ * Sites que usam o sportsbook da Altenar com as mesmas odds: a perna "Altenar" abre o jogo direto
+ * em um deles, sorteado a cada clique (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).
  */
 const ALTENAR_SITES = [
   ['BR365', 'https://br365.io'],
@@ -35,42 +35,8 @@ const ALTENAR_SITES = [
   ['Betarobet', 'https://betarobet.com'],
   ['Betou', 'https://betou.fun'],
 ];
-/** Menu único (preso ao body) com o jogo em cada site da Altenar: o card corta o que passa da borda. */
-const mirrorMenu = document.createElement('div');
-mirrorMenu.className = 'mirrors-menu';
-mirrorMenu.hidden = true;
-document.body.append(mirrorMenu);
-const closeMirrorMenu = () => {
-  mirrorMenu.hidden = true;
-  document.querySelector('.mirrors button[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
-};
-function openMirrorMenu(button, path) {
-  const wasOpen = button.getAttribute('aria-expanded') === 'true';
-  closeMirrorMenu();
-  if (wasOpen) return;
-  mirrorMenu.replaceChildren(...ALTENAR_SITES.map(([name, origin]) => {
-    const a = document.createElement('a');
-    a.href = origin + path;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.textContent = name;
-    a.addEventListener('click', closeMirrorMenu);
-    return a;
-  }));
-  mirrorMenu.hidden = false;
-  const r = button.getBoundingClientRect();
-  const { width, height } = mirrorMenu.getBoundingClientRect();
-  mirrorMenu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`;
-  mirrorMenu.style.top = `${r.bottom + 4 + height > innerHeight ? r.top - height - 4 : r.bottom + 4}px`;
-  button.setAttribute('aria-expanded', 'true');
-}
-document.addEventListener('click', (e) => {
-  if (!mirrorMenu.hidden && !mirrorMenu.contains(e.target) && !e.target.closest?.('.mirrors button')) closeMirrorMenu();
-});
-addEventListener('scroll', () => { if (!mirrorMenu.hidden) closeMirrorMenu(); }, { passive: true, capture: true });
-addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMirrorMenu(); });
 
-/** Botão "Abrir em" nas pernas da casa "altenar" (o mesmo jogo, com as mesmas odds, em cada site). */
+/** Botão "Abrir" nas pernas da casa "altenar": abre o jogo em um site sorteado da Altenar. */
 function renderMirrors(el, leg) {
   const on = leg.book === 'altenar' && /^https?:/.test(leg.url ?? '');
   el.hidden = !on;
@@ -79,14 +45,14 @@ function renderMirrors(el, leg) {
   if (el.firstChild) return;
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = 'Abrir em';
-  button.title = 'O mesmo jogo, com as mesmas odds, em cada site da Altenar';
-  button.setAttribute('aria-haspopup', 'menu');
-  button.setAttribute('aria-expanded', 'false');
+  button.textContent = 'Abrir';
+  button.title = 'Abre o jogo em um site da Altenar, sorteado a cada clique (as odds são as mesmas em todos)';
   button.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    openMirrorMenu(button, el.dataset.path);
+    const [name, origin] = ALTENAR_SITES[Math.floor(Math.random() * ALTENAR_SITES.length)];
+    window.open(origin + el.dataset.path, '_blank', 'noopener,noreferrer');
+    button.title = `Aberto em ${name} · as odds são as mesmas em todos os sites da Altenar`;
   });
   el.append(button);
 }
