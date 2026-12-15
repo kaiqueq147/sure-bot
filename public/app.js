@@ -1569,164 +1569,321 @@ function alertEv(bet) {
 // ------------------------------------------------------------------ calculadora
 
 /**
- * Calculadora de sure: o usuário digita a odd que a casa mostra agora (ou traz um card com o botão
- * da calculadora) e ela refaz as apostas. "Já apostei" trava a aposta feita; as outras pernas são
- * recalculadas para o mesmo retorno (cobrir o que já foi apostado quando a outra odd mudou).
+ * Calculadora de surebet (no modelo da do surebet.com):
+ * - 2, 3 ou mais resultados; fórmulas 1-2, 1-X2, 1X-2, handicap asiático e mais/menos (com linhas)
+ * - lay (aposta contra): odd equivalente odd/(odd-1); mostra responsabilidade e aposta a favor
+ * - comissão: negativa = sobre a aposta (odd × (1 - c)); positiva = sobre o lucro (1 + (odd-1)(1 - c))
+ * - D: resultados que recebem o lucro (os desmarcados só empatam); F: valor fixo (total ou uma aposta)
+ * - moeda por linha (R$/US$), câmbio próprio e arredondamento
+ * O botão de calculadora dos cards traz casas, odds e taxas; a odd do card fica como "era".
  */
-const CALC_KEY = 'calc';
+const CALC_KEY = 'calc2';
+const CALC_TYPES = {
+  2: [
+    ['12', '1 - 2'],
+    ['1-x2', '1 - X2'],
+    ['1x-2', '1X - 2'],
+    ['ah', 'H1 ( ) - H2 ( )  · handicap asiático'],
+    ['ou', 'Mais de ( ) - Menos de ( )'],
+  ],
+  3: [['1x2', '1 - X - 2']],
+  4: [['n', 'Vários resultados']],
+};
+const CALC_LABELS = { '12': ['1', '2'], '1-x2': ['1', 'X2'], '1x-2': ['1X', '2'], ah: ['H1', 'H2'], ou: ['Mais', 'Menos'], '1x2': ['1', 'X', '2'] };
+const calcEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function calcLeg(o = {}) {
+  return { name: '', odd: '', fee: '', lay: false, line: '', cur: null, d: true, stake: '', orig: null, ...o };
+}
+function calcDefault() {
+  return { v: 2, n: 2, type: '12', cur: 'BRL', total: '100', fixed: 'total', showFee: false, ownRate: false, rate: '', round: false, step: '1', roundFx: false, legs: [calcLeg(), calcLeg()], source: null };
+}
 const calc = (() => {
   try {
     const s = JSON.parse(localStorage.getItem(CALC_KEY) ?? 'null');
-    if (s && Array.isArray(s.legs) && s.legs.length >= 2) return s;
+    if (s?.v === 2 && Array.isArray(s.legs) && s.legs.length >= 2) return s;
   } catch {
-    /* estado antigo ilegível: começa do zero */
+    /* estado ilegível: começa do zero */
   }
-  return null;
-})() ?? { cur: 'BRL', total: 100, round: 0.01, legs: [calcLeg(), calcLeg()], source: null };
-
-function calcLeg(name = '', odd = '', fee = '') {
-  return { name, odd, fee, locked: false, stake: '', orig: odd === '' ? null : Number(odd) };
-}
-const calcEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  return calcDefault();
+})();
 const saveCalc = () => localStorage.setItem(CALC_KEY, JSON.stringify(calc));
 const calcNum = (v) => {
-  const n = Number(String(v ?? '').replace(',', '.'));
-  return Number.isFinite(n) ? n : NaN;
+  const n = Number(String(v ?? '').trim().replace(',', '.'));
+  return String(v ?? '').trim() === '' || !Number.isFinite(n) ? NaN : n;
 };
-const fmtCalc = (v) => (calc.cur === 'BRL' ? fmtBRL(v) : `US$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const fmtCalcSigned = (v) => `${v >= 0 ? '+' : '−'}${fmtCalc(Math.abs(v))}`;
-const fmtCalcOther = (v) => (calc.cur === 'BRL' ? `≈ ${fmtMoney(v / state.usdBrl)}` : `≈ ${fmtBRL(v * state.usdBrl)}`);
+const calcRate = () => (calc.ownRate && calcNum(calc.rate) > 0 ? calcNum(calc.rate) : state.usdBrl);
+const legCur = (leg) => leg.cur ?? calc.cur;
+/** Converte entre R$ e US$ pelo câmbio da calculadora. */
+const calcConv = (v, from, to) => (from === to ? v : from === 'USD' ? v * calcRate() : v / calcRate());
+const calcSym = (cur) => (cur === 'BRL' ? 'R$' : 'US$');
+const fmtCur = (v, cur) => `${calcSym(cur)} ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtCurSigned = (v, cur) => `${v >= 0 ? '+' : '−'}${fmtCur(Math.abs(v), cur)}`;
+const fmt2 = (v) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** Odd efetiva (com a taxa/comissão da exchange descontada do lucro). */
+/** Odd efetiva (back equivalente, já com a comissão). */
 function calcEff(leg) {
   const o = calcNum(leg.odd);
   if (!(o > 1)) return NaN;
-  const fee = calcNum(leg.fee);
-  return applyCommission(o, fee > 0 && fee < 100 ? fee : 0);
+  const base = leg.lay ? o / (o - 1) : o;
+  const c = calcNum(leg.fee);
+  if (!(Math.abs(c) < 100)) return base;
+  return c < 0 ? base * (1 + c / 100) : 1 + (base - 1) * (1 - c / 100);
 }
 
-/** Apostas, retorno e lucro de cada resultado. */
 function solveCalc() {
-  const effs = calc.legs.map(calcEff);
-  if (effs.some((e) => !(e > 1))) return null;
-  const margin = effs.reduce((a, e) => a + 1 / e, 0);
-  const step = Number(calc.round) || 0.01;
-  const rnd = (v) => Math.max(0, Math.round(v / step) * step);
-  const locked = calc.legs.map((l) => l.locked && calcNum(l.stake) > 0);
-  let stakes;
-  if (locked.some(Boolean)) {
-    // retorno alvo = o maior retorno entre as apostas já feitas; as outras cobrem esse retorno
-    const target = Math.max(...calc.legs.map((l, i) => (locked[i] ? calcNum(l.stake) * effs[i] : 0)));
-    stakes = calc.legs.map((l, i) => (locked[i] ? calcNum(l.stake) : rnd(target / effs[i])));
+  const legs = calc.legs;
+  const effs = legs.map(calcEff);
+  if (effs.some((e) => !(e > 1))) return { effs, ok: false };
+  const B = calc.cur;
+  const inC = legs.map((l) => l.d);
+  if (!inC.some(Boolean)) inC.fill(true);
+  const SU = effs.reduce((a, e, i) => a + (inC[i] ? 0 : 1 / e), 0);
+  const SC = effs.reduce((a, e, i) => a + (inC[i] ? 1 / e : 0), 0);
+  if (SU >= 1) return { effs, ok: false, err: 'Os resultados sem D já passam de 100%: marque D em mais resultados.' };
+  let T;
+  let R;
+  const k = calc.fixed === 'total' ? null : Number(calc.fixed);
+  if (k == null || !(k < legs.length)) {
+    T = calcNum(calc.total);
+    if (!(T > 0)) return { effs, ok: false, err: 'Informe a aposta total.' };
+    R = (T * (1 - SU)) / SC;
   } else {
-    const total = calcNum(calc.total);
-    if (!(total > 0)) return { effs, margin, stakes: null };
-    stakes = effs.map((e) => rnd(total / e / margin));
+    const S = calcConv(calcNum(legs[k].stake), legCur(legs[k]), B);
+    if (!(S > 0)) return { effs, ok: false, err: 'Informe a aposta fixa.' };
+    if (inC[k]) {
+      R = S * effs[k];
+      T = (R * SC) / (1 - SU);
+    } else {
+      T = S * effs[k];
+      R = (T * (1 - SU)) / SC;
+    }
   }
+  // aposta de cada resultado (na moeda base)
+  let stakes = effs.map((e, i) => (inC[i] ? R / e : T / e));
+  if (k != null && k < legs.length) stakes[k] = calcConv(calcNum(legs[k].stake), legCur(legs[k]), B);
+  if (calc.round && calcNum(calc.step) > 0) {
+    const step = calcNum(calc.step);
+    stakes = stakes.map((s, i) => {
+      if (i === k) return s;
+      if (!calc.roundFx) return Math.max(step, Math.round(s / step) * step);
+      const cur = legCur(legs[i]);
+      const local = calcConv(s, B, cur);
+      return calcConv(Math.max(step, Math.round(local / step) * step), cur, B);
+    });
+  }
+  // aposta real é em centavos: arredonda cada uma na moeda dela (a fixa fica como foi digitada)
+  stakes = stakes.map((s, i) => {
+    if (i === k) return s;
+    const cur = legCur(legs[i]);
+    return calcConv(Math.round(calcConv(s, B, cur) * 100) / 100, cur, B);
+  });
   const spent = stakes.reduce((a, s) => a + s, 0);
   const returns = stakes.map((s, i) => s * effs[i]);
   const profits = returns.map((r) => r - spent);
-  return { effs, margin, stakes, spent, returns, profits, locked };
+  return { ok: true, effs, stakes, spent, returns, profits, margin: effs.reduce((a, e) => a + 1 / e, 0), k };
+}
+
+/** Linha de handicap/total dividida em meias (linha de quarto: metade em cada lado). */
+function halves(line) {
+  const q = Math.round(line * 4);
+  return Math.abs(q % 2) === 1 ? [line - 0.25, line + 0.25] : [line];
+}
+/** Quanto volta uma aposta com valor `v` = placar ajustado pela linha (ganha > 0, devolve = 0). */
+function settle(stake, eff, parts) {
+  const each = stake / parts.length;
+  return parts.reduce((a, v) => a + (v > 1e-9 ? each * eff : Math.abs(v) <= 1e-9 ? each : 0), 0);
+}
+/** Cenários de placar para handicap asiático e mais/menos. */
+function calcScenarios(r) {
+  if (!r.ok || (calc.type !== 'ah' && calc.type !== 'ou')) return null;
+  const [a, b] = calc.legs.map((l) => calcNum(l.line));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return { err: 'Informe a linha dos dois lados.' };
+  const xs = [];
+  let lo;
+  let hi;
+  if (calc.type === 'ah') {
+    lo = Math.floor(Math.min(-a, b)) - 1;
+    hi = Math.ceil(Math.max(-a, b)) + 1;
+  } else {
+    lo = Math.max(0, Math.floor(Math.min(a, b)) - 1);
+    hi = Math.ceil(Math.max(a, b)) + 1;
+  }
+  for (let x = lo; x <= hi; x++) xs.push(x);
+  return xs.map((x, i) => {
+    const v1 = calc.type === 'ah' ? halves(a).map((h) => x + h) : halves(a).map((h) => x - h);
+    const v2 = calc.type === 'ah' ? halves(b).map((h) => -x + h) : halves(b).map((h) => h - x);
+    const ret = settle(r.stakes[0], r.effs[0], v1) + settle(r.stakes[1], r.effs[1], v2);
+    const edge = i === 0 ? (calc.type === 'ou' && x === 0 ? '' : ' ou menos') : i === xs.length - 1 ? ' ou mais' : '';
+    const label = calc.type === 'ah' ? `Saldo de gols ${x > 0 ? '+' : ''}${x}${edge}` : `${x} gol${x === 1 ? '' : 's'}${edge}`;
+    return { label, profit: ret - r.spent };
+  });
+}
+
+function calcTypeOptions() {
+  const key = calc.n >= 4 ? 4 : calc.n;
+  return CALC_TYPES[key];
+}
+function legLabel(i) {
+  return CALC_LABELS[calc.type]?.[i] ?? String(i + 1);
 }
 
 function renderCalcTab() {
-  const box = $('#calc-legs');
-  box.replaceChildren();
+  const root = $('#tab-calc');
+  const lined = calc.type === 'ah' || calc.type === 'ou';
   const names = [...new Set(Object.values(BOOK_LABEL))].filter((n) => n !== 'Simulador').sort();
-  if (!$('#calc-books')) {
-    const dl = document.createElement('datalist');
-    dl.id = 'calc-books';
-    dl.innerHTML = names.map((n) => `<option value="${calcEsc(n)}"></option>`).join('');
-    document.body.append(dl);
-  }
-  calc.legs.forEach((leg, i) => {
-    const el = document.createElement('article');
-    el.className = 'calc-leg';
-    el.dataset.i = i;
-    el.innerHTML = `
-      <header><span class="calc-n">${i + 1}</span><input class="calc-name" list="calc-books" placeholder="Casa / seleção" maxlength="60" />
-        ${calc.legs.length > 2 ? '<button type="button" class="calc-del" title="Remover resultado" aria-label="Remover resultado"><i class="ui" style="--icon: url(/icons/ui/trash-2.svg)"></i></button>' : ''}</header>
-      <div class="calc-inputs">
-        <label class="calc-field calc-odd"><span>Odd agora</span><input type="number" class="calc-odd-in" min="1.01" step="0.01" inputmode="decimal" placeholder="2,00" /><small class="calc-was"></small></label>
-        <label class="calc-field calc-fee"><span>Taxa %</span><input type="number" class="calc-fee-in" min="0" max="99" step="0.5" inputmode="decimal" placeholder="0" title="Comissão da exchange sobre o lucro (ex.: Betfair 6,5%). Casas comuns: deixe vazio." /></label>
+  root.innerHTML = `
+    <div class="calc-head">
+      <div class="calc-head-l">
+        <label class="calc-field"><span>Resultados</span>
+          <select id="calc-n"><option value="2">2</option><option value="3">3</option><option value="4">4 ou mais</option></select></label>
+        <label class="calc-field calc-type"><span>Tipo (fórmula)</span>
+          <select id="calc-type">${calcTypeOptions().map(([v, t]) => `<option value="${v}">${calcEsc(t)}</option>`).join('')}</select></label>
       </div>
-      <label class="calc-lock"><input type="checkbox" class="calc-lock-in" /> Já apostei
-        <span class="calc-adorn"><span class="calc-cur-sym"></span><input type="number" class="calc-stake-in" min="0" step="1" inputmode="decimal" placeholder="valor" /></span></label>
-      <dl class="calc-out">
-        <div class="calc-bet"><dt>Apostar</dt><dd class="o-stake">—</dd></div>
-        <div><dt>Retorno se ganhar</dt><dd class="o-ret">—</dd></div>
-        <div><dt>Lucro se ganhar</dt><dd class="o-profit">—</dd></div>
-      </dl>`;
-    $('.calc-name', el).value = leg.name;
-    $('.calc-odd-in', el).value = leg.odd;
-    $('.calc-fee-in', el).value = leg.fee;
-    $('.calc-lock-in', el).checked = leg.locked;
-    $('.calc-stake-in', el).value = leg.stake;
-    box.append(el);
-  });
-  $('#calc-total').value = calc.total;
-  $('#calc-round').value = String(calc.round);
-  for (const b of $('#calc-cur').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.value === calc.cur));
-  $('#calc-add').disabled = calc.legs.length >= 4;
-  const src = $('#calc-source');
-  src.hidden = !calc.source;
-  if (calc.source) src.innerHTML = `<i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span>Trazido do card: <strong>${calcEsc(calc.source)}</strong>. As odds ao lado de "era" são as do card; troque pela odd que a casa mostra agora.</span>`;
+      <div class="calc-pct" id="calc-pct"><small>Lucro da sure</small><strong>—</strong><em></em></div>
+    </div>
+    ${calc.source ? `<p class="calc-source"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span>Trazido do card: <strong>${calcEsc(calc.source)}</strong>. Troque as odds pelas que as casas mostram agora; a do card fica embaixo ("era").</span></p>` : ''}
+    <div class="calc-table ${calc.showFee ? 'with-fee' : ''} ${lined ? 'with-line' : ''}" role="table" aria-label="Calculadora">
+      <div class="calc-row calc-th" role="row">
+        <span></span><span>Odd</span><span class="c-line">Linha</span><span class="c-fee">Comissão <abbr title="Negativa: comissão sobre a aposta. Positiva: comissão sobre o lucro (ex.: exchange 6,5).">?</abbr></span><span class="c-eff">Odd efetiva</span><span>Aposta</span>
+        <span class="c-df"><abbr title="D: resultados que recebem o lucro (os desmarcados só empatam)">D</abbr></span><span class="c-df"><abbr title="F: valor fixo; as outras apostas se ajustam a ele">F</abbr></span><span class="c-profit">Lucro</span>
+      </div>
+      ${calc.legs
+        .map(
+          (l, i) => `
+      <div class="calc-row calc-leg ${l.lay ? 'lay' : ''}" role="row" data-i="${i}">
+        <span class="c-n">
+          <button type="button" class="calc-lay" title="${l.lay ? 'Voltar para aposta a favor' : 'Aposta contra (lay) em exchange'}" aria-pressed="${l.lay}">${l.lay ? '−' : '+'}</button>
+          <b>${calcEsc(legLabel(i))}</b>
+          ${calc.n >= 4 && calc.legs.length > 2 ? '<button type="button" class="calc-del" title="Remover" aria-label="Remover resultado">×</button>' : ''}
+        </span>
+        <span class="c-odd">
+          <input class="ci-odd" inputmode="decimal" value="${calcEsc(l.odd)}" placeholder="2,00" aria-label="Odd ${i + 1}" />
+          <small class="calc-was"></small>
+          ${l.lay ? '<small class="c-sub">Odd contra (lay)</small>' : ''}
+        </span>
+        <span class="c-line"><input class="ci-line" inputmode="decimal" value="${calcEsc(l.line)}" placeholder="${calc.type === 'ah' ? (i ? '+0,5' : '-0,5') : '2,5'}" aria-label="Linha ${i + 1}" /></span>
+        <span class="c-fee"><span class="calc-adorn"><input class="ci-fee" inputmode="decimal" value="${calcEsc(l.fee)}" placeholder="0" aria-label="Comissão ${i + 1}" />%</span></span>
+        <span class="c-eff ce-eff">—</span>
+        <span class="c-stake">
+          <span class="calc-stake-row">
+            <input class="ci-stake" inputmode="decimal" aria-label="Aposta ${i + 1}" />
+            <select class="ci-cur" aria-label="Moeda ${i + 1}"><option value="BRL">R$</option><option value="USD">US$</option></select>
+          </span>
+          ${l.lay ? '<small class="c-sub">Responsabilidade</small><span class="calc-backer"><b class="ce-backer">—</b><small class="c-sub">Aposta a favor (stake do lay)</small></span>' : ''}
+          <input class="ci-name" list="calc-books" value="${calcEsc(l.name)}" placeholder="Casa / seleção (opcional)" maxlength="60" aria-label="Casa ${i + 1}" />
+        </span>
+        <span class="c-df c-d"><input type="checkbox" class="ci-d" ${l.d ? 'checked' : ''} aria-label="Distribuir lucro em ${i + 1}" /></span>
+        <span class="c-df c-f"><input type="radio" name="calc-fixed" class="ci-f" value="${i}" ${String(calc.fixed) === String(i) ? 'checked' : ''} aria-label="Fixar aposta ${i + 1}" /></span>
+        <span class="c-profit ce-profit">—</span>
+      </div>`,
+        )
+        .join('')}
+      <div class="calc-row calc-total-row" role="row">
+        <span class="c-total-label">Aposta total</span>
+        <span class="c-stake">
+          <span class="calc-stake-row">
+            <input id="calc-total" inputmode="decimal" aria-label="Aposta total" />
+            <select id="calc-cur" aria-label="Moeda do total"><option value="BRL">R$</option><option value="USD">US$</option></select>
+          </span>
+        </span>
+        <span class="c-df c-d"><input type="checkbox" id="calc-d-all" aria-label="Distribuir em todos" /></span>
+        <span class="c-df c-f"><input type="radio" name="calc-fixed" class="ci-f" value="total" ${calc.fixed === 'total' ? 'checked' : ''} aria-label="Fixar aposta total" /></span>
+        <span class="c-profit" id="calc-total-profit"></span>
+      </div>
+    </div>
+    ${calc.n >= 4 ? `<div class="calc-actions"><button type="button" id="calc-add" ${calc.legs.length >= 10 ? 'disabled' : ''}><i class="ui" style="--icon: url(/icons/ui/plus.svg)"></i>Adicionar resultado</button></div>` : ''}
+    <div class="calc-msg" id="calc-msg" hidden></div>
+    <div class="calc-scen" id="calc-scen" hidden></div>
+    <div class="calc-options">
+      <label class="check"><input type="checkbox" id="calc-showfee" ${calc.showFee ? 'checked' : ''} /> Mostrar comissões</label>
+      <label class="check"><input type="checkbox" id="calc-ownrate" ${calc.ownRate ? 'checked' : ''} /> Usar câmbio próprio
+        <span class="calc-adorn calc-rate">US$ 1 = R$ <input id="calc-rate" inputmode="decimal" value="${calcEsc(calc.rate || fmt2(state.usdBrl))}" ${calc.ownRate ? '' : 'disabled'} /></span></label>
+      <label class="check"><input type="checkbox" id="calc-round" ${calc.round ? 'checked' : ''} /> Arredondar apostas até
+        <span class="calc-adorn"><input id="calc-step" inputmode="decimal" value="${calcEsc(calc.step)}" ${calc.round ? '' : 'disabled'} /></span></label>
+      <label class="check ${calc.round ? '' : 'off'}"><input type="checkbox" id="calc-roundfx" ${calc.roundFx ? 'checked' : ''} ${calc.round ? '' : 'disabled'} /> Arredondar na moeda de cada aposta</label>
+      <button type="button" id="calc-reset"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar</button>
+    </div>
+    <datalist id="calc-books">${names.map((n) => `<option value="${calcEsc(n)}"></option>`).join('')}</datalist>`;
+  $('#calc-n').value = String(Math.min(calc.n, 4));
+  $('#calc-type').value = calc.type;
+  $('#calc-cur').value = calc.cur;
+  for (const row of root.querySelectorAll('.calc-leg')) $('.ci-cur', row).value = legCur(calc.legs[Number(row.dataset.i)]);
   updateCalc();
 }
 
-/** Só atualiza os números (sem refazer o DOM, para não perder o foco do campo). */
+/** Atualiza só os números (o campo em foco não é sobrescrito). */
 function updateCalc() {
-  for (const s of document.querySelectorAll('#tab-calc .calc-cur-sym')) s.textContent = calc.cur === 'BRL' ? 'R$' : 'US$';
+  const root = $('#tab-calc');
+  if (!root || root.hidden || !$('#calc-total')) return;
   const r = solveCalc();
-  const anyLock = !!r?.locked?.some(Boolean);
-  $('#calc-total').disabled = anyLock;
-  $('#calc-total').title = anyLock ? 'Com uma aposta já feita, o total sai do valor que você apostou' : '';
-  for (const el of document.querySelectorAll('#calc-legs .calc-leg')) {
-    const i = Number(el.dataset.i);
-    const leg = calc.legs[i];
-    el.classList.toggle('locked', leg.locked);
-    $('.calc-stake-in', el).disabled = !leg.locked;
-    const was = $('.calc-was', el);
-    const now = calcNum(leg.odd);
-    if (leg.orig && now > 1 && Math.abs(now - leg.orig) > 1e-9) {
-      was.textContent = `era ${fmtOdds(leg.orig)} ${now > leg.orig ? '↑' : '↓'}`;
-      was.className = `calc-was ${now > leg.orig ? 'up' : 'down'}`;
+  const B = calc.cur;
+  const focus = document.activeElement;
+  const put = (el, v) => {
+    if (el !== focus) el.value = v;
+  };
+  calc.legs.forEach((l, i) => {
+    const row = root.querySelector(`.calc-leg[data-i="${i}"]`);
+    if (!row) return;
+    const e = r.effs[i];
+    $('.ce-eff', row).textContent = e > 1 ? fmtOdds(Math.round(e * 1000) / 1000) : '—';
+    const was = $('.calc-was', row);
+    const now = calcNum(l.odd);
+    if (l.orig && now > 1 && Math.abs(now - l.orig) > 1e-9) {
+      was.textContent = `era ${fmtOdds(l.orig)} ${now > l.orig ? '↑' : '↓'}`;
+      was.className = `calc-was ${now > l.orig ? 'up' : 'down'}`;
     } else {
-      was.textContent = leg.orig ? `era ${fmtOdds(leg.orig)}` : '';
+      was.textContent = l.orig ? `era ${fmtOdds(l.orig)}` : '';
       was.className = 'calc-was';
     }
-    const ok = r?.stakes;
-    $('.o-stake', el).textContent = ok ? fmtCalc(r.stakes[i]) : '—';
-    $('.o-stake', el).title = ok ? fmtCalcOther(r.stakes[i]) : '';
-    $('.o-ret', el).textContent = ok ? fmtCalc(r.returns[i]) : '—';
-    const p = $('.o-profit', el);
-    p.textContent = ok ? fmtCalcSigned(r.profits[i]) : '—';
-    p.className = `o-profit ${ok ? (r.profits[i] >= 0 ? 'pos' : 'neg') : ''}`;
+    const cur = legCur(l);
+    const st = $('.ci-stake', row);
+    if (r.ok) put(st, fmt2(calcConv(r.stakes[i], B, cur)).replace(/\./g, ''));
+    else if (String(calc.fixed) !== String(i)) put(st, '');
+    st.classList.toggle('fixed', String(calc.fixed) === String(i));
+    const backer = $('.ce-backer', row);
+    if (backer) backer.textContent = r.ok ? fmtCur(calcConv(r.stakes[i], B, cur) / (calcNum(l.odd) - 1), cur) : '—';
+    const p = $('.ce-profit', row);
+    p.textContent = r.ok ? fmtCurSigned(r.profits[i], B) : '—';
+    p.className = `c-profit ce-profit ${r.ok ? (r.profits[i] >= -0.015 ? 'pos' : 'neg') : ''}`;
+  });
+  if (r.ok) put($('#calc-total'), fmt2(r.spent).replace(/\./g, ''));
+  else if (calc.fixed !== 'total') put($('#calc-total'), '');
+  else put($('#calc-total'), calc.total);
+  $('#calc-total').classList.toggle('fixed', calc.fixed === 'total');
+  const allD = calc.legs.every((l) => l.d);
+  $('#calc-d-all').checked = allD;
+  $('#calc-d-all').indeterminate = !allD && calc.legs.some((l) => l.d);
+  const pctEl = $('#calc-pct');
+  const msg = $('#calc-msg');
+  if (!r.ok) {
+    pctEl.className = 'calc-pct';
+    $('strong', pctEl).textContent = '—';
+    $('em', pctEl).textContent = '';
+    msg.hidden = false;
+    msg.textContent = r.err ?? 'Preencha a odd de todos os resultados (maior que 1).';
+  } else {
+    const min = Math.min(...r.profits);
+    // como no surebet.com: o número grande é o lucro teórico da sure; embaixo, o pior caso destas apostas
+    const theo = (1 / r.margin - 1) * 100;
+    pctEl.className = `calc-pct ${theo >= 0 ? 'good' : 'bad'}`;
+    $('strong', pctEl).textContent = pct(theo, 2);
+    $('em', pctEl).textContent = `pior caso ${fmtCurSigned(min, B)} (${pct((min / r.spent) * 100, 2)})`;
+    $('em', pctEl).className = min >= -0.015 ? 'pos' : 'neg';
+    msg.hidden = min >= -0.015;
+    msg.className = 'calc-msg bad';
+    msg.textContent = Math.max(...r.profits) < 0 ? 'Perde em qualquer resultado com essas odds.' : 'Não cobre todos os resultados: algum lado dá prejuízo.';
   }
-  const sum = $('#calc-summary');
-  if (!r) {
-    sum.className = 'calc-summary';
-    sum.innerHTML = '<p class="muted">Preencha a odd de todos os resultados (maior que 1).</p>';
-    return;
-  }
-  const theo = (1 / r.margin - 1) * 100;
-  if (!r.stakes) {
-    sum.className = `calc-summary ${theo >= 0 ? 'good' : 'bad'}`;
-    sum.innerHTML = `<div><span>Lucro teórico</span><strong>${pct(theo, 2)}</strong></div><p class="muted">Informe o total a apostar.</p>`;
-    return;
-  }
-  const min = Math.min(...r.profits);
-  const max = Math.max(...r.profits);
-  // diferença só de arredondamento: o lucro é o mesmo em qualquer resultado
-  const same = max - min < Math.max(0.05, (Number(calc.round) || 0.01) * 2);
-  const roi = (min / r.spent) * 100;
-  sum.className = `calc-summary ${min >= 0 ? 'good' : 'bad'}`;
-  const verdict = min >= 0 ? 'Ainda é sure' : max < 0 ? 'Perde em qualquer resultado' : 'Não cobre todos os resultados';
-  sum.innerHTML = `
-    <div class="calc-verdict"><i class="ui" style="--icon: url(/icons/ui/${min >= 0 ? 'circle-check' : 'triangle-alert'}.svg)"></i><strong>${verdict}</strong></div>
-    <div><span>Lucro teórico</span><strong>${pct(theo, 2)}</strong></div>
-    <div><span>Total apostado</span><strong>${fmtCalc(r.spent)}</strong><small>${fmtCalcOther(r.spent)}</small></div>
-    <div><span>${same ? (min >= 0 ? 'Lucro garantido' : 'Prejuízo') : 'Lucro (pior / melhor)'}</span><strong class="${min >= 0 ? 'pos' : 'neg'}">${same ? fmtCalcSigned(min) : `${fmtCalcSigned(min)} / ${fmtCalcSigned(max)}`}</strong><small>${pct(roi, 2)} do total</small></div>`;
+  $('#calc-total-profit').textContent = r.ok ? `${fmtCur(r.spent, B)} · ${calcSym(B === 'BRL' ? 'USD' : 'BRL')} ${fmt2(calcConv(r.spent, B, B === 'BRL' ? 'USD' : 'BRL'))}` : '';
+  // cenários de placar (handicap asiático e mais/menos)
+  const sc = calcScenarios(r);
+  const box = $('#calc-scen');
+  box.hidden = !sc;
+  if (sc?.err) box.innerHTML = `<p class="muted">${calcEsc(sc.err)}</p>`;
+  else if (sc)
+    box.innerHTML = `<h3>Resultado por placar</h3><div class="calc-scen-list">${sc
+      .map((s) => `<div><span>${calcEsc(s.label)}</span><b class="${s.profit >= -0.015 ? 'pos' : 'neg'}">${fmtCurSigned(s.profit, B)}</b></div>`)
+      .join('')}</div>`;
 }
 
 /** Leva um card de sure para a calculadora, com as odds dele como "era". */
@@ -1734,89 +1891,139 @@ function openInCalc(id) {
   const entry = state.opps.get(id);
   if (!entry) return;
   const { opp } = entry;
-  calc.legs = opp.legs.map((l) => {
+  const fresh = calcDefault();
+  Object.assign(fresh, { cur: calc.cur, showFee: calc.showFee, ownRate: calc.ownRate, rate: calc.rate, round: calc.round, step: calc.step, roundFx: calc.roundFx });
+  fresh.n = opp.legs.length;
+  fresh.type = opp.legs.length === 2 ? '12' : opp.legs.length === 3 ? '1x2' : 'n';
+  fresh.legs = opp.legs.map((l) => {
     const sel = l.selection || (l.side === 'D' ? 'Empate' : '');
     const o = Number(l.odds);
     // taxa equivalente: o que separa a odd cotada da efetiva (comissão/taxa da exchange)
     const eff = Number(l.effectiveOdds ?? o);
-    const fee = o > 1 && eff < o ? Math.round((1 - (eff - 1) / (o - 1)) * 1000) / 10 : '';
-    const leg = calcLeg(`${BOOK_LABEL[l.book] ?? l.book}${sel ? ` · ${sel}` : ''}${l.lay ? ' (lay)' : ''}`, String(o), fee === '' ? '' : String(fee));
-    return leg;
+    const fee = o > 1 && eff < o - 1e-9 ? String(Math.round((1 - (eff - 1) / (o - 1)) * 1000) / 10) : '';
+    if (fee) fresh.showFee = true;
+    return calcLeg({ name: `${BOOK_LABEL[l.book] ?? l.book}${sel ? ` · ${sel}` : ''}`, odd: String(o).replace('.', ','), fee, cur: BOOK_CURRENCY[String(l.book).replace(/_boost$/, '')] === 'BRL' ? 'BRL' : 'USD', orig: o });
   });
-  calc.total = calc.cur === 'BRL' ? Math.round(state.bankroll * state.usdBrl) : state.bankroll;
-  calc.source = `${opp.eventName}${opp.marketLabel ? ` · ${opp.marketLabel}` : ''}`;
+  fresh.total = String(Math.round(calcConv(state.bankroll, 'USD', fresh.cur)));
+  fresh.source = `${opp.eventName}${opp.marketLabel ? ` · ${opp.marketLabel}` : ''}`;
+  Object.assign(calc, fresh);
   saveCalc();
   setTab('calc');
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
+function setCalcCount(n) {
+  calc.n = n;
+  const want = n >= 4 ? Math.max(4, calc.legs.length) : n;
+  while (calc.legs.length < want) calc.legs.push(calcLeg());
+  if (calc.legs.length > want) calc.legs.length = want;
+  calc.type = calcTypeOptions()[0][0];
+  if (calc.fixed !== 'total' && Number(calc.fixed) >= calc.legs.length) calc.fixed = 'total';
+}
+
 function initCalc() {
-  const legs = $('#calc-legs');
-  legs.addEventListener('input', (e) => {
-    const el = e.target.closest('.calc-leg');
-    if (!el) return;
-    const leg = calc.legs[Number(el.dataset.i)];
+  const root = $('#tab-calc');
+  const leg = (el) => calc.legs[Number(el.closest('.calc-leg')?.dataset.i)];
+  const done = (rerender = false) => {
+    saveCalc();
+    if (rerender) renderCalcTab();
+    else updateCalc();
+  };
+  root.addEventListener('input', (e) => {
     const t = e.target;
-    if (t.classList.contains('calc-name')) leg.name = t.value;
-    else if (t.classList.contains('calc-odd-in')) leg.odd = t.value;
-    else if (t.classList.contains('calc-fee-in')) leg.fee = t.value;
-    else if (t.classList.contains('calc-stake-in')) leg.stake = t.value;
-    else if (t.classList.contains('calc-lock-in')) {
-      leg.locked = t.checked;
-      if (t.checked && !(calcNum(leg.stake) > 0)) {
-        // sugere a aposta que a calculadora mandava fazer antes de travar
-        leg.locked = false;
-        const r = solveCalc();
-        leg.locked = true;
-        if (r?.stakes) leg.stake = String(Math.round(r.stakes[Number(el.dataset.i)] * 100) / 100);
-        $('.calc-stake-in', el).value = leg.stake;
-        $('.calc-stake-in', el).focus();
-      }
+    const l = t.closest('.calc-leg') ? leg(t) : null;
+    if (t.classList.contains('ci-odd')) l.odd = t.value;
+    else if (t.classList.contains('ci-fee')) l.fee = t.value;
+    else if (t.classList.contains('ci-line')) l.line = t.value;
+    else if (t.classList.contains('ci-name')) l.name = t.value;
+    else if (t.classList.contains('ci-stake')) {
+      // digitar uma aposta fixa essa aposta (como no surebet.com)
+      l.stake = t.value;
+      calc.fixed = t.closest('.calc-leg').dataset.i;
+      for (const f of root.querySelectorAll('.ci-f')) f.checked = f.value === calc.fixed;
+    } else if (t.id === 'calc-total') {
+      calc.total = t.value;
+      calc.fixed = 'total';
+      for (const f of root.querySelectorAll('.ci-f')) f.checked = f.value === 'total';
+    } else if (t.id === 'calc-rate') calc.rate = t.value;
+    else if (t.id === 'calc-step') calc.step = t.value;
+    else return;
+    done();
+  });
+  root.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.id === 'calc-n') {
+      setCalcCount(Number(t.value));
+      return done(true);
     }
-    saveCalc();
-    updateCalc();
+    if (t.id === 'calc-type') {
+      calc.type = t.value;
+      return done(true);
+    }
+    if (t.classList.contains('ci-d')) {
+      leg(t).d = t.checked;
+      return done();
+    }
+    if (t.id === 'calc-d-all') {
+      for (const l of calc.legs) l.d = t.checked;
+      return done(true);
+    }
+    if (t.classList.contains('ci-f')) {
+      // fixar uma aposta: guarda o valor que ela tem agora
+      if (t.value !== 'total') {
+        const r = solveCalc();
+        const l = calc.legs[Number(t.value)];
+        if (r.ok) l.stake = String(Math.round(calcConv(r.stakes[Number(t.value)], calc.cur, legCur(l)) * 100) / 100);
+      } else {
+        const r = solveCalc();
+        if (r.ok) calc.total = String(Math.round(r.spent * 100) / 100);
+      }
+      calc.fixed = t.value;
+      return done();
+    }
+    if (t.classList.contains('ci-cur')) {
+      const l = leg(t);
+      if (String(calc.fixed) === t.closest('.calc-leg').dataset.i && calcNum(l.stake) > 0) l.stake = String(Math.round(calcConv(calcNum(l.stake), legCur(l), t.value) * 100) / 100);
+      l.cur = t.value;
+      return done();
+    }
+    if (t.id === 'calc-cur') {
+      if (calcNum(calc.total) > 0) calc.total = String(Math.round(calcConv(calcNum(calc.total), calc.cur, t.value) * 100) / 100);
+      calc.cur = t.value;
+      return done();
+    }
+    if (t.id === 'calc-showfee') calc.showFee = t.checked;
+    else if (t.id === 'calc-ownrate') {
+      calc.ownRate = t.checked;
+      if (t.checked && !(calcNum(calc.rate) > 0)) calc.rate = fmt2(state.usdBrl);
+    } else if (t.id === 'calc-round') calc.round = t.checked;
+    else if (t.id === 'calc-roundfx') calc.roundFx = t.checked;
+    else return;
+    done(true);
   });
-  legs.addEventListener('click', (e) => {
-    const del = e.target.closest('.calc-del');
-    if (!del) return;
-    calc.legs.splice(Number(del.closest('.calc-leg').dataset.i), 1);
-    saveCalc();
-    renderCalcTab();
-  });
-  $('#calc-total').addEventListener('input', (e) => {
-    calc.total = e.target.value;
-    saveCalc();
-    updateCalc();
-  });
-  $('#calc-round').addEventListener('change', (e) => {
-    calc.round = Number(e.target.value);
-    saveCalc();
-    updateCalc();
-  });
-  $('#calc-cur').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-value]');
-    if (!b || b.dataset.value === calc.cur) return;
-    // converte os valores digitados para a nova moeda
-    const k = b.dataset.value === 'BRL' ? state.usdBrl : 1 / state.usdBrl;
-    const conv = (v) => (calcNum(v) > 0 ? String(Math.round(calcNum(v) * k * 100) / 100) : v);
-    calc.total = conv(calc.total);
-    for (const l of calc.legs) l.stake = conv(l.stake);
-    calc.cur = b.dataset.value;
-    saveCalc();
-    renderCalcTab();
-  });
-  $('#calc-add').addEventListener('click', () => {
-    if (calc.legs.length >= 4) return;
-    calc.legs.push(calcLeg());
-    saveCalc();
-    renderCalcTab();
-    $(`#calc-legs .calc-leg:last-child .calc-odd-in`)?.focus();
-  });
-  $('#calc-reset').addEventListener('click', () => {
-    calc.legs = [calcLeg(), calcLeg()];
-    calc.source = null;
-    saveCalc();
-    renderCalcTab();
+  root.addEventListener('click', (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.classList.contains('calc-lay')) {
+      const l = leg(t);
+      l.lay = !l.lay;
+      if (l.lay) calc.showFee = true;
+      return done(true);
+    }
+    if (t.classList.contains('calc-del')) {
+      const i = Number(t.closest('.calc-leg').dataset.i);
+      calc.legs.splice(i, 1);
+      if (calc.fixed !== 'total' && Number(calc.fixed) >= i) calc.fixed = 'total';
+      return done(true);
+    }
+    if (t.id === 'calc-add') {
+      if (calc.legs.length < 10) calc.legs.push(calcLeg());
+      return done(true);
+    }
+    if (t.id === 'calc-reset') {
+      Object.assign(calc, calcDefault());
+      return done(true);
+    }
   });
 }
 
