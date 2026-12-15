@@ -14,8 +14,11 @@ export const BOOK_NAMES: Record<BookId, string> = {
   chute: 'Chute da Sorte',
   oddsturbo: 'OddsTurbo',
   bingoemcasa: 'Bingo em Casa',
-  betarobet: 'Betarobet',
+  altenar: 'Altenar',
+  trunfo: 'Trunfo',
   velvetspin: 'Velvet Spin',
+  betarobet: 'Betarobet',
+  betou: 'Betou',
   spartans: 'Spartans',
 };
 

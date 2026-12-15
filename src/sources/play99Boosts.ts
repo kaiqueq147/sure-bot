@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { bookName } from '../core/books.js';
 import { createLogger, sleep } from '../core/logger.js';
 import type { BookId, Game, PromoListing, Source, SourceStatus } from '../types.js';
 import { describeHttpError } from './httpError.js';
@@ -93,8 +94,13 @@ const parseTime = (s?: string) => {
   const t = Date.parse(s ?? '');
   return Number.isFinite(t) ? t : undefined;
 };
-/** Nome das casas Altenar no painel */
-export const BOOK_LABEL: Partial<Record<BookId, string>> = { play99: '99play', br365: 'BR365' };
+
+/**
+ * Nome da seleção: algumas integrações (ex.: apuesterapido4, da Velvet Spin e da Betarobet) chamam
+ * as do vencedor de "1", "X" e "2" em vez do nome do time.
+ */
+export const oddName = (name: string, home?: string, away?: string): string =>
+  name === '1' && home ? home : name === '2' && away ? away : /^x$/i.test(name) ? 'Empate' : name;
 
 const pct = (base: number, boosted: number) => Math.round((boosted / base - 1) * 10_000) / 100;
 
@@ -156,7 +162,7 @@ export function parseAltenarList(d: AltenarList, siteUrl: string, now = Date.now
       league,
       startTime: start,
       market: marketName,
-      selection: o.name,
+      selection: oddName(o.name, home, away),
       baseOdds: base > 1 ? base : undefined,
       odds: boosted,
       boostPct: base > 1 ? pct(base, boosted) : undefined,
@@ -176,7 +182,7 @@ export function parseAltenarList(d: AltenarList, siteUrl: string, now = Date.now
       id: `${book}:${promoId}:${o.id}`,
       book,
       promoId,
-      name: `Aumentada ${BOOK_LABEL[book] ?? book}: ${o.name}`,
+      name: `Aumentada ${bookName(book)}: ${oddName(o.name, home, away)}`,
       kind: 'fixed',
       value: boosted,
       currency: 'BRL',
@@ -197,7 +203,7 @@ export function parseAltenarList(d: AltenarList, siteUrl: string, now = Date.now
       outcomes: outs.map((x, i) => ({
         id: String(x.id),
         extId: String(i + 1),
-        name: roles[i] === 'draw' ? 'Empate' : x.name,
+        name: roles[i] === 'draw' ? 'Empate' : oddName(x.name, home, away),
         odds: Number(x.price),
         active: (x.oddStatus ?? 0) === 0,
         role: roles[i],
@@ -246,7 +252,7 @@ export function parseAltenarDetails(d: AltenarDetails, siteUrl: string, now = Da
       league: d.champ?.name,
       startTime: start,
       market: m.sn ? `${m.name} · ${m.sn}` : m.name,
-      selection: o.name,
+      selection: oddName(o.name, d.competitors?.[0]?.name, d.competitors?.[1]?.name),
       baseOdds: base > 1 ? base : undefined,
       odds: boosted,
       boostPct: base > 1 ? pct(base, boosted) : undefined,
@@ -452,7 +458,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
     super();
     this.book = opts.book ?? 'play99';
     this.name = this.book;
-    this.label = BOOK_LABEL[this.book] ?? this.book;
+    this.label = bookName(this.book);
     this.log = createLogger(this.label.toLowerCase());
   }
 

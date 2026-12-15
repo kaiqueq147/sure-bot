@@ -286,15 +286,15 @@ test('casas exclusivas: só o usuário liberado vê; admin vê todas; mudança d
     const ws = new WebSocket(`ws://127.0.0.1:${server.port()}/ws`, { headers: { cookie: anaCookie } });
     await new Promise((r) => ws.once('message', r));
     const closed = new Promise<number>((r) => ws.once('close', (code) => r(code)));
-    assert.equal((await put(`${base}/api/admin/books`, { exclusive: ['spartans', 'betarobet'] }, adminCookie)).status, 200);
+    assert.equal((await put(`${base}/api/admin/books`, { exclusive: ['spartans', 'altenar'] }, adminCookie)).status, 200);
     assert.equal(await closed, 4001);
 
     assert.equal((await put(`${base}/api/admin/users/${ana.id}/books`, { books: ['spartans'] }, adminCookie)).status, 200);
-    assert.deepEqual((await seen(anaCookie)).hidden, ['betarobet']);
-    assert.deepEqual((await seen(biaCookie)).hidden.sort(), ['betarobet', 'spartans']);
+    assert.deepEqual((await seen(anaCookie)).hidden, ['altenar']);
+    assert.deepEqual((await seen(biaCookie)).hidden.sort(), ['altenar', 'spartans']);
     assert.deepEqual((await seen(adminCookie)).hidden, []);
     const me = (await (await fetch(`${base}/api/me`, { headers: { cookie: biaCookie } })).json()) as { hiddenBooks: string[] };
-    assert.deepEqual(me.hiddenBooks.sort(), ['betarobet', 'spartans']);
+    assert.deepEqual(me.hiddenBooks.sort(), ['altenar', 'spartans']);
 
     // o snapshot do WebSocket leva as casas escondidas do usuário
     const snap = await new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -305,10 +305,10 @@ test('casas exclusivas: só o usuário liberado vê; admin vê todas; mudança d
       });
       w.once('error', reject);
     });
-    assert.deepEqual(snap.hiddenBooks, ['betarobet']);
+    assert.deepEqual(snap.hiddenBooks, ['altenar']);
 
     const list = (await (await fetch(`${base}/api/admin/books`, { headers: { cookie: adminCookie } })).json()) as { exclusive: string[]; grants: Record<string, string[]> };
-    assert.deepEqual(list.exclusive, ['betarobet', 'spartans']);
+    assert.deepEqual(list.exclusive, ['altenar', 'spartans']);
     assert.deepEqual(list.grants[ana.id], ['spartans']);
     assert.equal(list.grants[bia.id], undefined);
 

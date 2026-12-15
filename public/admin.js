@@ -270,7 +270,7 @@ for (const dlg of document.querySelectorAll('dialog.modal')) {
 const BOOK_COLOR = {
   polymarket: '#2d6cf6', thunderpick: '#a855f7', duel: '#f97316', cloudbet: '#10b981', golazo: '#16a34a', stake: '#1475e1',
   play99: '#e11d74', br365: '#0ea5a4', fut365: '#84cc16', chute: '#facc15', oddsturbo: '#f4511e', bingoemcasa: '#f2793d',
-  betarobet: '#7c3aed', velvetspin: '#50e258', spartans: '#b91c1c',
+  altenar: '#22b8cf', trunfo: '#ef2b2b', velvetspin: '#50e258', betarobet: '#7c3aed', betou: '#fe8e00', spartans: '#b91c1c',
 };
 const bookLogo = (id) => el('img', { class: 'xb-logo', src: `/icons/books/${id}.png`, alt: '', width: 28, height: 28, loading: 'lazy' });
 let booksState = null;

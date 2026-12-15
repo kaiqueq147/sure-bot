@@ -1,3 +1,4 @@
+import { bookName } from '../core/books.js';
 import { EventEmitter } from 'node:events';
 import type { OddsStore } from '../core/OddsStore.js';
 import { marketLabel } from '../core/markets.js';
@@ -233,7 +234,7 @@ export class ValueScanner extends EventEmitter {
     const frozen = frozenFor(best.q, peers, now, this.opts.frozenMs ?? 30_000);
     if (frozen !== undefined) {
       best.row.frozenMs = frozen;
-      warnings.push(`Odd da ${best.row.book} parada há ${Math.round(frozen / 1000)}s com o jogo ao vivo: pode estar congelada.`);
+      warnings.push(`Odd da ${bookName(best.row.book)} parada há ${Math.round(frozen / 1000)}s com o jogo ao vivo: pode estar congelada.`);
     }
     if (best.row.maxStake != null && best.row.maxStake < 50)
       warnings.push(`Pouca liquidez na melhor odd ($${best.row.maxStake.toFixed(2)}).`);

@@ -47,6 +47,26 @@ const httpGap = num("HTTP_GAP_MS", 500);
 /** Pasta dos dados persistentes (no Railway, o volume) */
 const dataDir = volume || "data";
 
+/**
+ * Site da Altenar só com Super Odds (mesma fonte da 99play/BR365). `promotionsPath` é a lista de
+ * promoções do próprio site (evoxgames); vazio quando o site não tem essa rota.
+ */
+function altenarBoostSite(prefix: string, siteUrl: string, integration: string, promotionsPath: string) {
+  return {
+    enabled: bool(`${prefix}_ENABLED`, true),
+    siteUrl: env(`${prefix}_SITE_URL`, siteUrl),
+    apiBase: env(`${prefix}_API_BASE`, "https://sb2frontend-altenar2.biahosted.com/api/widget/"),
+    integration: env(`${prefix}_INTEGRATION`, integration),
+    countsUrl: env(`${prefix}_COUNTS_URL`, "https://sb2commongateway-altenar2.biahosted.com/api/BoostedBets/GetCountsByIntegration"),
+    promotionsPath: env(`${prefix}_PROMOTIONS_PATH`, promotionsPath),
+    sports: list(`${prefix}_SPORTS`, "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
+    superOddsSportId: num(`${prefix}_SUPER_ODDS_SPORT_ID`, 115),
+    intervalMs: num(`${prefix}_INTERVAL_MS`, 3 * 60_000),
+    maxDetails: num(`${prefix}_MAX_DETAILS`, 10),
+    commissionPct: num(`${prefix}_COMMISSION_PCT`, 0),
+  };
+}
+
 export const config = {
   production,
   port: num("PORT", 3000),
@@ -139,50 +159,23 @@ export const config = {
   },
 
   /**
-   * Betarobet (betarobet.com, sportsbook Betby, mesmo widget da Duel): odds pelo feed público da
-   * Betby, sem login. O brand_id vem de `GET https://api.evoxgames.com/sportsbook/betby`.
+   * Altenar como casa de odds (motor de sure): um só feed serve BR365, Trunfo, 99play, Velvet Spin e
+   * Betarobet com odds idênticas (o painel mostra o link do jogo em cada site). API pública do
+   * widget, por HTTP com fingerprint (impit), sem login. Os sites evoxgames dizem qual sportsbook
+   * mostram em `GET https://api.evoxgames.com/api/site-config` (com o Origin do site).
    */
-  betarobet: {
-    enabled: bool("BETAROBET_ENABLED", true),
-    book: "betarobet" as const,
-    apiBase: env("BETAROBET_API_BASE", "https://api-a-c7818b61-600.sptpub.com/api/v4"),
-    brandId: env("BETAROBET_BRAND_ID", "2734127888596078596"),
-    siteUrl: env("BETAROBET_SITE_URL", "https://betarobet.com"),
-    sportsPath: env("BETAROBET_SPORTS_PATH", "/sports"),
-    lang: env("BETAROBET_LANG", "en"),
-    liveIntervalMs: num("BETAROBET_LIVE_INTERVAL_MS", 1_000),
-    prematchIntervalMs: num("BETAROBET_PREMATCH_INTERVAL_MS", 3_000),
-    /** Múltipla do dia do widget de promoções da Betby (hoje a marca não publica nenhuma) */
-    promoApi: env("BETAROBET_PROMO_API", "https://api-j-c7818b61-624.sptpub.com/api/v1"),
-    promoLang: env("BETAROBET_PROMO_LANG", "pt-BR"),
-    promoIntervalMs: num("BETAROBET_PROMO_INTERVAL_MS", 3 * 60_000),
-    commissionPct: num("BETAROBET_COMMISSION_PCT", 0),
-  },
-
-  /**
-   * Velvet Spin (velvetspin.fun, mesma plataforma evoxgames da Betarobet, sportsbook Betby): odds
-   * pelo feed público da Betby, sem login. O brand_id vem de `GET https://api.evoxgames.com/sportsbook/betby`
-   * com `Origin: https://velvetspin.fun`.
-   */
-  velvetspin: {
-    enabled: bool("VELVETSPIN_ENABLED", true),
-    book: "velvetspin" as const,
-    apiBase: env("VELVETSPIN_API_BASE", "https://api-a-c7818b61-600.sptpub.com/api/v4"),
-    brandId: env("VELVETSPIN_BRAND_ID", "2731856294163148803"),
-    siteUrl: env("VELVETSPIN_SITE_URL", "https://velvetspin.fun"),
-    sportsPath: env("VELVETSPIN_SPORTS_PATH", "/sports"),
-    lang: env("VELVETSPIN_LANG", "en"),
-    liveIntervalMs: num("VELVETSPIN_LIVE_INTERVAL_MS", 1_000),
-    prematchIntervalMs: num("VELVETSPIN_PREMATCH_INTERVAL_MS", 3_000),
-    /** Múltipla do dia do widget de promoções da Betby */
-    promoApi: env("VELVETSPIN_PROMO_API", "https://api-j-c7818b61-624.sptpub.com/api/v1"),
-    promoLang: env("VELVETSPIN_PROMO_LANG", "pt-BR"),
-    promoIntervalMs: num("VELVETSPIN_PROMO_INTERVAL_MS", 3 * 60_000),
-    /** Super Odds: lista pública de banners (view=boosted_odds), como no Bingo em Casa */
-    boostsBannersUrl: env("VELVETSPIN_BOOSTS_BANNERS_URL", ""),
-    boostsEnabled: bool("VELVETSPIN_BOOSTS_ENABLED", true),
-    boostsIntervalMs: num("VELVETSPIN_BOOSTS_INTERVAL_MS", 3 * 60_000),
-    commissionPct: num("VELVETSPIN_COMMISSION_PCT", 0),
+  altenar: {
+    enabled: bool("ALTENAR_ENABLED", true),
+    book: "altenar" as const,
+    siteUrl: env("ALTENAR_SITE_URL", "https://br365.io"),
+    apiBase: env("ALTENAR_API_BASE", "https://sb2frontend-altenar2.biahosted.com/api/widget/"),
+    integration: env("ALTENAR_INTEGRATION", "24games2"),
+    /** Esportes da Altenar: 66 futebol, 67 basquete, 68 tênis, 75 fut. americano, 76 beisebol, 84 MMA, 145 eSports */
+    sports: list("ALTENAR_SPORTS", "66,67,68,75,76,84,145").map(Number).filter((n) => n > 0),
+    liveIntervalMs: num("ALTENAR_LIVE_INTERVAL_MS", 2_000),
+    prematchIntervalMs: num("ALTENAR_PREMATCH_INTERVAL_MS", 60_000),
+    gapMs: num("ALTENAR_GAP_MS", 200),
+    commissionPct: num("ALTENAR_COMMISSION_PCT", 0),
   },
 
   /**
@@ -345,6 +338,18 @@ export const config = {
     maxDetails: num("BR365_MAX_DETAILS", 10),
     commissionPct: num("BR365_COMMISSION_PCT", 0),
   },
+
+  /**
+   * Super Odds dos outros sites da Altenar, cada um como casa separada nas Promoções (as odds
+   * normais vêm da casa "altenar"). As ofertas são por integração: Trunfo tem as mesmas da BR365
+   * (24games2) e Velvet Spin as mesmas da Betarobet (apuesterapido4), mas cada site tem a própria
+   * conta, então cada um aparece com o seu link.
+   */
+  // A Trunfo não tem a rota de promoções do site (404): a lista da integração 24games2 sai da BR365.
+  trunfo: altenarBoostSite("TRUNFO", "https://trunfopt.com", "24games2", "https://br365.io/sports-native-api/api/v2/promotions?integration=24games2"),
+  velvetspin: altenarBoostSite("VELVETSPIN", "https://velvetspin.fun", "apuesterapido4", "/sports-native-api/api/v2/promotions?integration=apuesterapido4"),
+  betarobet: altenarBoostSite("BETAROBET", "https://betarobet.com", "apuesterapido4", "/sports-native-api/api/v2/promotions?integration=apuesterapido4"),
+  betou: altenarBoostSite("BETOU", "https://betou.fun", "apuesterapido5", "/sports-native-api/api/v2/promotions?integration=apuesterapido5"),
 
   /** fut365.io (plataforma própria, atrás do Cloudflare): Super Odds da página inicial */
   fut365: {

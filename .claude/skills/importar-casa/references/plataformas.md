@@ -5,13 +5,69 @@ apostas brasileiros são quase todos white-label: muda o domínio, a marca e um 
 
 | Plataforma | Como reconhecer | Fonte | Casas | Esforço |
 |---|---|---|---|---|
-| Betby | `sptpub.com`, `bt-renderer.min.js`, `?bt-path=` | `src/sources/betby.ts` | Duel, Bingo em Casa, Betarobet, Velvet Spin | só config |
-| evoxgames + Betby | `api.evoxgames.com`, `api.koraigaming.com` (cassino Next.js) | Betby | Betarobet, Velvet Spin | só config |
-| Altenar | `biahosted.com`, `integration=24games…` | `src/sources/play99Boosts.ts` | 99play, BR365 | config, precisa da aba no navegador |
+| Betby | `sptpub.com`, `bt-renderer.min.js`, `?bt-path=` | `src/sources/betby.ts` | Duel, Bingo em Casa | só config |
+| evoxgames (cassino Next.js) | `api.evoxgames.com`, `api.koraigaming.com` | depende do `site-config` (abaixo) | BR365, Trunfo, Velvet Spin, Betarobet | ver abaixo |
+| Altenar | `biahosted.com`, `integration=…` | `src/sources/altenar.ts` (odds) e `play99Boosts.ts` (aumentadas) | BR365, Trunfo, 99play, Velvet Spin, Betarobet, Betou | só acrescentar o site |
 | Bluestuff/LSports | iframe `bluestufftech.com` | `src/sources/spartans.ts` | Spartans | config, se for outra marca |
 | 4casters | `api.4casters.io` | `src/sources/golazo.ts` | Golazo | config |
 | Solutiplay (Next.js) | `/api/esportes`, `/api/aovivo`, `/api/esportes/superodds` | `src/sources/oddsturbo.ts` | OddsTurbo | quase só config |
 | Própria | nenhuma das acima | fonte nova | Chute da Sorte, fut365, Cloudbet, Stake, Thunderpick, Polymarket | fonte nova + teste |
+
+## evoxgames: pergunte ao site qual sportsbook ele mostra
+
+Os cassinos evoxgames têm config de vários sportsbooks ao mesmo tempo, e quase todos os
+endpoints respondem 200. **Só o `site-config` diz qual deles a `/sports` mostra.**
+
+```
+GET https://api.evoxgames.com/api/site-config     (com Origin: https://<site>)
+```
+
+O frontend usa o primeiro preenchido nesta ordem: `api365`, `altenar`, `gr8`,
+`sportsbook.provider === "betconstruct"` e, por último, o padrão (o widget da Metagrator, que
+embute a Betby). O detector já faz essa leitura.
+
+**Armadilha (14/12/2026):** a Velvet Spin entrou pela Betby porque `GET /sportsbook/betby`
+respondia com um brand, e o preconnect `sptpub.com` aparecia no HTML. Mas o `site-config`
+apontava para o Altenar, e o site não mostrava a Betby. Nem o preconnect nem um endpoint
+respondendo provam o que o site exibe: o `site-config` prova.
+
+Quando a resposta é Metagrator/Betby, o brand sai de
+`POST https://bo.metagrator.com/api/v1/sportsbook/init` (cabeçalho `x-token` e body
+`{platformId}` vindos de `GET /sportsbook/config`). A resposta traz um HTML com
+`brand_id:'…'`.
+
+## Altenar: uma casa para todos os sites
+
+As odds do Altenar são **idênticas em todas as integrações**. Comparamos 7.600 odds entre
+`24games1` (99play), `24games2` (BR365, Trunfo), `apuesterapido4` (Velvet Spin, Betarobet) e
+`apuesterapido5` (Betou), e nenhuma diferia. Por isso o Altenar é uma casa só (`altenar`), e o card mostra o botão
+"Abrir em" com o jogo em cada site, porque o caminho `/sports#/sport/../event/<id>` é o mesmo
+em todos.
+
+Um site Altenar novo entra em duas partes:
+
+1. **Odds:** não vira uma casa nova. Acrescente o site em `ALTENAR_SITES`, em `public/app.js`, e
+   confira que `<site>/sports#/event/<id>` abre o jogo.
+2. **Super Odds:** ficam **separadas por site**, por decisão do usuário. Cada site tem a própria
+   conta, então a mesma oferta pode ser pega em cada um. Crie uma casa só de aumentadas, como a
+   99play, a BR365, a Trunfo, a Velvet Spin e a Betarobet. Para isso, acrescente uma linha
+   `altenarBoostSite(...)` em `src/config.ts` e o id no laço de Super Odds de `src/index.ts`,
+   além do id, nome, cor e ícone (checklist).
+   - As ofertas são **por integração**: sites com a mesma integração têm as mesmas ofertas, mas
+     cada um com o seu link.
+   - A lista de promoções do site fica em `/sports-native-api/api/v2/promotions?integration=<x>`.
+     Se o site der 404 nessa rota (a Trunfo dá), use a URL absoluta de outro site com a mesma
+     integração.
+
+- API: `https://sb2frontend-altenar2.biahosted.com/api/widget/<Método>`, com impit e sem login.
+  Os métodos são `GetLiveOverview?sportId=0` (que esportes estão ao vivo), `GetLivenow?sportId=<n>`
+  (com `sportId=0` volta vazio) e `GetUpcoming?sportId=<n>&eventCount=0`.
+- Mercados: ids do Sportradar, iguais aos da Betby, com três diferenças: o vencedor de 2 vias
+  e o empate anula usam as seleções 1/3; o vencedor de eSports é o 30001; e a linha vem em `sv`
+  ("+15.5", sempre do time da casa).
+- Esportes: 66 futebol, 67 basquete, 68 tênis, 75 NFL, 76 beisebol e 84 MMA. Os eSports são o
+  145 (a categoria diz o jogo: 1534 CS, 1532 Valorant, 1533 Dota 2). O 146 é E-Football virtual
+  e fica de fora.
 
 ## Betby
 

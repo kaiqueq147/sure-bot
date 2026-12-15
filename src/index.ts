@@ -20,6 +20,7 @@ import { startServer, type ClientState } from './server.js';
 import { baseBook, booksHidden, evCounts, evDeltaFor, evFilter, evHidden, evView, isLegacy, lossOf, oppHidden, wantsOpp } from './panel.js';
 import { AuthService } from './auth/AuthService.js';
 import { BetbySource } from './sources/betby.js';
+import { AltenarSource } from './sources/altenar.js';
 import { CloudbetSource } from './sources/cloudbet.js';
 import { GolazoSource } from './sources/golazo.js';
 import { PolymarketSource } from './sources/polymarket.js';
@@ -79,13 +80,11 @@ if (config.simulator) {
     sources.push(new BetbySource(store, { ...config.bingoemcasa, onPromos: (list) => setPromos('bingoemcasa', list) }));
     books.push('bingoemcasa');
   }
-  if (config.betarobet.enabled) {
-    sources.push(new BetbySource(store, { ...config.betarobet, onPromos: (list) => setPromos('betarobet', list) }));
-    books.push('betarobet');
-  }
-  if (config.velvetspin.enabled) {
-    sources.push(new BetbySource(store, { ...config.velvetspin, onPromos: (list) => setPromos('velvetspin', list) }));
-    books.push('velvetspin');
+  if (config.altenar.enabled) {
+    // Uma casa para todos os sites da Altenar (BR365, Trunfo, 99play, Velvet Spin, Betarobet): mesmas odds.
+    const http = new HttpClient({ browser: config.http.browser, proxyUrl: config.http.proxyUrl, minGapMs: config.altenar.gapMs }, 'altenar');
+    sources.push(new AltenarSource(store, { ...config.altenar, http }));
+    books.push('altenar');
   }
   if (config.spartans.enabled) {
     sources.push(new SpartansSource(store, { ...config.spartans, browser: config.http.browser }));
@@ -150,8 +149,11 @@ const commissionPct: Record<BookId, number> = {
   chute: config.chute.commissionPct,
   oddsturbo: config.oddsturbo.commissionPct,
   bingoemcasa: config.bingoemcasa.commissionPct,
-  betarobet: config.betarobet.commissionPct,
+  altenar: config.altenar.commissionPct,
+  trunfo: config.trunfo.commissionPct,
   velvetspin: config.velvetspin.commissionPct,
+  betarobet: config.betarobet.commissionPct,
+  betou: config.betou.commissionPct,
   spartans: config.spartans.commissionPct,
 };
 
@@ -248,8 +250,8 @@ const stakeListing = (o: BoostOffer): PromoListing => ({
   updatedAt: o.updatedAt,
 });
 /** Casas Betby com Super Odds pela lista pública de banners (sem login). */
-const betbyBoostBooks = [config.bingoemcasa, config.velvetspin].filter((c) => c.enabled && c.boostsEnabled);
-const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled || !!chute || !!oddsturbo || betbyBoostBooks.length > 0);
+const betbyBoostBooks = [config.bingoemcasa].filter((c) => c.enabled && c.boostsEnabled);
+const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.trunfo.enabled || config.velvetspin.enabled || config.betarobet.enabled || config.betou.enabled || config.fut365.enabled || !!chute || !!oddsturbo || betbyBoostBooks.length > 0);
 if (boostEnabled) {
   const boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
@@ -258,7 +260,7 @@ if (boostEnabled) {
     commissionPct,
     match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
     siteUrl: config.stakeBoosts.siteUrl,
-    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000, ...betbyBoostBooks.map((c) => c.boostsIntervalMs * 2 + 60_000)),
+    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.trunfo.intervalMs * 2 + 60_000, config.velvetspin.intervalMs * 2 + 60_000, config.betarobet.intervalMs * 2 + 60_000, config.betou.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000, ...betbyBoostBooks.map((c) => c.boostsIntervalMs * 2 + 60_000)),
   });
   arbSources.push(boostEngine);
   if (config.stakeBoosts.enabled) {
@@ -288,6 +290,15 @@ if (boostEnabled) {
     br365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'br365'));
     br365.on('listings', (list: PromoListing[]) => setPromos('br365', list));
     sources.push(br365);
+  }
+  // Super Odds dos outros sites da Altenar, cada um separado (as odds normais vêm da casa "altenar").
+  for (const book of ['trunfo', 'velvetspin', 'betarobet', 'betou'] as const) {
+    const site = config[book];
+    if (!site.enabled) continue;
+    const boosts = new Play99BoostSource({ ...site, book, http: httpClient(book) });
+    boosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, book));
+    boosts.on('listings', (list: PromoListing[]) => setPromos(book, list));
+    sources.push(boosts);
   }
   if (config.fut365.enabled) {
     const fut365 = new Fut365BoostSource({ ...config.fut365, http: httpClient('fut365') });

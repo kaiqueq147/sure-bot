@@ -7,20 +7,89 @@ const BOOKS = {
   stake: { label: 'Stake', color: '#1475e1' },
   stake_boost: { label: 'Stake (aumentadas)', color: '#f5b400' },
   bingoemcasa_boost: { label: 'Bingo em Casa (aumentadas)', color: '#f2793d' },
-  velvetspin_boost: { label: 'Velvet Spin (aumentadas)', color: '#50e258' },
   play99: { label: '99play', color: '#e11d74' },
   br365: { label: 'BR365', color: '#0ea5a4' },
   fut365: { label: 'fut365', color: '#84cc16' },
   chute: { label: 'Chute da Sorte', color: '#facc15' },
   oddsturbo: { label: 'OddsTurbo', color: '#f4511e' },
   bingoemcasa: { label: 'Bingo em Casa', color: '#f2793d' },
-  betarobet: { label: 'Betarobet', color: '#7c3aed' },
+  altenar: { label: 'Altenar', color: '#22b8cf' },
+  trunfo: { label: 'Trunfo', color: '#ef2b2b' },
   velvetspin: { label: 'Velvet Spin', color: '#50e258' },
+  betarobet: { label: 'Betarobet', color: '#7c3aed' },
+  betou: { label: 'Betou', color: '#fe8e00' },
   spartans: { label: 'Spartans', color: '#b91c1c' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 /** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
-const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'betarobet', 'velvetspin', 'spartans']);
+const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans']);
+/**
+ * Sites que usam o sportsbook da Altenar com as mesmas odds: a perna "Altenar" abre o jogo em
+ * qualquer um deles (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).
+ */
+const ALTENAR_SITES = [
+  ['BR365', 'https://br365.io'],
+  ['Trunfo', 'https://trunfopt.com'],
+  ['99play', 'https://99play.io'],
+  ['Velvet Spin', 'https://velvetspin.fun'],
+  ['Betarobet', 'https://betarobet.com'],
+  ['Betou', 'https://betou.fun'],
+];
+/** Menu único (preso ao body) com o jogo em cada site da Altenar: o card corta o que passa da borda. */
+const mirrorMenu = document.createElement('div');
+mirrorMenu.className = 'mirrors-menu';
+mirrorMenu.hidden = true;
+document.body.append(mirrorMenu);
+const closeMirrorMenu = () => {
+  mirrorMenu.hidden = true;
+  document.querySelector('.mirrors button[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
+};
+function openMirrorMenu(button, path) {
+  const wasOpen = button.getAttribute('aria-expanded') === 'true';
+  closeMirrorMenu();
+  if (wasOpen) return;
+  mirrorMenu.replaceChildren(...ALTENAR_SITES.map(([name, origin]) => {
+    const a = document.createElement('a');
+    a.href = origin + path;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = name;
+    a.addEventListener('click', closeMirrorMenu);
+    return a;
+  }));
+  mirrorMenu.hidden = false;
+  const r = button.getBoundingClientRect();
+  const { width, height } = mirrorMenu.getBoundingClientRect();
+  mirrorMenu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`;
+  mirrorMenu.style.top = `${r.bottom + 4 + height > innerHeight ? r.top - height - 4 : r.bottom + 4}px`;
+  button.setAttribute('aria-expanded', 'true');
+}
+document.addEventListener('click', (e) => {
+  if (!mirrorMenu.hidden && !mirrorMenu.contains(e.target) && !e.target.closest?.('.mirrors button')) closeMirrorMenu();
+});
+addEventListener('scroll', () => { if (!mirrorMenu.hidden) closeMirrorMenu(); }, { passive: true, capture: true });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMirrorMenu(); });
+
+/** Botão "Abrir em" nas pernas da casa "altenar" (o mesmo jogo, com as mesmas odds, em cada site). */
+function renderMirrors(el, leg) {
+  const on = leg.book === 'altenar' && /^https?:/.test(leg.url ?? '');
+  el.hidden = !on;
+  if (!on) return;
+  el.dataset.path = leg.url.replace(/^https?:\/\/[^/]+/, '');
+  if (el.firstChild) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Abrir em';
+  button.title = 'O mesmo jogo, com as mesmas odds, em cada site da Altenar';
+  button.setAttribute('aria-haspopup', 'menu');
+  button.setAttribute('aria-expanded', 'false');
+  button.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMirrorMenu(button, el.dataset.path);
+  });
+  el.append(button);
+}
 const bookLogo = (book) => {
   const b = (book ?? '').replace(/_boost$/, '');
   return BOOK_LOGOS.has(b) ? `/icons/books/${b}.png` : null;
@@ -76,7 +145,7 @@ const CLOSED_TTL_MS = 12_000;
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmtMoney = (v) => `$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Casas que operam em reais: o valor da aposta aparece em R$ (convertido da banca em dólar). */
-const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', betarobet: 'BRL', velvetspin: 'BRL', spartans: 'BRL' };
+const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', altenar: 'BRL', trunfo: 'BRL', velvetspin: 'BRL', betarobet: 'BRL', betou: 'BRL', spartans: 'BRL' };
 const fmtBRL = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Valor (em dólar, como a banca) na moeda da casa. */
 const fmtBookMoney = (book, usd) => (BOOK_CURRENCY[book] === 'BRL' ? fmtBRL(usd * state.usdBrl) : fmtMoney(usd));
@@ -1112,6 +1181,7 @@ function renderCard(entry, prev) {
     const link = $('.book-link', box);
     link.href = leg.url;
     link.setAttribute('aria-label', `Abrir ${leg.selection} em ${BOOK_LABEL[leg.book] ?? leg.book}`);
+    renderMirrors($('.mirrors', box), leg);
     $('.audit-name', audit[i]).textContent = `${leg.selection} · ${BOOK_LABEL[leg.book] ?? leg.book}`;
   });
 
@@ -1211,11 +1281,24 @@ function renderCalc(entry) {
     }
   });
   $('.payout', el).textContent = fmtMoney(plan.payout);
+  // Lucro em dólar (a banca) e em real, pela cotação atual do dólar.
+  const sign = plan.profit >= 0 ? '+' : '−';
+  const usd = `${sign}${fmtMoney(Math.abs(plan.profit))}`;
+  const brl = `${sign}${fmtBRL(Math.abs(plan.profit) * state.usdBrl)}`;
+  const fxNote = `Dólar a ${fmtBRL(state.usdBrl)}${state.fxSource === 'config' ? ' (cotação de reserva)' : state.fxAt ? ` · cotação de ${new Date(state.fxAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}`;
   const gain = $('.gain-value', el);
-  gain.textContent = `${plan.profit >= 0 ? '+' : '−'}${fmtMoney(Math.abs(plan.profit))}`;
+  gain.textContent = `${usd} · ${brl}`;
+  gain.title = fxNote;
   gain.classList.toggle('negative', plan.profit < 0);
   const cardGain = $('.card-gain', el);
-  cardGain.textContent = `${gain.textContent} de lucro`;
+  const usdEl = document.createElement('span');
+  usdEl.className = 'gain-usd';
+  usdEl.textContent = `${usd} de lucro`;
+  const brlEl = document.createElement('span');
+  brlEl.className = 'gain-brl';
+  brlEl.textContent = brl;
+  cardGain.replaceChildren(usdEl, brlEl);
+  cardGain.title = `Lucro com a banca atual · ${fxNote}`;
   cardGain.classList.toggle('negative', plan.profit < 0);
 
   const max = maxBankroll(opp);
@@ -1835,10 +1918,11 @@ function setFx(fx) {
   const rate = Number(fx?.usdBrl);
   if (!(rate > 1) || Math.abs(rate - state.usdBrl) < 0.0005) return;
   state.usdBrl = rate;
-  // Só os cards com perna em reais mudam (o limite em R$ entra no filtro de lucro).
+  state.fxAt = Number(fx.at) || undefined;
+  state.fxSource = fx.source;
+  // Todo card muda: o lucro aparece também em reais (e o limite em R$ entra no filtro de lucro).
   for (const e of state.opps.values()) {
-    if (!e.opp.legs.some((l) => BOOK_CURRENCY[l.book])) continue;
-    applyFilter(e);
+    if (e.opp.legs.some((l) => BOOK_CURRENCY[l.book])) applyFilter(e);
     e.dirty = true;
   }
   scheduleSort();
@@ -1854,6 +1938,31 @@ state.promoSureOnly = false;
 state.promoSearch = '';
 /** Só mostra aumentadas que sobem a odd pelo menos isso (%); Super Odds não têm odd normal e sempre entram. */
 state.promoMinBoost = Number(localStorage.getItem('promoMinBoost') ?? 10) || 0;
+/**
+ * Alvos de Super Odd: `odd` = odd aumentada ≥ valor; `mult` = odd aumentada ÷ odd normal ≥ valor
+ * (2 = a odd dobrou). `book` 'all' ou a casa. Cada alvo batido gera um alerta próprio ("target").
+ */
+state.targets = (() => {
+  try {
+    const list = JSON.parse(localStorage.getItem('superTargets') || '[]');
+    return Array.isArray(list) ? list.filter((t) => (t.kind === 'odd' || t.kind === 'mult') && t.value > 1) : [];
+  } catch {
+    return [];
+  }
+})();
+state.targetOnly = localStorage.getItem('targetOnly') === '1';
+/** Alvos que a promoção bate agora (casa e valor). */
+function targetHits(p) {
+  return state.targets.filter((t) => {
+    if (t.book !== 'all' && p.book.replace(/_boost$/, '') !== t.book) return false;
+    if (t.kind === 'odd') return p.odds >= t.value - 1e-9;
+    return !!p.baseOdds && p.odds / p.baseOdds >= t.value - 1e-9;
+  });
+}
+const targetLabel = (t) => (t.kind === 'odd' ? `odd ≥ ${fmtOdds(t.value)}` : `aumento ≥ ${t.value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x`);
+/** Promoção + odd já avisadas por alvo (a odd subir de novo avisa de novo). */
+const targetSeen = new Set();
+let targetReady = false;
 
 /** Promoções já vistas (a primeira lista recebida não alerta: só o que aparecer depois). */
 let promoSeen = null;
@@ -1861,10 +1970,12 @@ function setPromos(list) {
   state.promos = list;
   const fresh = promoSeen ? list.filter((p) => !promoSeen.has(p.id)) : [];
   promoSeen = new Set([...(promoSeen ?? []), ...list.map((p) => p.id)]);
+  const targeted = checkTargets(list);
   if (state.notify.promo.on && fresh.length) {
     const good = new Set(goodPromos().map((p) => p.id));
-    for (const p of fresh) if (good.has(p.id) && alertOn(p.book) && shouldAlert(`promo:${p.id}`)) alertPromo(p);
+    for (const p of fresh) if (!targeted.has(p.id) && good.has(p.id) && alertOn(p.book) && shouldAlert(`promo:${p.id}`)) alertPromo(p);
   }
+  updateTargetCount();
   if (state.tab === 'promo') renderPromos();
   updateEmpty();
 }
@@ -1882,7 +1993,53 @@ const promoKey = (p) => `${p.book}:${p.id.split(':')[1]}`;
 /** Promoções boas que NÃO fecham sure: aumento acima do mínimo (ou Super Odds). */
 function goodPromos(sures = sureKeys()) {
   const now = Date.now();
+  // "Só alvos": tudo o que bate um alvo, mesmo abaixo do aumento mínimo ou fechando sure.
+  if (state.targetOnly) return state.promos.filter((p) => !offerExpired(p.endsAt, now) && targetHits(p).length);
   return state.promos.filter((p) => !offerExpired(p.endsAt, now) && !sures.has(promoKey(p)) && (p.kind === 'special' || (p.boostPct ?? 0) >= state.promoMinBoost));
+}
+
+/**
+ * Avisa (alerta "target") cada promoção que bate um alvo, uma vez por odd. A primeira lista e um
+ * alvo recém-criado não disparam: o que já estava lá aparece no contador e no filtro.
+ * Devolve os ids avisados, para o alerta comum de promoção não repetir.
+ */
+function checkTargets(list, silent = !targetReady) {
+  const sent = new Set();
+  if (!state.targets.length) {
+    targetReady = true;
+    return sent;
+  }
+  const now = Date.now();
+  for (const p of list) {
+    if (offerExpired(p.endsAt, now) || !alertOn(p.book)) continue;
+    const hits = targetHits(p);
+    if (!hits.length) continue;
+    const key = `${p.id}@${p.odds}`;
+    if (targetSeen.has(key)) continue;
+    targetSeen.add(key);
+    if (silent) continue;
+    sent.add(p.id);
+    notify('target', {
+      title: `${BOOK_LABEL[p.book] ?? p.book}: ${p.eventName}`,
+      body: `${p.selection} @ ${p.baseOdds ? `${fmtOdds(p.baseOdds)} → ` : ''}${fmtOdds(p.odds)}\nAlvo: ${hits.map(targetLabel).join(' · ')}`,
+      badge: p.baseOdds ? `${fmtOdds(p.odds)} · ${(p.odds / p.baseOdds).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x` : fmtOdds(p.odds),
+      tag: `target:${key}`,
+      open: () => document.querySelector(`#promo-feed [data-promo="${CSS.escape(p.id)}"]`),
+    });
+  }
+  targetReady = true;
+  return sent;
+}
+
+function updateTargetCount() {
+  const now = Date.now();
+  const n = state.promos.filter((p) => !offerExpired(p.endsAt, now) && targetHits(p).length).length;
+  const c = $('#promo-targets-count');
+  if (c) {
+    c.textContent = state.targets.length ? n : '';
+    c.hidden = !state.targets.length;
+  }
+  $('#promo-targets-btn')?.classList.toggle('hit', n > 0);
 }
 
 let promoSig = '';
@@ -1939,6 +2096,12 @@ function promoCard(p) {
   }
   el.style.setProperty('--g', p.game ? gameMeta(p.game).color : '#8a96ad');
   const tags = [];
+  const hits = targetHits(p);
+  if (hits.length) {
+    el.classList.add('target-hit');
+    tags.push(['target', `Alvo: ${hits.map(targetLabel).join(' · ')}`]);
+  }
+  el.dataset.promo = p.id;
   if (p.kind === 'special') tags.push(['special', 'Super Odds']);
   if (p.welcome) tags.push(['welcome', p.welcomeSince ? `Boas-vindas · contas desde ${fmtWhen(p.welcomeSince)}` : 'Boas-vindas']);
   if (p.claimed) tags.push(['claimed', 'Já usada']);
@@ -2048,7 +2211,7 @@ function renderValidity(el, now = Date.now()) {
 }
 
 /** Casas com promoções, na ordem do filtro. */
-const PROMO_BOOKS = ['stake', 'play99', 'br365', 'fut365', 'chute', 'bingoemcasa', 'betarobet', 'velvetspin', 'spartans', 'oddsturbo'].filter((b) => !HIDDEN_BOOKS.has(b));
+const PROMO_BOOKS = ['stake', 'play99', 'br365', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'fut365', 'chute', 'bingoemcasa', 'spartans', 'oddsturbo'].filter((b) => !HIDDEN_BOOKS.has(b));
 function buildPromoBooks() {
   const box = $('#promo-book');
   const mk = (value, label, color, logo) => {
@@ -2111,6 +2274,104 @@ function bindPromoControls() {
     state.promoSearch = e.target.value;
     renderPromos();
   });
+  bindTargets();
+}
+
+/** Painel "Alvos de Super Odd": criar/remover alvos e o filtro "só alvos". */
+function bindTargets() {
+  const btn = $('#promo-targets-btn');
+  const panel = $('#promo-targets');
+  const kind = $('#pt-kind');
+  const value = $('#pt-value');
+  const unit = $('#pt-unit');
+  const bookSel = $('#pt-book');
+  bookSel.add(new Option('Todas as casas', 'all'));
+  for (const b of PROMO_BOOKS) bookSel.add(new Option(BOOKS[b].label, b));
+  const save = () => {
+    try { localStorage.setItem('superTargets', JSON.stringify(state.targets)); } catch {}
+  };
+  const syncKind = () => {
+    unit.textContent = kind.value === 'mult' ? 'x' : '';
+    value.placeholder = kind.value === 'mult' ? '2' : '1,50';
+    value.title = kind.value === 'mult' ? 'Odd aumentada ÷ odd normal (2 = a odd dobrou)' : 'Odd final da promoção';
+  };
+  const renderRules = () => {
+    const now = Date.now();
+    const box = $('#pt-rules');
+    if (!state.targets.length) {
+      const p = document.createElement('p');
+      p.className = 'pt-empty';
+      p.textContent = 'Nenhum alvo ainda. Ex.: odd aumentada ≥ 1,50, ou aumento ≥ 2x (a odd dobrou).';
+      box.replaceChildren(p);
+    } else {
+      box.replaceChildren(...state.targets.map((t) => {
+        const n = state.promos.filter((p) => !offerExpired(p.endsAt, now) && targetHits(p).includes(t)).length;
+        const chip = document.createElement('span');
+        chip.className = 'pt-rule';
+        if (t.book !== 'all') chip.style.setProperty('--b', BOOKS[t.book]?.color ?? '#ff5fd2');
+        const txt = document.createElement('span');
+        txt.textContent = `${t.kind === 'odd' ? 'Odd' : 'Aumento'} ${targetLabel(t).replace(/^\S+ /, '')} · ${t.book === 'all' ? 'todas as casas' : BOOKS[t.book]?.label ?? t.book}`;
+        const count = document.createElement('b');
+        count.textContent = n ? `${n} agora` : 'nenhuma agora';
+        count.classList.toggle('zero', !n);
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'pt-x';
+        x.title = 'Remover alvo';
+        x.setAttribute('aria-label', 'Remover alvo');
+        x.textContent = '×';
+        x.addEventListener('click', () => {
+          state.targets = state.targets.filter((r) => r !== t);
+          save();
+          refreshTargets();
+        });
+        chip.append(txt, count, x);
+        return chip;
+      }));
+    }
+  };
+  const refreshTargets = () => {
+    renderRules();
+    updateTargetCount();
+    if (state.tab === 'promo') renderPromos();
+  };
+  btn.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    btn.setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) renderRules();
+  });
+  kind.addEventListener('change', syncKind);
+  $('#pt-add').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = Number(String(value.value).replace(',', '.'));
+    if (!(v > 1)) {
+      value.setCustomValidity('Use um valor maior que 1');
+      value.reportValidity();
+      return;
+    }
+    value.setCustomValidity('');
+    const rule = { id: Date.now(), kind: kind.value, value: v, book: bookSel.value };
+    if (state.targets.some((t) => t.kind === rule.kind && t.value === rule.value && t.book === rule.book)) return;
+    state.targets.push(rule);
+    save();
+    // O que já bate o alvo novo não dispara agora: aparece no contador e no filtro.
+    checkTargets(state.promos, true);
+    value.value = '';
+    refreshTargets();
+  });
+  value.addEventListener('input', () => value.setCustomValidity(''));
+  const only = $('#pt-only');
+  only.checked = state.targetOnly;
+  only.addEventListener('change', () => {
+    state.targetOnly = only.checked;
+    try { localStorage.setItem('targetOnly', state.targetOnly ? '1' : '0'); } catch {}
+    btn.classList.toggle('filtering', state.targetOnly);
+    renderPromos();
+    updateEmpty();
+  });
+  btn.classList.toggle('filtering', state.targetOnly);
+  syncKind();
+  updateTargetCount();
 }
 bindPromoControls();
 
@@ -2258,8 +2519,10 @@ const NOTIFY_TABS = {
   boost: { label: 'Aumentadas', icon: 'zap', color: '#ffd17a', min: 'Lucro' },
   promo: { label: 'Promoções', icon: 'percent', color: '#c59bff', min: 'Aumento' },
   ev: { label: 'Valor (EV+)', icon: 'sparkles', color: '#70ddb4', min: 'EV' },
+  // Alvos de Super Odd (painel Alvos nas Promoções): o valor está no próprio alvo, sem mínimo aqui.
+  target: { label: 'Alvo de Super Odd', icon: 'target', color: '#ff5fd2', min: null, tab: 'promo' },
 };
-const SOUND_LABEL = { chime: 'Sino', beep: 'Bipe', cash: 'Moedas', alarm: 'Sirene', soft: 'Suave', ping: 'Gota', none: 'Mudo' };
+const SOUND_LABEL = { chime: 'Sino', beep: 'Bipe', cash: 'Moedas', alarm: 'Sirene', soft: 'Suave', ping: 'Gota', fanfare: 'Fanfarra', none: 'Mudo' };
 
 function readNotify() {
   // Toques diferentes por padrão: dá para saber a aba só de ouvir.
@@ -2269,6 +2532,7 @@ function readNotify() {
     boost: { sound: 'cash' },
     promo: { sound: 'soft', on: localStorage.getItem('alertPromos') !== '0' },
     ev: { sound: 'ping' },
+    target: { sound: 'fanfare' },
   };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('notifyCfg') || '{}') || {}; } catch {}
@@ -2289,6 +2553,7 @@ const SOUND_FX = {
   alarm: [[0, 988, 0.13, 'sawtooth', 0.45], [0.16, 740, 0.13, 'sawtooth', 0.45], [0.32, 988, 0.13, 'sawtooth', 0.45], [0.48, 740, 0.13, 'sawtooth', 0.45]],
   soft: [[0, 523.3, 0.5, 'triangle', 1], [0.16, 659.3, 0.6, 'triangle', 0.9]],
   ping: [[0, 1760, 0.18, 'sine', 0.9], [0.05, 2637, 0.3, 'sine', 0.4]],
+  fanfare: [[0, 523.3, 0.14, 'square', 0.35], [0.12, 659.3, 0.14, 'square', 0.35], [0.24, 784, 0.14, 'square', 0.35], [0.36, 1046.5, 0.5, 'triangle', 0.9], [0.36, 1318.5, 0.5, 'sine', 0.4]],
 };
 function playSound(name) {
   const notes = SOUND_FX[name];
@@ -2329,24 +2594,26 @@ function clearTabAlert(tab) {
  * notificação do sistema (painel em segundo plano) e ponto pulsando na aba.
  * `value` em %; null passa por qualquer mínimo.
  */
-function notify(tab, { title, body, value = null, tag, game, open }, force = false) {
-  const cfg = state.notify[tab];
-  const meta = NOTIFY_TABS[tab];
-  if (!cfg || (!force && (!cfg.on || (value != null && value < cfg.min - 1e-9)))) return;
+function notify(kind, { title, body, value = null, badge, tag, game, open }, force = false) {
+  const cfg = state.notify[kind];
+  const meta = NOTIFY_TABS[kind];
+  if (!cfg || (!force && (!cfg.on || (meta.min && value != null && value < cfg.min - 1e-9)))) return;
   if (state.sound && cfg.sound !== 'none') playSound(cfg.sound);
+  // Tipo de alerta sem aba própria (ex.: alvo de Super Odd) abre a aba dele.
+  const tab = meta.tab ?? kind;
   const go = () => goToAlert(tab, game, open);
   if (document.hidden) {
     unseen++;
     document.title = `(${unseen}) ${baseTitle}`;
     if (cfg.desktop && 'Notification' in window && Notification.permission === 'granted') {
-      const n = new Notification(`${meta.label}${value != null ? ` · ${pct(value, 2)}` : ''}`, { body: `${title}\n${body}`, tag, icon: '/hero-sures-112.png' });
+      const n = new Notification(`${meta.label}${badge ? ` · ${badge}` : value != null ? ` · ${pct(value, 2)}` : ''}`, { body: `${title}\n${body}`, tag, icon: '/hero-sures-112.png' });
       n.onclick = () => {
         window.focus();
         go();
         n.close();
       };
     }
-  } else if (cfg.toast) showToast(tab, { title, body, value, go });
+  } else if (cfg.toast) showToast(kind, { title, body, value, badge, go });
   if (state.tab !== tab) for (const b of document.querySelectorAll(`.tab[data-tab="${tab}"]`)) b.classList.add('has-alert');
 }
 
@@ -2370,8 +2637,8 @@ function goToAlert(tab, game, open) {
 
 const TOAST_MS = 9000;
 const TOAST_MAX = 4;
-function showToast(tab, { title, body, value, go }) {
-  const meta = NOTIFY_TABS[tab];
+function showToast(kind, { title, body, value, badge, go }) {
+  const meta = NOTIFY_TABS[kind];
   const box = $('#toasts');
   if (!box) return;
   const t = document.createElement('div');
@@ -2384,7 +2651,8 @@ function showToast(tab, { title, body, value, go }) {
     <strong class="toast-title"></strong><small class="toast-body"></small></div>
     <button type="button" class="toast-x" aria-label="Fechar">×</button><span class="toast-bar"></span>`;
   $('.toast-tab', t).textContent = meta.label;
-  $('.toast-val', t).textContent = value != null ? pct(value, 2) : 'nova';
+  $('.toast-val', t).textContent = badge ?? (value != null ? pct(value, 2) : 'nova');
+  t.classList.toggle('toast-target', kind === 'target');
   $('.toast-title', t).textContent = title;
   $('.toast-body', t).textContent = body;
   let timer;
@@ -2436,14 +2704,15 @@ function bindNotify() {
         <span class="ntab-sound"><select data-f="sound" aria-label="Toque de ${meta.label}">${sounds}</select><button type="button" class="ntab-play" title="Ouvir"><i class="ui" style="--icon: url(/icons/ui/volume-2.svg)"></i></button></span>
         <button type="button" class="ntab-chip" data-f="toast" title="Aviso no painel aberto">Tela</button>
         <button type="button" class="ntab-chip" data-f="desktop" title="Notificação do sistema com o painel em segundo plano">Desktop</button>
-        <label class="ntab-min" title="${meta.min} mínimo para alertar">${meta.min} ≥ <input type="number" data-f="min" min="0" step="0.5" inputmode="decimal" />%</label>
+        ${meta.min ? `<label class="ntab-min" title="${meta.min} mínimo para alertar">${meta.min} ≥ <input type="number" data-f="min" min="0" step="0.5" inputmode="decimal" />%</label>` : '<span class="ntab-min ntab-note">Valor nos Alvos (Promoções)</span>'}
       </div>`;
     const sync = () => {
       card.classList.toggle('off', !cfg.on);
       $('[data-f=on]', card).checked = cfg.on;
       $('[data-f=sound]', card).value = cfg.sound;
       for (const f of ['toast', 'desktop']) $(`[data-f=${f}]`, card).setAttribute('aria-pressed', String(!!cfg[f]));
-      $('[data-f=min]', card).value = cfg.min;
+      const minInput = $('[data-f=min]', card);
+      if (minInput) minInput.value = cfg.min;
     };
     card.addEventListener('change', (e) => {
       const f = e.target.dataset.f;
@@ -2477,7 +2746,9 @@ function bindNotify() {
     const tabs = Object.keys(NOTIFY_TABS).filter((k) => state.notify[k].on);
     tabs.forEach((k, i) =>
       setTimeout(
-        () => notify(k, { title: `Exemplo de alerta · ${NOTIFY_TABS[k].label}`, body: 'Casa A: Time 1 @ 2,10\nCasa B: Time 2 @ 2,05', value: k === 'promo' ? 25 : 2.4 }, true),
+        () => notify(k, k === 'target'
+          ? { title: 'Casa A: Time 1 vs Time 2', body: 'Time 1 @ 1,20 → 1,50\nAlvo: odd ≥ 1,50', badge: '1,50 · 1,25x' }
+          : { title: `Exemplo de alerta · ${NOTIFY_TABS[k].label}`, body: 'Casa A: Time 1 @ 2,10\nCasa B: Time 2 @ 2,05', value: k === 'promo' ? 25 : 2.4 }, true),
         i * 900,
       ),
     );

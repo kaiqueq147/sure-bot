@@ -23,8 +23,15 @@ Leia a saída junto com [references/plataformas.md](references/plataformas.md), 
 plataforma, os endpoints, as armadilhas e a fonte que serve de molde.
 
 Agregadores de cassino como invisiblesport, metagrator e evoxgames aparecem em quase todo site.
-O que importa é o sportsbook. Quando aparecem duas plataformas, a pista que decide é a página de
-esportes (os iframes, o `bt-renderer` e as chamadas do widget).
+O que importa é o sportsbook que a página de esportes **de fato mostra**. Um preconnect no HTML
+ou um endpoint que responde 200 não provam isso: um cassino evoxgames responde por vários
+sportsbooks ao mesmo tempo, e só o `/api/site-config` diz qual deles aparece. O detector lê esse
+endpoint e mostra a linha "SPORTSBOOK DA /sports". Confie nela.
+
+Antes de criar uma casa nova, compare as odds com as casas que já temos. Plataformas
+white-label costumam servir as mesmas odds em vários sites; o Altenar, por exemplo, é idêntico
+em todos. Nesse caso o site novo é só mais um link de uma casa existente, não uma casa nova:
+uma casa duplicada repete a mesma sure em vários cards e nunca forma sure consigo mesma.
 
 Se o site responder 403 ou 503, ou mostrar "Um momento…", isso vem da fingerprint TLS do
 `fetch`/`curl` e não prova que o site bloqueia. Siga a skill `cloudflare-access` com impit antes

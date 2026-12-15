@@ -250,6 +250,24 @@
           <label class="promo-min">Aumento mín. <input type="number" id="promo-min" min="0" step="5" inputmode="decimal" /> %</label>
           <label class="check promo-sure"><input type="checkbox" id="promo-sure" /> Só mercado cobrível</label>
           <input type="search" id="promo-search" class="promo-search" placeholder="Buscar jogo, jogador ou mercado" autocomplete="off" />
+          <button type="button" class="promo-targets-btn" id="promo-targets-btn" aria-expanded="false" aria-controls="promo-targets"><i class="ui" style="--icon: url(/icons/ui/target.svg)"></i>Alvos<span class="seg-count" id="promo-targets-count">0</span></button>
+        </div>
+        <div class="promo-targets" id="promo-targets" hidden>
+          <div class="pt-head">
+            <span class="pt-ico"><i class="ui" style="--icon: url(/icons/ui/target.svg)"></i></span>
+            <div><strong>Alvos de Super Odd</strong><small>Toque e aviso próprios quando uma odd aumentada bater o alvo. Som e tela em Alertas › Alvo de Super Odd.</small></div>
+          </div>
+          <div class="pt-rules" id="pt-rules"></div>
+          <form class="pt-add" id="pt-add" autocomplete="off">
+            <select id="pt-kind" aria-label="Tipo de alvo">
+              <option value="odd">Odd aumentada ≥</option>
+              <option value="mult">Aumento ≥</option>
+            </select>
+            <span class="pt-value"><input id="pt-value" type="number" step="any" min="1.01" required inputmode="decimal" placeholder="1,50" aria-label="Valor do alvo" /><span id="pt-unit"></span></span>
+            <select id="pt-book" aria-label="Casa"></select>
+            <button type="submit" class="pt-submit"><i class="ui" style="--icon: url(/icons/ui/plus.svg)"></i>Adicionar alvo</button>
+          </form>
+          <label class="check pt-only"><input type="checkbox" id="pt-only" /> Mostrar só as promoções que batem um alvo</label>
         </div>
         <p class="promo-note">Promoções boas que <strong>não</strong> fecham sure agora. As que fecham ficam na aba <strong>Aumentadas</strong>.</p>
         <div id="promo-empty" class="empty">
@@ -318,7 +336,7 @@
     <template id="leg-tpl">
       <tbody class="bet-line">
         <tr>
-          <th scope="row"><strong class="selection"></strong><a class="book-link" target="_blank" rel="noopener noreferrer"><span class="book"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a></th>
+          <th scope="row"><strong class="selection"></strong><a class="book-link" target="_blank" rel="noopener noreferrer"><span class="book"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a><span class="mirrors" hidden></span></th>
           <td class="quote-price"><s class="base-odds" hidden></s><span class="odds"></span><i class="ui trend"></i></td>
           <td class="stake"></td>
         </tr>

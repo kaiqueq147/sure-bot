@@ -333,7 +333,10 @@ export class AuthService {
     if (route === 'logins' && method === 'GET') return json(res, 200, this.store.recentLogins(100));
     if (route === 'system' && method === 'GET') return json(res, 200, this.system());
     if (route === 'books' && method === 'GET') {
-      return json(res, 200, { books: Object.entries(BOOK_NAMES).map(([id, name]) => ({ id, name })), exclusive: this.store.exclusiveBooks(), grants: this.store.allUserBooks() });
+      // Casas que saíram do painel (ex.: Betarobet, hoje dentro da Altenar) não voltam para a tela do admin.
+      const known = (list: string[]) => list.filter((b) => KNOWN_BOOKS.has(b));
+      const grants = Object.fromEntries(Object.entries(this.store.allUserBooks()).map(([id, list]) => [id, known(list)]));
+      return json(res, 200, { books: Object.entries(BOOK_NAMES).map(([id, name]) => ({ id, name })), exclusive: known(this.store.exclusiveBooks()), grants });
     }
     if (route === 'books' && method === 'PUT') {
       const body = await readBody(req);

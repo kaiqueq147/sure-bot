@@ -124,7 +124,7 @@ test('motor sinaliza perna congelada ao vivo sem esconder a oportunidade', async
   assert.ok(opp, 'oportunidade continua aparecendo');
   assert.ok(opp.legs[0].frozenMs! >= 90_000, 'perna da Polymarket marcada');
   assert.equal(opp.legs[1].frozenMs, undefined);
-  assert.ok(opp.warnings.some((w) => w.includes('polymarket') && w.includes('congelada')));
+  assert.ok(opp.warnings.some((w) => w.includes('Odd da Polymarket') && w.includes('congelada')));
   engine.stop();
 });
 

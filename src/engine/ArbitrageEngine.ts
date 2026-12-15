@@ -1,3 +1,4 @@
+import { bookName } from '../core/books.js';
 import { EventEmitter } from 'node:events';
 import type { OddsStore } from '../core/OddsStore.js';
 import { createLogger } from '../core/logger.js';
@@ -373,7 +374,7 @@ export class ArbitrageEngine extends EventEmitter {
       const frozen = frozenFor(q, [peer], now, this.opts.frozenMs ?? DEFAULT_FROZEN_MS);
       if (frozen === undefined) return;
       lg.frozenMs = frozen;
-      warnings.push(`Odd da ${lg.book} parada há ${Math.round(frozen / 1000)}s com o jogo ao vivo: pode estar congelada.`);
+      warnings.push(`Odd da ${bookName(lg.book)} parada há ${Math.round(frozen / 1000)}s com o jogo ao vivo: pode estar congelada.`);
     });
 
     const opp: Opportunity = {

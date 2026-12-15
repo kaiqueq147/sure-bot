@@ -73,7 +73,35 @@ console.log('\n== Rotas /api citadas no HTML');
 const apis = new Set([...html.matchAll(/["'`](\/(?:api|sports-?api|sb|sportsbook)[a-z0-9/_-]{2,80})/gi)].map((m) => m[1]));
 console.log(apis.size ? [...apis].slice(0, 30).map((a) => '  ' + a).join('\n') : '  (nenhuma no HTML: procure nos chunks JS)');
 
-// Betby via evoxgames: o brand_id sai de um endpoint público, com o Origin do site.
+// Cassino evoxgames: o próprio site diz qual sportsbook a /sports mostra. A ordem do frontend é
+// api365 > altenar > gr8 > betconstruct > Metagrator (Betby). Endpoints que respondem 200 mas não
+// são os escolhidos (ex.: /sportsbook/betby) são config antiga: não use.
+if (/evoxgames|koraigaming/i.test(html)) {
+  const r = await get('https://api.evoxgames.com/api/site-config', { origin: site, referer: site + '/' });
+  let cfg = {};
+  try { cfg = JSON.parse(r.text)?.data ?? {}; } catch {}
+  const pick = cfg.api365?.provider === 'api365' && cfg.api365.embed_url ? ['api365', cfg.api365]
+    : cfg.altenar?.provider === 'altenar' && cfg.altenar.integration ? ['Altenar', cfg.altenar]
+    : cfg.gr8?.provider === 'gr8' && cfg.gr8.iframe_host ? ['GR8', cfg.gr8]
+    : cfg.sportsbook?.provider === 'betconstruct' ? ['BetConstruct', cfg.sportsbook]
+    : ['Metagrator/Betby (padrão)', null];
+  console.log(`\n== evoxgames /api/site-config -> HTTP ${r.status}`);
+  console.log(`  SPORTSBOOK DA /sports: ${pick[0]} ${pick[1] ? JSON.stringify(pick[1]) : ''}`);
+  if (pick[0] === 'Altenar') {
+    console.log(`  -> casa "altenar" já integrada (odds idênticas em todas as integrações): só acrescente o site em ALTENAR_SITES (public/app.js).`);
+  }
+  if (pick[0].startsWith('Metagrator')) {
+    const c = await get('https://api.evoxgames.com/sportsbook/config', { origin: site, referer: site + '/' });
+    let mc; try { mc = JSON.parse(c.text).data; } catch {}
+    if (mc?.platformId) {
+      const init = await fetch('https://bo.metagrator.com/api/v1/sportsbook/init', { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': mc.xToken, origin: site, 'user-agent': UA }, body: JSON.stringify({ platformId: String(mc.platformId), lang: 'pt' }) }).then((x) => x.text()).catch(() => '');
+      const brandId = init.match(/brand_id:'(\d+)'/)?.[1];
+      console.log(`  Metagrator platformId=${mc.platformId} -> Betby brand_id=${brandId ?? '?'}`);
+    }
+  }
+}
+
+// Betby: o brand_id sai de um endpoint público, com o Origin do site.
 if (/evoxgames|koraigaming|sptpub/i.test(html)) {
   const r = await get('https://api.evoxgames.com/sportsbook/betby', { origin: site, referer: site + '/' });
   let brand;
@@ -92,6 +120,6 @@ if (/evoxgames|koraigaming|sptpub/i.test(html)) {
     const banners = await get(`https://api-j-c7818b61-624.sptpub.com/api/v2/promo/banners/brand/${brand}/pt-BR`, { origin: site });
     console.log(`  múltipla do dia: HTTP ${promo.status} ${promo.text.length > 2 ? promo.text.length + 'B' : 'vazia'}`);
     console.log(`  banners (Super Odds): HTTP ${banners.status} boosted_odds=${(banners.text.match(/boosted_odds/g) ?? []).length}`);
-    console.log(`\n  BRAND_ID=${brand}  -> caminho Betby (só config). Ver references/checklist.md`);
+    console.log(`\n  BRAND_ID=${brand}  -> Betby, só se o site-config acima apontar Metagrator/Betby. Ver references/checklist.md`);
   }
 }

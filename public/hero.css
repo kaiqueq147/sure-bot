@@ -1130,6 +1130,8 @@ body::before { opacity: .55; }
 }
 .quote-card .card-gain.negative { color: var(--red); }
 .quote-card .card-gain:empty { display: none; }
+.quote-card .card-gain .gain-usd, .quote-card .card-gain .gain-brl { display: block; }
+.quote-card .card-gain .gain-brl { margin-top: 1px; font-size: 12px; font-weight: 600; opacity: .8; }
 
 /* ═══ Odds aumentadas ═══ */
 .quote-card .boost-tag {
@@ -1628,4 +1630,79 @@ body.compact .feed > .ev-card .value-pick small { display: none; }
   .promo-books { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .promo-books::-webkit-scrollbar { display: none; }
   .promo-books button { flex: none; }
+}
+
+/* Altenar: o mesmo jogo em cada site da plataforma (BR365, Trunfo, 99play...) */
+.bet-lines .mirrors { position: relative; z-index: 3; display: inline-flex; margin: -6px 0 6px; }
+.bet-lines .mirrors[hidden] { display: none; }
+.bet-lines .mirrors button {
+  cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 11px;
+  padding: 1px 8px; border-radius: 999px; color: #cfeff5; font-weight: 600; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--book, #22b8cf) 40%, transparent);
+  background: color-mix(in srgb, var(--book, #22b8cf) 12%, transparent);
+}
+.bet-lines .mirrors button::after { content: '▾'; font-size: 9px; opacity: .8; }
+.bet-lines .mirrors button:hover, .bet-lines .mirrors button[aria-expanded="true"] { background: color-mix(in srgb, var(--book, #22b8cf) 30%, transparent); }
+.mirrors-menu {
+  position: fixed; z-index: 1000; min-width: 160px; padding: 5px; display: grid; gap: 2px;
+  border-radius: 10px; border: 1px solid rgba(255,255,255,.12); background: #0d1b2e; box-shadow: 0 12px 30px rgba(0,0,0,.45);
+}
+.mirrors-menu[hidden] { display: none; }
+.mirrors-menu a { padding: 7px 10px; border-radius: 7px; color: #e4efff; text-decoration: none; font-weight: 600; font-size: 12.5px; }
+.mirrors-menu a:hover { background: rgba(34,184,207,.2); }
+body.compact .feed > .quote-card .bet-lines .mirrors { grid-column: 2; grid-row: 1; justify-self: end; margin: 0; }
+body.compact .feed > .quote-card .bet-lines .mirrors button { font-size: 10.5px; }
+body.compact .feed > .quote-card .bet-lines tbody:has(.mirrors:not([hidden])) .selection { padding-right: 84px; }
+
+/* Alvos de Super Odd (Promoções) */
+.promo-targets-btn {
+  display: inline-flex; align-items: center; gap: 7px; padding: 9px 13px; border-radius: 12px; cursor: pointer;
+  border: 1px solid rgba(255, 95, 210, .35); background: rgba(255, 95, 210, .08); color: #ffc8ee; font: inherit; font-size: 13px; font-weight: 700;
+}
+.promo-targets-btn .ui { width: 15px; height: 15px; }
+.promo-targets-btn .seg-count { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 11px; text-align: center; }
+.promo-targets-btn.hit .seg-count { background: #ff5fd2; color: #2a0620; }
+.promo-targets-btn:hover, .promo-targets-btn[aria-expanded="true"] { background: rgba(255, 95, 210, .18); border-color: #ff5fd2; }
+.promo-targets-btn.filtering { box-shadow: 0 0 0 2px rgba(255, 95, 210, .45); }
+.promo-targets {
+  display: grid; gap: 12px; margin: 0 0 12px; padding: 14px 16px; border-radius: 16px;
+  border: 1px solid rgba(255, 95, 210, .3); background: linear-gradient(135deg, rgba(255, 95, 210, .09), rgba(124, 58, 237, .06));
+}
+.promo-targets[hidden] { display: none; }
+.pt-head { display: flex; gap: 12px; align-items: center; }
+.pt-head strong { display: block; font-size: 14px; }
+.pt-head small { color: var(--muted); font-size: 12px; }
+.pt-ico { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 10px; background: rgba(255, 95, 210, .18); color: #ff5fd2; }
+.pt-ico .ui { width: 18px; height: 18px; }
+.pt-rules { display: flex; flex-wrap: wrap; gap: 8px; }
+.pt-empty { margin: 0; color: var(--muted); font-size: 12.5px; }
+.pt-rule {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--b, #ff5fd2) 50%, transparent); background: color-mix(in srgb, var(--b, #ff5fd2) 14%, transparent);
+}
+.pt-rule b { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #ff5fd2; color: #2a0620; }
+.pt-rule b.zero { background: rgba(255,255,255,.08); color: var(--muted); }
+.pt-x { display: grid; place-items: center; padding: 0; width: 22px; height: 22px; border: 0; border-radius: 50%; cursor: pointer; background: rgba(255,255,255,.08); color: var(--text); font-size: 15px; line-height: 1; }
+.pt-x:hover { background: rgba(255, 120, 130, .35); }
+.pt-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pt-add select, .pt-add input {
+  padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: 13px;
+}
+.pt-value { display: inline-flex; align-items: center; gap: 4px; }
+.pt-value input { width: 86px; }
+#pt-unit { color: var(--muted); font-weight: 700; min-width: 8px; }
+.pt-submit {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px; cursor: pointer; border: 0;
+  background: #ff5fd2; color: #2a0620; font: inherit; font-size: 13px; font-weight: 800;
+}
+.pt-submit .ui { width: 14px; height: 14px; }
+.pt-submit:hover { filter: brightness(1.08); }
+.pt-only { font-size: 12.5px; }
+.promo-tag.target { color: #2a0620; background: #ff5fd2; border-color: transparent; font-weight: 800; }
+.promo-card.target-hit { border-color: rgba(255, 95, 210, .65); box-shadow: 0 0 0 1px rgba(255, 95, 210, .35), 0 10px 30px rgba(255, 95, 210, .12); }
+.toast.toast-target { border-color: rgba(255, 95, 210, .7); box-shadow: 0 14px 40px rgba(255, 95, 210, .25); }
+.ntab-note { color: var(--muted); font-size: 11.5px; }
+@media (max-width: 700px) {
+  .promo-targets-btn { flex: 1 1 auto; justify-content: center; }
+  .pt-add > * { flex: 1 1 auto; }
 }
