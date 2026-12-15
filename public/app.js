@@ -28,12 +28,12 @@ const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'go
  * em um deles, sorteado a cada clique (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).
  */
 const ALTENAR_SITES = [
-  ['BR365', 'https://br365.io'],
-  ['Trunfo', 'https://trunfopt.com'],
-  ['99play', 'https://99play.io'],
-  ['Velvet Spin', 'https://velvetspin.fun'],
-  ['Betarobet', 'https://betarobet.com'],
-  ['Betou', 'https://betou.fun'],
+  ['br365', 'BR365', 'https://br365.io'],
+  ['trunfo', 'Trunfo', 'https://trunfopt.com'],
+  ['play99', '99play', 'https://99play.io'],
+  ['velvetspin', 'Velvet Spin', 'https://velvetspin.fun'],
+  ['betarobet', 'Betarobet', 'https://betarobet.com'],
+  ['betou', 'Betou', 'https://betou.fun'],
 ];
 
 /** Botão "Abrir" nas pernas da casa "altenar": abre o jogo em um site sorteado da Altenar. */
@@ -50,7 +50,10 @@ function renderMirrors(el, leg) {
   button.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    const [name, origin] = ALTENAR_SITES[Math.floor(Math.random() * ALTENAR_SITES.length)];
+    // Casas removidas no admin (ou ocultas para este usuário) não entram no sorteio.
+    const sites = ALTENAR_SITES.filter(([book]) => !HIDDEN_BOOKS.has(book));
+    const pool = sites.length ? sites : ALTENAR_SITES;
+    const [, name, origin] = pool[Math.floor(Math.random() * pool.length)];
     window.open(origin + el.dataset.path, '_blank', 'noopener,noreferrer');
     button.title = `Aberto em ${name} · as odds são as mesmas em todos os sites da Altenar`;
   });
