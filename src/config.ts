@@ -455,6 +455,18 @@ export const config = {
     timeoutMs: num("LLM_TIMEOUT_MS", 60_000),
   },
 
+  /** Alerta no Discord (webhook) quando aparece promoção com a odd aumentada exata da lista */
+  discord: {
+    webhookUrl: env("DISCORD_WEBHOOK_URL"),
+    /** Odds exatas (2 casas) que disparam o alerta, separadas por vírgula */
+    promoOdds: env("DISCORD_PROMO_ODDS", "1.5").split(",").map(Number).filter((n) => n > 1),
+    /** Marca @here na mensagem */
+    mentionHere: bool("DISCORD_MENTION_HERE", true),
+    /** Endereço público do painel (ícones das casas no embed) */
+    publicUrl: env("PUBLIC_URL", "https://herosures.app").replace(/\/+$/, ""),
+    seenPath: env("DISCORD_SEEN_PATH", `${dataDir}/discord-seen.json`),
+  },
+
   ev: {
     /** EV mínimo (%) para uma seleção aparecer na aba EV */
     minEvPct: num("EV_MIN_PCT", 0),

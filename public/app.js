@@ -1939,7 +1939,7 @@ state.promoSearch = '';
 /** Só mostra aumentadas que sobem a odd pelo menos isso (%); Super Odds não têm odd normal e sempre entram. */
 state.promoMinBoost = Number(localStorage.getItem('promoMinBoost') ?? 10) || 0;
 /**
- * Alvos de Super Odd: `odd` = odd aumentada ≥ valor; `mult` = odd aumentada ÷ odd normal ≥ valor
+ * Alvos de Super Odd: `odd` = odd aumentada igual ao valor; `mult` = odd aumentada ÷ odd normal igual ao valor (2 casas)
  * (2 = a odd dobrou). `book` 'all' ou a casa. Cada alvo batido gera um alerta próprio ("target").
  */
 state.targets = (() => {
@@ -1955,11 +1955,13 @@ state.targetOnly = localStorage.getItem('targetOnly') === '1';
 function targetHits(p) {
   return state.targets.filter((t) => {
     if (t.book !== 'all' && p.book.replace(/_boost$/, '') !== t.book) return false;
-    if (t.kind === 'odd') return p.odds >= t.value - 1e-9;
-    return !!p.baseOdds && p.odds / p.baseOdds >= t.value - 1e-9;
+    // Exato, em 2 casas: alvo 1,50 casa só com odd 1,50 (não com 1,55).
+    const same = (a) => Math.round(a * 100) === Math.round(t.value * 100);
+    if (t.kind === 'odd') return same(p.odds);
+    return !!p.baseOdds && same(p.odds / p.baseOdds);
   });
 }
-const targetLabel = (t) => (t.kind === 'odd' ? `odd ≥ ${fmtOdds(t.value)}` : `aumento ≥ ${t.value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x`);
+const targetLabel = (t) => (t.kind === 'odd' ? `odd ${fmtOdds(t.value)}` : `aumento de ${t.value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x`);
 /** Promoção + odd já avisadas por alvo (a odd subir de novo avisa de novo). */
 const targetSeen = new Set();
 let targetReady = false;
@@ -2301,14 +2303,14 @@ function bindTargets() {
     if (!state.targets.length) {
       const p = document.createElement('p');
       p.className = 'pt-empty';
-      p.textContent = 'Nenhum alvo ainda. Ex.: odd aumentada ≥ 1,50, ou aumento ≥ 2x (a odd dobrou).';
+      p.textContent = 'Nenhum alvo ainda. Ex.: odd aumentada de exatamente 1,50, ou aumento de 2x (a odd dobrou).';
       box.replaceChildren(p);
     } else {
       box.replaceChildren(...state.targets.map((t) => {
         const n = state.promos.filter((p) => !offerExpired(p.endsAt, now) && targetHits(p).includes(t)).length;
         const chip = document.createElement('span');
         chip.className = 'pt-rule';
-        if (t.book !== 'all') chip.style.setProperty('--b', BOOKS[t.book]?.color ?? '#ff5fd2');
+        if (t.book !== 'all') chip.style.setProperty('--b', BOOKS[t.book]?.color ?? '#8fd7ff');
         const txt = document.createElement('span');
         txt.textContent = `${t.kind === 'odd' ? 'Odd' : 'Aumento'} ${targetLabel(t).replace(/^\S+ /, '')} · ${t.book === 'all' ? 'todas as casas' : BOOKS[t.book]?.label ?? t.book}`;
         const count = document.createElement('b');
@@ -2520,7 +2522,7 @@ const NOTIFY_TABS = {
   promo: { label: 'Promoções', icon: 'percent', color: '#c59bff', min: 'Aumento' },
   ev: { label: 'Valor (EV+)', icon: 'sparkles', color: '#70ddb4', min: 'EV' },
   // Alvos de Super Odd (painel Alvos nas Promoções): o valor está no próprio alvo, sem mínimo aqui.
-  target: { label: 'Alvo de Super Odd', icon: 'target', color: '#ff5fd2', min: null, tab: 'promo' },
+  target: { label: 'Alvo de Super Odd', icon: 'target', color: '#8fd7ff', min: null, tab: 'promo' },
 };
 const SOUND_LABEL = { chime: 'Sino', beep: 'Bipe', cash: 'Moedas', alarm: 'Sirene', soft: 'Suave', ping: 'Gota', fanfare: 'Fanfarra', none: 'Mudo' };
 
@@ -2747,7 +2749,7 @@ function bindNotify() {
     tabs.forEach((k, i) =>
       setTimeout(
         () => notify(k, k === 'target'
-          ? { title: 'Casa A: Time 1 vs Time 2', body: 'Time 1 @ 1,20 → 1,50\nAlvo: odd ≥ 1,50', badge: '1,50 · 1,25x' }
+          ? { title: 'Casa A: Time 1 vs Time 2', body: 'Time 1 @ 1,20 → 1,50\nAlvo: odd 1,50', badge: '1,50 · 1,25x' }
           : { title: `Exemplo de alerta · ${NOTIFY_TABS[k].label}`, body: 'Casa A: Time 1 @ 2,10\nCasa B: Time 2 @ 2,05', value: k === 'promo' ? 25 : 2.4 }, true),
         i * 900,
       ),

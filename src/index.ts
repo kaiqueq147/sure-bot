@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { HealthMonitor } from './core/Health.js';
+import { DiscordPromoAlerts } from './core/discordAlerts.js';
 import { FxRates } from './core/fx.js';
 import { OddsHistory } from './core/OddsHistory.js';
 import { Persistence, type BlockedPair } from './core/Persistence.js';
@@ -836,8 +837,11 @@ if (auth) auth.onAccessChange = (users) => server.dropClients((c) => (users === 
 
 // A lista de promoções é pequena e muda a cada varredura das fontes (minutos): vai inteira.
 let promosSig = '';
+const discordAlerts =
+  !config.simulator && config.discord.webhookUrl && config.discord.promoOdds.length ? new DiscordPromoAlerts(config.discord) : null;
 onPromos = () => {
   const list = promos();
+  discordAlerts?.check(list);
   const sig = JSON.stringify(list, (k, v) => (k === 'updatedAt' ? undefined : v));
   if (sig === promosSig) return;
   promosSig = sig;
