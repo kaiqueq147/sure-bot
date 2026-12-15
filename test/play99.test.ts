@@ -201,3 +201,10 @@ test('br365 sem navegador: widget recusado (403) não impede a lista de promoç�
     srv.close();
   }
 });
+
+test('aumentada para 10,00 passa só R$ 1 quando a casa não informa o limite', async () => {
+  const { withTenCap } = await import('../src/sources/play99Boosts.js');
+  assert.equal(withTenCap({} as { maxStake?: number }, 10).maxStake, 1);
+  assert.equal(withTenCap({} as { maxStake?: number }, 9.99).maxStake, undefined);
+  assert.equal(withTenCap({ maxStake: 50 }, 10).maxStake, 50);
+});

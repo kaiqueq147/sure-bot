@@ -2133,8 +2133,12 @@ function promoCard(p) {
   $('.promo-limit-text', el).textContent = known
     ? `Passa até ${promoMoney(p, p.maxStake)}${p.maxPayout ? ` · retorno máx. ${promoMoney(p, p.maxPayout)}` : ''}`
     : 'Passa até: a casa não divulga';
+  // Aumentada para 10,00 nas casas Altenar: a casa não informa, mas o limite é R$ 1 (servidor preenche).
+  const tenCap = known && p.maxStake === 1 && Math.round(p.odds * 100) === 1000;
   limit.title = known
-    ? 'Aposta máxima informada pela própria promoção'
+    ? tenCap
+      ? 'Aumentadas para 10,00 passam só R$ 1 (a casa mostra o limite apenas no bilhete).'
+      : 'Aposta máxima informada pela própria promoção'
     : `A ${book.label} só mostra a aposta máxima no bilhete, com a conta logada. Confira lá antes de apostar ou de cobrir.`;
   const base = $('.promo-base', el);
   base.hidden = !p.baseOdds;
