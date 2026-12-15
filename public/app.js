@@ -197,6 +197,8 @@ const state = {
   universe: savedUniverse(),
   /** Aba: arb | ev | hist */
   tab: savedTab(),
+  /** Aumentadas: "all" (padrão, sem as de novos usuários) ou "new" (só as de 10,00/20,00 e boas-vindas) */
+  boostScope: 'all',
   /** Cards renderizados por lista (o resto fica atrás do "mostrar mais") */
   limit: { arb: 60, ev: 60 },
   taken: new Set(),
@@ -245,6 +247,16 @@ const inArbTab = (opp) => (isBoostOpp(opp) ? state.tab === 'boost' : state.tab =
 const inCategory = (game) => isSport(game) === (state.universe === 'sports');
 /** Na aba Aumentadas não há eSports x Esportes: todas as aumentadas aparecem juntas. */
 const inArbCategory = (game) => state.tab === 'boost' || inCategory(game);
+/**
+ * Aumentadas que valem só para novos usuários: as de odd fixa 10,00 e 20,00 das casas Altenar
+ * (`isCappedOdds` em src/sources/play99Boosts.ts, "Novos jogadores") e as marcadas como
+ * boas-vindas. Ficam numa aba separada dentro de Aumentadas; a padrão não as mostra.
+ */
+const NEW_USER_ODDS = [10, 20];
+const isNewUserOdds = (odds) => NEW_USER_ODDS.some((c) => Math.round(odds * 100) === c * 100);
+const isNewUserBoost = (opp) => !!opp.boost && (!!opp.boost.welcome || isNewUserOdds(opp.boost.boostedOdds));
+/** Filtro da aba Aumentadas: "all" (padrão) = sem as de novos usuários; "new" = só elas. */
+const inBoostScope = (opp) => state.tab !== 'boost' || (state.boostScope === 'new') === isNewUserBoost(opp);
 
 /** Versões antigas guardavam a aba "sports" + sportsView; migra para categoria + aba. */
 function savedUniverse() {
@@ -877,6 +889,7 @@ function renderMarketTag(el, item) {
   const parts = [b.kind === 'fixed' ? `Aumentada para ${fmtOdds(b.boostedOdds)}` : `Aumentada +${b.value}%`];
   if (b.maxStake != null) parts.push(`aposta máx. ${b.currency === 'BRL' ? fmtBRL(b.maxStake) : fmtMoney(b.maxStake)}`);
   if (b.welcome) parts.push(b.welcomeSince ? `boas-vindas (contas desde ${fmtWhen(b.welcomeSince)})` : 'boas-vindas');
+  else if (isNewUserOdds(b.boostedOdds)) parts.push('novos usuários');
   if (b.betsLimit && b.betsUsed != null) parts.push(`restam ${Math.max(0, b.betsLimit - b.betsUsed)} de ${b.betsLimit} apostas`);
   else if (b.betsUsed != null) parts.push(`${b.betsUsed} apostas feitas`);
   parts.push(fmtValidity(b.endsAt));
@@ -2071,6 +2084,7 @@ function setTab(tab) {
   $('#tab-hist').hidden = v !== 'hist';
   $('#tab-promo').hidden = v !== 'promo';
   $('#tab-calc').hidden = v !== 'calc';
+  syncBoostScope();
   clearTabAlert(tab);
   for (const b of document.querySelectorAll('.tab')) {
     b.classList.toggle('active', b.dataset.tab === tab);
@@ -2190,7 +2204,7 @@ function applyFilter(entry) {
   const { opp } = entry;
   entry.live = isLiveOpp(opp);
   entry.ok = passesFilter(opp, false) && matchesSearch(opp);
-  entry.visible = entry.ok && inArbTab(opp) && inArbCategory(opp.game) && (state.game === 'all' || opp.game === state.game);
+  entry.visible = entry.ok && inArbTab(opp) && inArbCategory(opp.game) && inBoostScope(opp) && (state.game === 'all' || opp.game === state.game);
   if (entry.el) entry.el.hidden = !entry.visible;
 }
 
@@ -2209,12 +2223,14 @@ function renderCounts() {
   const n = { arb: [0, 0], live: [0, 0], boost: [0, 0], ev: [0, 0] }; // [eSports, esportes]
   const now = Date.now();
   let arbShown = 0;
+  let nBoostNew = 0;
   // Chip de modalidade vale só dentro da categoria escolhida (a outra conta tudo).
   const gameOk = (g, inCat) => !inCat || state.game === 'all' || g === state.game;
   for (const e of state.opps.values()) {
     if (e.visible && (e.el || !e.closed)) arbShown++;
     if (e.closed || !e.ok || !gameOk(e.opp.game, inArbCategory(e.opp.game))) continue;
     n[isBoostOpp(e.opp) ? 'boost' : isLiveOpp(e.opp, now) ? 'live' : 'arb'][isSport(e.opp.game) ? 1 : 0]++;
+    if (isNewUserBoost(e.opp)) nBoostNew++;
   }
   let evShown = 0;
   if (state.evReady) {
@@ -2233,7 +2249,17 @@ function renderCounts() {
   $('#live-count').textContent = n.live[u];
   $('#ev-count').textContent = n.ev[u];
   const nBoost = n.boost[0] + n.boost[1];
+  // A aba Aumentadas mostra as comuns ("Aumentadas") por padrão; as de novos usuários têm filtro próprio.
+  const nBoostAll = nBoost - nBoostNew;
   $('#boost-count').textContent = nBoost;
+  const allCount = $('#boost-all-count');
+  if (allCount) allCount.textContent = nBoostAll;
+  const newCount = $('#boost-new-count');
+  if (newCount) newCount.textContent = nBoostNew;
+  for (const b of $('#boost-scope')?.querySelectorAll('button[data-value]') ?? []) {
+    const nSeg = b.dataset.value === 'new' ? nBoostNew : nBoostAll;
+    b.classList.toggle('empty', nSeg === 0);
+  }
   const nPromo = goodPromos().length;
   $('#promo-count').textContent = nPromo;
   refreshPromosIfChanged();
@@ -2250,7 +2276,7 @@ function renderCounts() {
     const nk = state.tab === 'boost' ? n.boost : state.tab === 'live' ? n.live : n[kind];
     $('#esports-count').textContent = nk[0];
     $('#sports-count').textContent = nk[1];
-    const count = state.tab === 'boost' ? nBoost : nk[u];
+    const count = state.tab === 'boost' ? (state.boostScope === 'new' ? nBoostNew : nBoostAll) : nk[u];
     $('#result-count').textContent = `${count} ${count === 1 ? 'resultado' : 'resultados'}`;
     const changed = Object.entries(FILTER_FIELDS[kind]).filter(([key, [, initial]]) => state[key] !== initial).length;
     $('#filter-count').textContent = changed;
@@ -2258,7 +2284,7 @@ function renderCounts() {
     const empty = kind === 'arb' ? $('#empty') : $('#ev-empty');
     const filtered = changed > 0 || state.game !== 'all' || state.search.length > 0;
     $('p', empty).textContent = kind === 'ev' && !state.evReady ? 'Carregando apostas de valor…' : filtered ? 'Nenhum resultado para os filtros atuais' :
-      state.tab === 'boost' ? 'Nenhum sure com aumentada no momento' : state.tab === 'live' ? 'Nenhuma arbitragem ao vivo no momento' : kind === 'arb' ? 'Nenhuma arbitragem no momento' : 'Nenhuma aposta de valor no momento';
+      state.tab === 'boost' ? (state.boostScope === 'new' ? 'Nenhum sure com aumentada para novos usuários no momento' : 'Nenhum sure com aumentada no momento') : state.tab === 'live' ? 'Nenhuma arbitragem ao vivo no momento' : kind === 'arb' ? 'Nenhuma arbitragem no momento' : 'Nenhuma aposta de valor no momento';
     $('small', empty).hidden = filtered;
     $('.reset-filters', empty).hidden = !filtered;
   }
@@ -2909,6 +2935,32 @@ function bindTargets() {
 }
 bindPromoControls();
 
+/** Aba Aumentadas: marca o segmento ativo (padrão "Aumentadas") e o aviso de novos usuários. */
+function syncBoostScope() {
+  const box = $('#boost-scope');
+  if (box) {
+    for (const b of box.querySelectorAll('button[data-value]')) b.setAttribute('aria-pressed', String((b.dataset.value === 'new') === (state.boostScope === 'new')));
+  }
+  const note = $('#boost-new-note');
+  if (note) note.hidden = !(state.tab === 'boost' && state.boostScope === 'new');
+}
+
+function bindBoostScope() {
+  const box = $('#boost-scope');
+  if (!box) return;
+  box.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-value]');
+    if (!btn) return;
+    const scope = btn.dataset.value === 'new' ? 'new' : 'all';
+    if (scope === state.boostScope) return;
+    state.boostScope = scope;
+    syncBoostScope();
+    refreshAll();
+  });
+  syncBoostScope();
+}
+bindBoostScope();
+
 // ------------------------------------------------------------------ alertas
 
 function alertUser(opp) {
@@ -2919,6 +2971,7 @@ function alertUser(opp) {
     value: opp.profitPct,
     tag: opp.id,
     game: opp.game,
+    boostScope: isNewUserBoost(opp) ? 'new' : 'all',
     open: () => state.opps.get(opp.id)?.el,
   });
 }
@@ -3128,14 +3181,14 @@ function clearTabAlert(tab) {
  * notificação do sistema (painel em segundo plano) e ponto pulsando na aba.
  * `value` em %; null passa por qualquer mínimo.
  */
-function notify(kind, { title, body, value = null, badge, tag, game, open }, force = false) {
+function notify(kind, { title, body, value = null, badge, tag, game, open, boostScope = null }, force = false) {
   const cfg = state.notify[kind];
   const meta = NOTIFY_TABS[kind];
   if (!cfg || (!force && (!cfg.on || (meta.min && value != null && value < cfg.min - 1e-9)))) return;
   if (state.sound && cfg.sound !== 'none') playSound(cfg.sound);
   // Tipo de alerta sem aba própria (ex.: alvo de Super Odd) abre a aba dele.
   const tab = meta.tab ?? kind;
-  const go = () => goToAlert(tab, game, open);
+  const go = () => goToAlert(tab, game, open, boostScope);
   if (document.hidden) {
     unseen++;
     document.title = `(${unseen}) ${baseTitle}`;
@@ -3152,7 +3205,12 @@ function notify(kind, { title, body, value = null, badge, tag, game, open }, for
 }
 
 /** Abre a aba do alerta (e a categoria certa) e destaca o card, se ele ainda existir. */
-function goToAlert(tab, game, open) {
+function goToAlert(tab, game, open, boostScope = null) {
+  if (tab === 'boost' && boostScope && boostScope !== state.boostScope) {
+    state.boostScope = boostScope;
+    syncBoostScope();
+    if (state.tab === tab) refreshAll();
+  }
   if (game && tab !== 'boost' && tab !== 'promo' && isSport(game) !== (state.universe === 'sports')) {
     state.universe = isSport(game) ? 'sports' : 'esports';
     localStorage.setItem('universe', state.universe);

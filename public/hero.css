@@ -1146,6 +1146,28 @@ body::before { opacity: .55; }
 .bet-lines tbody.boosted { background: rgba(245,180,0,.09); box-shadow: inset 0 0 0 1px rgba(245,180,0,.35); }
 .bet-lines .base-odds { margin-right: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .bet-lines tbody.boosted .odds { color: #ffd36b; }
+/* Aumentadas: filtro Aumentadas (padrão, sem as de novos usuários) × Novos usuários (10,00 e 20,00) */
+.boost-scope { display: none !important; }
+body[data-subtab='boost'] .boost-scope { display: inline-flex !important; align-items: center; gap: 4px; }
+.boost-scope button { display: inline-flex; align-items: center; gap: 6px; }
+.boost-scope .count {
+  min-width: 20px; padding: 1px 5px; border-radius: 999px; text-align: center;
+  font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums;
+  color: var(--text); background: rgba(255,255,255,.08);
+}
+.boost-scope button[aria-pressed='true'] .count { background: #f5b400; color: #1d1300; }
+.boost-scope button.empty:not([aria-pressed='true']) { opacity: .45; }
+.boost-new-note {
+  display: none; align-items: flex-start; gap: 8px; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
+  font-size: 12.5px; line-height: 1.45; color: #ffe1a6;
+  background: rgba(245,180,0,.10); border: 1px solid rgba(245,180,0,.35);
+}
+.boost-new-note .ui { flex: none; width: 15px; height: 15px; margin-top: 1px; background: var(--amber); }
+body[data-subtab='boost'] .boost-new-note:not([hidden]) { display: flex; }
+@media (max-width: 760px) {
+  .boost-scope { flex: 1 1 auto; min-width: 0; }
+  .boost-scope button { flex: 1 1 0; justify-content: center; padding: 7px 8px; font-size: 12.5px; }
+}
 
 /* ---------------------------------------------------------------- aba Promoções */
 body[data-tab='promo'] :is(.arb-only, .ev-only, .live-only) { display: none !important; }

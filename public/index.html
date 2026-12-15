@@ -141,6 +141,10 @@
         <span class="count" id="sports-count">0</span>
       </button>
     </nav>
+        <nav class="promo-seg boost-scope" id="boost-scope" role="group" aria-label="Aumentadas">
+          <button type="button" data-value="all" aria-pressed="true" title="Todas as aumentadas, sem as de novos usuários (padrão)">Aumentadas<span class="count" id="boost-all-count">0</span></button>
+          <button type="button" data-value="new" aria-pressed="false" title="Aumentadas de 10,00 e 20,00 e as de boas-vindas: só para contas novas">Novos usuários<span class="count" id="boost-new-count">0</span></button>
+        </nav>
         <details class="sport-picker" id="sport-picker">
           <summary>Modalidade <span id="picked-sport">Todas</span></summary>
           <nav class="chips" id="game-chips" aria-label="Filtrar por modalidade"></nav>
@@ -236,6 +240,10 @@
       </section>
 
       <section id="tab-arb">
+        <p class="boost-new-note" id="boost-new-note" hidden>
+          <i class="ui" style="--icon: url(/icons/ui/triangle-alert.svg)"></i>
+          <span><strong>Só para novos usuários:</strong> as aumentadas para <strong>10,00</strong> e <strong>20,00</strong> (e as de boas-vindas) valem apenas para contas novas — a casa marca como "Novos jogadores" e a aposta máxima costuma ser R$ 1.</span>
+        </p>
         <div id="empty" class="empty">
           <span class="empty-icon"><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i></span>
           <p>Nenhuma arbitragem no momento</p>
