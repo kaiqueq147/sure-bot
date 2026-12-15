@@ -405,6 +405,10 @@ export function startServer(opts: ServerOptions) {
 
   wss.on('connection', (ws, req) => {
     alive.add(ws);
+    // Versão atual do painel: a aba aberta desde antes de um deploy compara com a dela e recarrega.
+    void Promise.all(['app.js', 'hero.css'].map((f) => loadAsset(path.join(root, f)).then(versionOf)))
+      .then(([app, css]) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'build', app, css })))
+      .catch(() => undefined);
     const user = opts.auth ? opts.auth.userOf(req) : null;
     const admin = opts.auth ? user?.role === 'admin' : true;
     const prefs = parsePrefs(new URL(req.url ?? '/', 'http://localhost').searchParams);

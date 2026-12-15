@@ -218,13 +218,15 @@ export function parseAltenarList(d: AltenarList, siteUrl: string, now = Date.now
 }
 
 /**
- * Aposta máxima das aumentadas para odd 10,00 (ex.: 1,11 → 10,00, "Novos jogadores"): a Altenar só
- * mostra o limite no bilhete, com login, e na prática ele é R$ 1. Sem isso o motor e o card contam
- * com a banca inteira numa promoção que não passa de R$ 1.
+ * Aposta máxima das aumentadas para odd 10,00 ou 20,00 (ex.: 1,11 → 10,00, 1,42 → 20,00, "Novos
+ * jogadores"): a Altenar só mostra o limite no bilhete, com login, e na prática ele é R$ 1. Sem
+ * isso o motor e o card contam com a banca inteira numa promoção que não passa de R$ 1.
  */
-export const TEN_ODDS_MAX_STAKE = 1;
-export function withTenCap<T extends { maxStake?: number }>(item: T, odds: number): T {
-  return item.maxStake == null && Math.round(odds * 100) === 1000 ? { ...item, maxStake: TEN_ODDS_MAX_STAKE } : item;
+export const CAPPED_ODDS = [10, 20];
+export const CAPPED_ODDS_MAX_STAKE = 1;
+export const isCappedOdds = (odds: number) => CAPPED_ODDS.some((c) => Math.round(odds * 100) === c * 100);
+export function withOddsCap<T extends { maxStake?: number }>(item: T, odds: number): T {
+  return item.maxStake == null && isCappedOdds(odds) ? { ...item, maxStake: CAPPED_ODDS_MAX_STAKE } : item;
 }
 
 /** Validade da oferta: o menor dos instantes informados (fim da aumentada, início do jogo). */
@@ -627,8 +629,8 @@ export class Play99BoostSource extends EventEmitter implements Source {
     // Aumentadas com limite de apostas: some quem esgotou (o site também esconde).
     const limited = [...new Set([...listings.values()].filter((l) => l.betsLimit || l.welcome).map((l) => promoIdOf(l.id)))];
     const counts = await this.betCounts(limited).catch(() => ({}) as Record<string, number>);
-    this.offers = applyBetCounts(offers, counts, (o) => o.promoId).map((o) => withTenCap(o, o.boostedOdds));
-    this.listings = applyBetCounts([...listings.values()], counts, (l) => promoIdOf(l.id)).map((l) => withTenCap(l, l.odds));
+    this.offers = applyBetCounts(offers, counts, (o) => o.promoId).map((o) => withOddsCap(o, o.boostedOdds));
+    this.listings = applyBetCounts([...listings.values()], counts, (l) => promoIdOf(l.id)).map((l) => withOddsCap(l, l.odds));
     this.emit('offers', this.offers);
     this.emit('listings', this.listings);
     const boosts = this.listings.length - specials;

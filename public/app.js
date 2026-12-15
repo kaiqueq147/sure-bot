@@ -489,6 +489,20 @@ function apply(msg) {
     case 'batch':
       msg.items.forEach(apply);
       break;
+    case 'build': {
+      // Deploy novo: esta aba roda o app.js/hero.css antigos. Recarrega uma vez por versão.
+      const mine = {
+        app: new URL(import.meta.url).searchParams.get('v'),
+        css: new URL(document.querySelector('link[href*="hero.css"]')?.href ?? location.href).searchParams.get('v'),
+      };
+      const stale = (mine.app && msg.app && mine.app !== msg.app) || (mine.css && msg.css && mine.css !== msg.css);
+      const key = `${msg.app}:${msg.css}`;
+      if (stale && sessionStorage.getItem('reloadedFor') !== key) {
+        sessionStorage.setItem('reloadedFor', key);
+        location.reload();
+      }
+      break;
+    }
     case 'snapshot': {
       // Acesso às casas exclusivas mudou: guarda e recarrega para remontar os filtros.
       if (Array.isArray(msg.hiddenBooks)) {
@@ -2135,11 +2149,11 @@ function promoCard(p) {
   $('.promo-limit-text', el).textContent = known
     ? `Passa até ${promoMoney(p, p.maxStake)}${p.maxPayout ? ` · retorno máx. ${promoMoney(p, p.maxPayout)}` : ''}`
     : 'Passa até: a casa não divulga';
-  // Aumentada para 10,00 nas casas Altenar: a casa não informa, mas o limite é R$ 1 (servidor preenche).
-  const tenCap = known && p.maxStake === 1 && Math.round(p.odds * 100) === 1000;
+  // Aumentada para 10,00 ou 20,00 nas casas Altenar: a casa não informa, mas o limite é R$ 1 (servidor preenche).
+  const tenCap = known && p.maxStake === 1 && [1000, 2000].includes(Math.round(p.odds * 100));
   limit.title = known
     ? tenCap
-      ? 'Aumentadas para 10,00 passam só R$ 1 (a casa mostra o limite apenas no bilhete).'
+      ? 'Aumentadas para 10,00 e 20,00 passam só R$ 1 (a casa mostra o limite apenas no bilhete).'
       : 'Aposta máxima informada pela própria promoção'
     : `A ${book.label} só mostra a aposta máxima no bilhete, com a conta logada. Confira lá antes de apostar ou de cobrir.`;
   const base = $('.promo-base', el);
