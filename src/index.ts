@@ -2,7 +2,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { HealthMonitor } from './core/Health.js';
-import { DiscordPromoAlerts } from './core/discordAlerts.js';
 import { FxRates } from './core/fx.js';
 import { OddsHistory } from './core/OddsHistory.js';
 import { Persistence, type BlockedPair } from './core/Persistence.js';
@@ -40,6 +39,7 @@ import { ChuteSource } from './sources/chute.js';
 import { OddsTurboSource } from './sources/oddsturbo.js';
 import { ThunderpickSource } from './sources/thunderpick.js';
 import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
+import { bookName } from './core/books.js';
 
 const log = createLogger('main');
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -518,6 +518,11 @@ const server = startServer({
   port: config.port,
   host: config.host,
   auth,
+  // Promoções para o alerta do Discord, que roda em outro serviço do Railway (.railway/discord-alerts.ts).
+  internal: {
+    token: config.internalToken,
+    routes: { promos: () => ({ promos: promos().map((p) => ({ ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId) })) }) },
+  },
   publicDir: path.join(rootDir, 'public'),
   // Cada painel recebe só o que mostra: sem perda/casa fixa ligadas, as milhares de operações com
   // perda e variantes de casa fixa ficam no servidor; a lista de EV só vai quando a aba EV abre.
@@ -837,11 +842,8 @@ if (auth) auth.onAccessChange = (users) => server.dropClients((c) => (users === 
 
 // A lista de promoções é pequena e muda a cada varredura das fontes (minutos): vai inteira.
 let promosSig = '';
-const discordAlerts =
-  !config.simulator && config.discord.webhookUrl && config.discord.promoOdds.length ? new DiscordPromoAlerts(config.discord) : null;
 onPromos = () => {
   const list = promos();
-  discordAlerts?.check(list);
   const sig = JSON.stringify(list, (k, v) => (k === 'updatedAt' ? undefined : v));
   if (sig === promosSig) return;
   promosSig = sig;

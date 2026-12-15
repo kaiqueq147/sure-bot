@@ -3,42 +3,35 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { DiscordPromoAlerts, promoMessage } from '../src/core/discordAlerts.js';
-import type { PromoListing } from '../src/types.js';
+import { fresh, promoMessage, Seen, type Promo } from '../.railway/discord-alerts.js';
 
-const promo = (id: string, odds: number): PromoListing => ({
-  id, book: 'betou', kind: 'boost', eventName: 'A vs B', market: 'Vencedor', selection: 'A',
-  baseOdds: 1.25, odds, boostPct: 20, coverable: false, url: 'https://betou.fun/x', updatedAt: 0,
+const promo = (id: string, odds: number, over: Partial<Promo> = {}): Promo => ({
+  id, book: 'betou', bookName: 'Betou', eventName: 'A vs B', market: 'Vencedor', selection: 'A',
+  baseOdds: 1.25, odds, boostPct: 20, currency: 'BRL', url: 'https://betou.fun/x', ...over,
 });
+const cfg = { promoOdds: [1.5], mentionHere: true, publicUrl: 'https://herosures.app' };
 
 test('mensagem do Discord traz @here, casa com ícone e link', () => {
-  const m = promoMessage(promo('1', 1.5), { mentionHere: true, publicUrl: 'https://herosures.app' });
+  const m = promoMessage(promo('1', 1.5, { maxStake: 1 }), cfg);
   assert.match(m.content, /^@here /);
   assert.deepEqual(m.allowed_mentions.parse, ['everyone']);
   assert.equal(m.embeds[0].author.name, 'Betou');
   assert.equal(m.embeds[0].author.icon_url, 'https://herosures.app/icons/books/betou.png');
   assert.equal(m.embeds[0].url, 'https://betou.fun/x');
+  assert.ok(m.embeds[0].fields.some((f) => f.value === 'R$ 1'));
 });
 
-test('alerta só a odd exata e uma vez por promoção', () => {
-  const sent: string[] = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (_u: string, init: RequestInit) => {
-    sent.push(JSON.parse(String(init.body)).content);
-    return new Response(null, { status: 204 });
-  }) as typeof fetch;
-  try {
-    const dir = mkdtempSync(path.join(tmpdir(), 'dsc-'));
-    const a = new DiscordPromoAlerts({ webhookUrl: 'http://x', promoOdds: [1.5], mentionHere: false, publicUrl: 'https://h', seenPath: path.join(dir, 's.json') });
-    a.check([promo('1', 1.5), promo('2', 1.55), promo('3', 1.499)]);
-    a.check([promo('1', 1.5)]);
-    assert.equal(sent.length, 1);
-    assert.match(sent[0], /1,50/);
-    // Depois de reiniciar, a mesma promoção não repete.
-    const b = new DiscordPromoAlerts({ webhookUrl: 'http://x', promoOdds: [1.5], mentionHere: false, publicUrl: 'https://h', seenPath: path.join(dir, 's.json') });
-    b.check([promo('1', 1.5)]);
-    assert.equal(sent.length, 1);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+test('alerta só a odd exata e uma vez por sinal, mesmo com id novo e depois de reiniciar', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'dsc-')), 's.json');
+  const seen = new Seen(file);
+  assert.equal(seen.existed, false);
+  const first = fresh([promo('1', 1.5), promo('2', 1.55), promo('3', 1.499)], seen, cfg);
+  assert.deepEqual(first.map((p) => p.id), ['1']);
+  seen.save();
+  // O site reiniciou e a mesma promoção voltou com outro id: não repete.
+  const again = new Seen(file);
+  assert.equal(again.existed, true);
+  assert.equal(fresh([promo('99', 1.5)], again, cfg).length, 0);
+  // Outra seleção é outro sinal.
+  assert.equal(fresh([promo('4', 1.5, { selection: 'B' })], again, cfg).length, 1);
 });

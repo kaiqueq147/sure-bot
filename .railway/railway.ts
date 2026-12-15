@@ -1,4 +1,4 @@
-import { defineRailway, github, project, service, volume } from "railway/iac";
+import { defineRailway, fn, github, project, service, volume } from "railway/iac";
 
 /**
  * Infra do Hero Sures no Railway (substitui o railway.toml, descontinuado em 01/12/2026).
@@ -26,8 +26,19 @@ export default defineRailway(() => {
     volumeMounts: { "/data": data },
   });
 
+  // Alerta de promoções no Discord: serviço à parte (função Bun, sem repositório), para os deploys
+  // do site não o reiniciarem. Lê /internal/promos do site e guarda o que já avisou no próprio volume.
+  // Variáveis no painel: DISCORD_WEBHOOK_URL, INTERNAL_TOKEN (o mesmo do hero-sures), DISCORD_PROMO_ODDS.
+  const alertsData = volume("discord-alerts-data", { region: "europe-west4-drams3a", sizeMB: 500 });
+  const discordAlerts = fn("discord-alerts", {
+    codeFile: "./discord-alerts.ts",
+    deploy: { restartPolicyType: "ALWAYS" },
+    replicas: { "europe-west4-drams3a": 1 },
+    volumeMounts: { "/data": alertsData },
+  });
+
   return project("hero-sures", {
     variables: { managed: false },
-    resources: [data, heroSures],
+    resources: [data, heroSures, alertsData, discordAlerts],
   });
 });

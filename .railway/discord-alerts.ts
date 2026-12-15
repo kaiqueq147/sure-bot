@@ -1,0 +1,179 @@
+/**
+ * Alerta de promoções no Discord: serviço próprio no Railway (`fn()` em railway.ts), separado do
+ * site. O site pode ser reimplantado à vontade: este serviço não reinicia com ele e lembra o que
+ * já avisou (volume), então o mesmo sinal não volta a tocar.
+ *
+ * A cada `POLL_MS` lê `GET <SURE_URL>/internal/promos` (cabeçalho `x-internal-token`) e avisa no
+ * webhook as promoções com a odd aumentada exata (2 casas) de `DISCORD_PROMO_ODDS`.
+ * Chave de "já avisado": casa + jogo + seleção + odd (o id interno muda quando o site reinicia).
+ * Na primeira vez, sem memória salva, só registra o que já existe, sem avisar.
+ *
+ * Arquivo único, sem dependências: o `fn()` embute este código no comando de início (Bun).
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export interface Promo {
+  id: string;
+  book: string;
+  bookName?: string;
+  eventName: string;
+  league?: string;
+  market: string;
+  selection: string;
+  baseOdds?: number;
+  odds: number;
+  boostPct?: number;
+  maxStake?: number;
+  currency?: string;
+  startTime?: number;
+  endsAt?: number;
+  url: string;
+}
+
+export interface AlertConfig {
+  promoOdds: number[];
+  mentionHere: boolean;
+  publicUrl: string;
+}
+
+const SEEN_TTL_MS = 3 * 24 * 3_600_000;
+const COLOR = 0x8fd7ff;
+const cents = (n: number) => Math.round(n * 100);
+const fmtOdd = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** Mesmo sinal = mesma casa, jogo, seleção e odd. */
+export const promoKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.selection), cents(p.odds)].join('|');
+export const matches = (p: Promo, cfg: Pick<AlertConfig, 'promoOdds'>) => cfg.promoOdds.some((t) => cents(t) === cents(p.odds));
+
+export function promoMessage(p: Promo, cfg: AlertConfig) {
+  const name = p.bookName || p.book;
+  const icon = `${cfg.publicUrl}/icons/books/${p.book}.png`;
+  const money = (v: number) => `${p.currency === 'BRL' ? 'R$' : '$'} ${v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}`;
+  const fields = [
+    { name: 'Odd', value: p.baseOdds ? `~~${fmtOdd(p.baseOdds)}~~ → **${fmtOdd(p.odds)}**` : `**${fmtOdd(p.odds)}**`, inline: true },
+    ...(p.boostPct != null ? [{ name: 'Aumento', value: `+${p.boostPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`, inline: true }] : []),
+    ...(p.maxStake ? [{ name: 'Aposta máx.', value: money(p.maxStake), inline: true }] : []),
+    ...(p.startTime ? [{ name: 'Início', value: `<t:${Math.floor(p.startTime / 1000)}:f>`, inline: true }] : []),
+    ...(p.endsAt ? [{ name: 'Expira', value: `<t:${Math.floor(p.endsAt / 1000)}:R>`, inline: true }] : []),
+  ];
+  return {
+    content: `${cfg.mentionHere ? '@here ' : ''}Odd ${fmtOdd(p.odds)} aumentada na **${name}**`,
+    allowed_mentions: { parse: cfg.mentionHere ? ['everyone'] : [] },
+    embeds: [
+      {
+        author: { name, icon_url: icon },
+        thumbnail: { url: icon },
+        title: p.eventName.slice(0, 256),
+        url: p.url,
+        description: [`**${p.selection}**`, p.market, p.league, `\n[Abrir na ${name}](${p.url})`].filter(Boolean).join('\n').slice(0, 4000),
+        fields,
+        color: COLOR,
+        footer: { text: 'Hero Sures · Promoções' },
+        timestamp: new Date().toISOString(),
+      },
+    ],
+  };
+}
+
+/** Memória do que já foi avisado (chave → quando), com o arquivo no volume. */
+export class Seen {
+  readonly map = new Map<string, number>();
+  readonly existed: boolean;
+  constructor(private readonly file: string) {
+    let existed = false;
+    try {
+      for (const [k, at] of Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>)) this.map.set(k, at);
+      existed = true;
+    } catch {
+      /* primeira vez */
+    }
+    this.existed = existed;
+  }
+  save(now = Date.now()): void {
+    for (const [k, at] of this.map) if (now - at > SEEN_TTL_MS) this.map.delete(k);
+    mkdirSync(dirname(this.file), { recursive: true });
+    writeFileSync(this.file, JSON.stringify(Object.fromEntries(this.map)));
+  }
+}
+
+/** Promoções novas que batem com o alvo (e as marca como vistas). */
+export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOdds'>, now = Date.now()): Promo[] {
+  const out: Promo[] = [];
+  for (const p of list) {
+    if (!matches(p, cfg)) continue;
+    const key = promoKey(p);
+    if (seen.map.has(key)) continue;
+    seen.map.set(key, now);
+    out.push(p);
+  }
+  return out;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const log = (msg: string) => console.log(`${new Date().toISOString()} [discord] ${msg}`);
+
+async function post(webhook: string, body: unknown): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const r = await fetch(webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+    if (r.status !== 429) {
+      if (!r.ok) log(`webhook respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
+      return;
+    }
+    const wait = ((await r.json().catch(() => ({}))) as { retry_after?: number }).retry_after ?? 2;
+    await sleep(Math.ceil(wait * 1000) + 250);
+  }
+}
+
+async function main(): Promise<void> {
+  const env = (k: string, d = '') => process.env[k]?.trim() || d;
+  const sureUrl = env('SURE_URL', 'https://herosures.app').replace(/\/+$/, '');
+  const token = env('INTERNAL_TOKEN');
+  const webhook = env('DISCORD_WEBHOOK_URL');
+  const pollMs = Number(env('POLL_MS', '20000'));
+  const cfg: AlertConfig = {
+    promoOdds: env('DISCORD_PROMO_ODDS', '1.5').split(',').map(Number).filter((n) => n > 1),
+    mentionHere: env('DISCORD_MENTION_HERE', 'true') !== 'false',
+    publicUrl: env('PUBLIC_URL', sureUrl).replace(/\/+$/, ''),
+  };
+  if (!token || !webhook) throw new Error('faltam INTERNAL_TOKEN e/ou DISCORD_WEBHOOK_URL');
+  const seen = new Seen(env('SEEN_PATH', '/data/discord-seen.json'));
+  let silent = !seen.existed;
+  log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
+  let failing = false;
+  for (;;) {
+    try {
+      const r = await fetch(`${sureUrl}/internal/promos`, { headers: { 'x-internal-token': token }, signal: AbortSignal.timeout(15_000) });
+      if (!r.ok) throw new Error(`site respondeu ${r.status}`);
+      const { promos } = (await r.json()) as { promos: Promo[] };
+      if (failing) log('site voltou');
+      failing = false;
+      const news = fresh(promos, seen, cfg);
+      if (news.length || silent) seen.save();
+      if (silent) {
+        log(`registrou ${news.length} promoções que já existiam, sem avisar`);
+        silent = false;
+      } else {
+        for (const p of news) {
+          await post(webhook, promoMessage(p, cfg));
+          log(`avisou ${p.bookName ?? p.book}: ${p.eventName} · ${p.selection} @ ${fmtOdd(p.odds)}`);
+          await sleep(1_000);
+        }
+      }
+    } catch (err) {
+      // Site reiniciando (deploy): só espera; a memória continua aqui.
+      if (!failing) log(`sem resposta do site: ${(err as Error).message}`);
+      failing = true;
+    }
+    await sleep(pollMs);
+  }
+}
+
+// No Railway roda sempre; nos testes (import) não.
+if ((import.meta as { main?: boolean }).main || process.env.RAILWAY_SERVICE_ID) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

@@ -352,13 +352,15 @@ function planCapped(opp, bankroll) {
       // Limite digitado na moeda da casa (99play e br365 em R$); o cálculo é em dólar, como a banca.
       const rawCap = state.bookCaps[leg.book];
       const userCap = rawCap && BOOK_CURRENCY[leg.book] === 'BRL' ? rawCap / state.usdBrl : rawCap;
-      const cap = Math.min(userCap || Infinity, leg.stakeCap || Infinity);
+      // Limite da aumentada vem na moeda da casa (R$ nas brasileiras); o cálculo é em dólar.
+      const boostCap = leg.stakeCap && BOOK_CURRENCY[leg.book] === 'BRL' ? leg.stakeCap / state.usdBrl : leg.stakeCap;
+      const cap = Math.min(userCap || Infinity, boostCap || Infinity);
       const stake = plan.stakes[j];
       if (cap < Infinity && stake > cap + 0.005) {
         f = Math.min(f, cap / stake);
-        const boost = leg.stakeCap && leg.stakeCap <= (userCap || Infinity);
+        const boost = boostCap && boostCap <= (userCap || Infinity);
         limited.set(boost ? 'boost' : leg.book, boost
-          ? `aposta máxima da aumentada (${fmtMoney(leg.stakeCap)})`
+          ? `aposta máxima da aumentada (${fmtBookMoney(leg.book, boostCap)})`
           : `máximo da ${BOOK_LABEL[leg.book] ?? leg.book} (${fmtBookMoney(leg.book, userCap)})`);
       }
     });
@@ -859,7 +861,7 @@ function renderMarketTag(el, item) {
   el.classList.toggle('is-boost', !!b);
   if (!b) return;
   const parts = [b.kind === 'fixed' ? `Aumentada para ${fmtOdds(b.boostedOdds)}` : `Aumentada +${b.value}%`];
-  if (b.maxStake != null) parts.push(`aposta máx. ${fmtMoney(b.maxStake)}`);
+  if (b.maxStake != null) parts.push(`aposta máx. ${b.currency === 'BRL' ? fmtBRL(b.maxStake) : fmtMoney(b.maxStake)}`);
   if (b.welcome) parts.push(b.welcomeSince ? `boas-vindas (contas desde ${fmtWhen(b.welcomeSince)})` : 'boas-vindas');
   if (b.betsLimit && b.betsUsed != null) parts.push(`restam ${Math.max(0, b.betsLimit - b.betsUsed)} de ${b.betsLimit} apostas`);
   else if (b.betsUsed != null) parts.push(`${b.betsUsed} apostas feitas`);

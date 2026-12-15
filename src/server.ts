@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -222,6 +222,11 @@ export interface ServerOptions {
   onClients?: () => void;
   /** Login obrigatório (painel, API e WebSocket). Sem isso, tudo fica aberto (uso local). */
   auth?: AuthService;
+  /**
+   * `GET /internal/<nome>` para outros serviços (ex.: o alerta do Discord), fora do login e
+   * protegido pelo cabeçalho `x-internal-token`. Sem token configurado, a rota não existe.
+   */
+  internal?: { token: string; routes: Record<string, () => unknown> };
 }
 
 export function startServer(opts: ServerOptions) {
@@ -234,6 +239,19 @@ export function startServer(opts: ServerOptions) {
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end('{"ok":true}');
+      return;
+    }
+
+    if (url.pathname.startsWith('/internal/')) {
+      const handler = opts.internal?.token ? opts.internal.routes[url.pathname.slice(10)] : undefined;
+      const sent = Buffer.from(String(req.headers['x-internal-token'] ?? ''));
+      const want = Buffer.from(opts.internal?.token ?? '');
+      if (!handler || sent.length !== want.length || !timingSafeEqual(sent, want)) {
+        res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"not found"}');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(handler()));
       return;
     }
 
