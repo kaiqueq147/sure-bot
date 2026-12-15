@@ -455,6 +455,16 @@ export const config = {
     timeoutMs: num("LLM_TIMEOUT_MS", 60_000),
   },
 
+  /** Assinatura em cripto (página /assinar): preço, prazo e as carteiras que recebem */
+  billing: {
+    priceUsd: num("PRICE_USD", 60),
+    days: num("ACCESS_DAYS", 30),
+    /** Carteira 0x que recebe USDC/USDT em todas as redes EVM */
+    evmAddress: env("CRYPTO_RECEIVE_ADDRESS"),
+    /** Carteira Solana (USDC, USDT e SOL) */
+    solAddress: env("SOLANA_RECEIVE_ADDRESS"),
+  },
+
   /** Token das rotas `/internal/*` (o alerta do Discord, em outro serviço, lê as promoções por ela) */
   internalToken: env("INTERNAL_TOKEN"),
 

@@ -74,3 +74,5 @@ button, input, select { font: inherit; color: inherit; }
 .auth-foot { display: flex; gap: 8px; align-items: flex-start; margin: 18px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .auth-foot .ui { width: 14px; height: 14px; margin-top: 1px; }
 @media (max-width: 420px) { .auth-card { padding: 22px 18px 18px; border-radius: 16px; } }
+.auth-alt { margin: 14px 0 0; font-size: 13px; color: var(--muted); text-align: center; }
+.auth-alt a { color: var(--money); font-weight: 600; }

@@ -160,7 +160,7 @@ test('servidor: login abre o painel; usuário comum não vê o admin; logout der
     assert.equal((await fetch(`${base}/api/admin/users`, { headers: { cookie: userCookie } })).status, 403);
     assert.equal((await fetch(`${base}/admin`, { headers: { cookie: userCookie }, redirect: 'manual' })).headers.get('location'), '/');
     const meRes = await fetch(`${base}/api/me`, { headers: { cookie: userCookie } });
-    assert.deepEqual(await meRes.json(), { id: maria.id, email: 'maria', name: 'Maria', role: 'user', hiddenBooks: [] });
+    assert.deepEqual(await meRes.json(), { id: maria.id, email: 'maria', name: 'Maria', role: 'user', paidUntil: null, hasAccess: true, hiddenBooks: [] });
 
     // revogar as sessões derruba o cookie antigo na hora
     assert.equal((await post(`${base}/api/admin/users/${maria.id}/revoke`, {}, adminCookie)).status, 200);

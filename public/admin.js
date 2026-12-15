@@ -83,8 +83,8 @@ function confirmBox(text, okLabel = 'Confirmar') {
 }
 
 // ---------- abas ----------
-const SECTIONS = ['users', 'books', 'logins', 'system', 'account'];
-const loaders = { users: loadUsers, books: loadBooks, logins: loadLogins, system: loadSystem, account: async () => {} };
+const SECTIONS = ['users', 'payments', 'books', 'logins', 'system', 'account'];
+const loaders = { users: loadUsers, payments: loadPayments, books: loadBooks, logins: loadLogins, system: loadSystem, account: async () => {} };
 let systemTimer;
 
 function openSection(sec) {
@@ -102,7 +102,7 @@ async function loadUsers() {
   const users = await api('/api/admin/users');
   const tbody = $('#users-table tbody');
   tbody.replaceChildren();
-  if (!users.length) tbody.append(el('tr', {}, el('td', { class: 'empty', colspan: 6, text: 'Nenhum usuário.' })));
+  if (!users.length) tbody.append(el('tr', {}, el('td', { class: 'empty', colspan: 7, text: 'Nenhum usuário.' })));
   for (const u of users) tbody.append(userRow(u));
 }
 
@@ -154,10 +154,80 @@ function userRow(u) {
     ),
     el('td', {}, role),
     el('td', {}, el('span', { class: `badge ${u.active ? 'on' : 'off'}` }, el('span', { class: 'dot' }), u.active ? 'Ativo' : 'Desativado')),
+    el('td', {}, accessCell(u)),
     el('td', { title: fmtDate(u.lastLoginAt), text: u.lastLoginAt ? fmtAgo(u.lastLoginAt) : 'nunca' }),
     el('td', { text: fmtDate(u.createdAt) }),
     el('td', {}, actions),
   );
+}
+
+// Prazo de acesso: vazio = sem prazo (contas criadas pelo admin); a assinatura em cripto define um prazo.
+const dayFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
+function accessCell(u) {
+  const wrap = el('div', { class: 'access-cell' });
+  if (u.role === 'admin' || u.paidUntil == null) wrap.append(el('span', { class: 'muted', text: 'Sem prazo' }));
+  else {
+    const left = u.paidUntil - Date.now();
+    wrap.append(el('span', { class: `badge ${left > 0 ? 'on' : 'off'}`, title: fmtDate(u.paidUntil) }, el('span', { class: 'dot' }), left > 0 ? dayFmt.format(new Date(u.paidUntil)) : `Venceu ${dayFmt.format(new Date(u.paidUntil))}`));
+  }
+  if (u.role !== 'admin') {
+    wrap.append(el('button', { type: 'button', class: 'mini-btn', title: 'Somar 30 dias de acesso', onclick: () => setAccess(u, { days: 30 }, `Somar 30 dias ao acesso de ${u.email}?`) }, '+30 dias'));
+    if (u.paidUntil != null) wrap.append(el('button', { type: 'button', class: 'mini-btn', title: 'Tirar o prazo (acesso sem vencimento)', onclick: () => setAccess(u, { unlimited: true }, `Deixar ${u.email} sem prazo de acesso?`) }, 'Sem prazo'));
+  }
+  return wrap;
+}
+async function setAccess(u, body, question) {
+  if (!(await confirmBox(question, 'Confirmar'))) return;
+  try {
+    await api(`/api/admin/users/${u.id}/access`, { method: 'POST', body });
+    toast('Acesso atualizado.');
+    loadUsers();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// ---------- pagamentos ----------
+const PAY_STATUS = { pending: ['Aguardando', 'wait'], paid: ['Pago', 'on'], expired: ['Expirada', 'off'] };
+async function loadPayments() {
+  const data = await api('/api/admin/payments');
+  if (!data.ready) $('#pay-info').textContent = 'Pagamento em cripto desligado: defina CRYPTO_RECEIVE_ADDRESS e/ou SOLANA_RECEIVE_ADDRESS nas variáveis do servidor.';
+  const tbody = $('#payments-table tbody');
+  tbody.replaceChildren();
+  if (!data.payments.length) tbody.append(el('tr', {}, el('td', { class: 'empty', colspan: 7, text: 'Nenhuma cobrança ainda.' })));
+  for (const p of data.payments) {
+    const [label, cls] = PAY_STATUS[p.status] ?? [p.status, 'off'];
+    const extra = [p.renewal ? 'renovação' : null, p.used ? 'conta criada' : null, p.manual ? 'manual' : null].filter(Boolean).join(' · ');
+    tbody.append(
+      el(
+        'tr',
+        {},
+        el('td', { title: fmtDate(p.createdAt), text: fmtAgo(p.createdAt) }),
+        el('td', {}, el('div', {}, el('strong', { text: p.email }), extra ? el('small', { class: 'muted', text: ` ${extra}` }) : null)),
+        el('td', { text: `${p.asset} · ${p.network ?? '?'}` }),
+        el('td', { title: p.note || '', text: `${p.amount}${p.received != null && p.received !== p.amount ? ` (chegou ${p.received})` : ''}` }),
+        el('td', {}, el('span', { class: `badge ${cls}` }, el('span', { class: 'dot' }), label)),
+        el('td', {}, p.paidAt ? (p.txUrl ? el('a', { href: p.txUrl, target: '_blank', rel: 'noopener', text: fmtDate(p.paidAt) }) : fmtDate(p.paidAt)) : '—'),
+        el(
+          'td',
+          {},
+          p.status === 'paid'
+            ? null
+            : el('button', { type: 'button', class: 'mini-btn', onclick: () => confirmPayment(p) }, 'Confirmar'),
+        ),
+      ),
+    );
+  }
+}
+async function confirmPayment(p) {
+  if (!(await confirmBox(`Confirmar manualmente a cobrança de ${p.email} (${p.amount} ${p.asset})? Libera ${p.days} dias de acesso. Faça isso só se o dinheiro chegou na carteira.`, 'Confirmar pagamento'))) return;
+  try {
+    await api(`/api/admin/payments/${p.id}/confirm`, { method: 'POST' });
+    toast('Pagamento confirmado.');
+    loadPayments();
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 
 async function renameUser(u) {

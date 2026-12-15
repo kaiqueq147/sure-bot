@@ -14,6 +14,8 @@ export interface User {
   createdAt: number;
   lastLoginAt: number | null;
   sessionVersion: number;
+  /** Acesso pago até (ms); `null` = sem prazo (conta criada pelo admin) */
+  paidUntil: number | null;
 }
 
 interface UserRow {
@@ -26,6 +28,7 @@ interface UserRow {
   created_at: number;
   last_login_at: number | null;
   session_version: number;
+  paid_until: number | null;
 }
 
 export interface LoginEvent {
@@ -45,6 +48,7 @@ const toUser = (r: UserRow): User => ({
   createdAt: r.created_at,
   lastLoginAt: r.last_login_at,
   sessionVersion: r.session_version,
+  paidUntil: r.paid_until ?? null,
 });
 
 /** E-mail (ou nome de usuário) normalizado para busca e unicidade. */
@@ -56,7 +60,8 @@ export const normEmail = (s: string) => s.trim().toLowerCase();
  * registro das últimas tentativas de login.
  */
 export class AuthStore {
-  private constructor(private readonly db: Db) {
+  /** O mesmo banco guarda as cobranças (src/billing). */
+  private constructor(readonly db: Db) {
     db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
@@ -88,6 +93,9 @@ export class AuthStore {
         PRIMARY KEY (user_id, book)
       );
     `);
+    // Acesso pago (assinatura em cripto): coluna nova em bancos antigos.
+    const cols = (db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes('paid_until')) db.exec('ALTER TABLE users ADD COLUMN paid_until INTEGER');
   }
 
   static async open(file: string): Promise<AuthStore> {
@@ -136,11 +144,25 @@ export class AuthStore {
     return (this.db.prepare('SELECT password_hash FROM users WHERE id = ?').get(id) as { password_hash: string } | undefined)?.password_hash;
   }
 
-  create(input: { email: string; name: string; role: Role; passwordHash: string }, now = Date.now()): User {
+  create(input: { email: string; name: string; role: Role; passwordHash: string; paidUntil?: number | null }, now = Date.now()): User {
     const r = this.db
-      .prepare('INSERT INTO users (email, name, password_hash, role, active, created_at) VALUES (?, ?, ?, ?, 1, ?) RETURNING *')
-      .get(normEmail(input.email), input.name.trim(), input.passwordHash, input.role, now) as unknown as UserRow;
+      .prepare('INSERT INTO users (email, name, password_hash, role, active, created_at, paid_until) VALUES (?, ?, ?, ?, 1, ?, ?) RETURNING *')
+      .get(normEmail(input.email), input.name.trim(), input.passwordHash, input.role, now, input.paidUntil ?? null) as unknown as UserRow;
     return toUser(r);
+  }
+
+  /** Acesso pago até (ms); `null` tira o prazo. */
+  setPaidUntil(id: number, until: number | null): User | undefined {
+    this.db.prepare('UPDATE users SET paid_until = ? WHERE id = ?').run(until, id);
+    return this.byId(id);
+  }
+
+  /** Soma dias ao acesso: a partir do fim atual, ou de agora se já venceu (ou nunca teve prazo pago). */
+  extendAccess(id: number, days: number, now = Date.now()): User | undefined {
+    const cur = this.byId(id);
+    if (!cur) return undefined;
+    const from = Math.max(now, cur.paidUntil ?? 0);
+    return this.setPaidUntil(id, from + days * 86_400_000);
   }
 
   update(id: number, patch: { name?: string; role?: Role; active?: boolean }): User | undefined {

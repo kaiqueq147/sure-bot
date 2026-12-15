@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#070f20" />
+    <title>Criar conta · Hero Sures</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
+    <link rel="stylesheet" href="/login.css" />
+    <link rel="stylesheet" href="/assinar.css" />
+  </head>
+  <body class="pay-page" data-page="cadastro">
+    <main class="auth-shell">
+      <section class="auth-card" id="signup-root">
+        <header class="auth-brand">
+          <img src="/hero-sures-112.png" width="56" height="56" alt="" />
+          <div><strong>Hero <span>Sures</span></strong><small>Criar conta</small></div>
+        </header>
+        <h1>Criar sua conta</h1>
+        <p class="auth-lead" id="signup-lead">Conferindo o pagamento…</p>
+        <form id="signup-form" novalidate hidden>
+          <label class="field">
+            <span>E-mail</span>
+            <span class="input-wrap locked"><i class="ui" style="--icon: url(/icons/ui/lock.svg)"></i><input id="su-email" type="email" readonly /></span>
+          </label>
+          <label class="field">
+            <span>Nome</span>
+            <span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/user.svg)"></i><input id="su-name" type="text" autocomplete="name" maxlength="80" /></span>
+          </label>
+          <label class="field">
+            <span>Senha (mínimo 8 caracteres)</span>
+            <span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i><input id="su-pass" type="password" autocomplete="new-password" minlength="8" required /></span>
+          </label>
+          <label class="field">
+            <span>Repita a senha</span>
+            <span class="input-wrap"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i><input id="su-pass2" type="password" autocomplete="new-password" minlength="8" required /></span>
+          </label>
+          <p class="form-error" id="su-error" role="alert" hidden></p>
+          <button type="submit" class="btn-primary" id="su-btn">
+            <span class="btn-text">Criar conta e entrar</span>
+            <i class="ui spinner" style="--icon: url(/icons/ui/loader.svg)" aria-hidden="true"></i>
+          </button>
+        </form>
+        <div class="auth-actions" id="signup-actions" hidden></div>
+      </section>
+    </main>
+    <script src="/assinar.js"></script>
+  </body>
+</html>

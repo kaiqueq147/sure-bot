@@ -40,6 +40,7 @@ import { OddsTurboSource } from './sources/oddsturbo.js';
 import { ThunderpickSource } from './sources/thunderpick.js';
 import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
 import { bookName } from './core/books.js';
+import { BillingService } from './billing/BillingService.js';
 
 const log = createLogger('main');
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -511,6 +512,9 @@ const systemInfo = () => {
 
 /** Login do painel (sem ele, só para uso local: AUTH_ENABLED=false). */
 const auth = config.auth.enabled ? await AuthService.create(config.auth, systemInfo) : undefined;
+// Assinatura em cripto: precisa do login (as contas pagas vivem no mesmo banco).
+const billing = auth ? new BillingService(auth, config.billing) : undefined;
+billing?.start();
 if (!auth) log.warn('login DESLIGADO (AUTH_ENABLED=false): painel e API abertos para quem alcançar a porta');
 else if (!config.auth.secret && config.production) log.warn('AUTH_SECRET não definido: usando o segredo guardado no banco de usuários (defina um no Railway)');
 
@@ -518,6 +522,7 @@ const server = startServer({
   port: config.port,
   host: config.host,
   auth,
+  billing,
   // Promoções para o alerta do Discord, que roda em outro serviço do Railway (.railway/discord-alerts.ts).
   internal: {
     token: config.internalToken,
@@ -909,6 +914,7 @@ const shutdown = async () => {
   history.stop();
   health.stop();
   db?.close();
+  billing?.stop();
   auth?.close();
   await Promise.allSettled(sources.map((s) => s.stop()));
   await server.close();

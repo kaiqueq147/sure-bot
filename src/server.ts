@@ -127,7 +127,14 @@ function securityHeaders(res: ServerResponse, https: boolean): void {
 }
 
 /** Atalhos sem extensão para as páginas */
-const PAGES: Record<string, string> = { '/': '/index.html', '/login': '/login.html', '/admin': '/admin.html' };
+const PAGES: Record<string, string> = {
+  '/': '/index.html',
+  '/login': '/login.html',
+  '/admin': '/admin.html',
+  '/assinar': '/assinar.html',
+  '/pagamento': '/pagamento.html',
+  '/cadastro': '/cadastro.html',
+};
 
 /** Estado de cada cliente do WebSocket. */
 export interface ClientState {
@@ -227,6 +234,8 @@ export interface ServerOptions {
    * protegido pelo cabeçalho `x-internal-token`. Sem token configurado, a rota não existe.
    */
   internal?: { token: string; routes: Record<string, () => unknown> };
+  /** Assinatura em cripto: `/pay/*` e as rotas de pagamento do admin */
+  billing?: { handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> };
 }
 
 export function startServer(opts: ServerOptions) {
@@ -258,6 +267,7 @@ export function startServer(opts: ServerOptions) {
     const auth = opts.auth;
     let viewer: Viewer = { admin: true, hidden: new Set() };
     if (auth) {
+      if (opts.billing && (await opts.billing.handle(req, res, url))) return;
       if (await auth.handle(req, res, url)) return;
       const who = auth.check(req, res, url);
       if (!who) return;
@@ -394,7 +404,8 @@ export function startServer(opts: ServerOptions) {
     // Com login ligado, o WebSocket só aceita quem tem sessão válida e vem do próprio site.
     verifyClient: opts.auth
       ? (info, done) => {
-          const ok = !!opts.auth!.userOf(info.req) && opts.auth!.sameOrigin(info.req);
+          const user = opts.auth!.userOf(info.req);
+          const ok = !!user && opts.auth!.hasAccess(user) && opts.auth!.sameOrigin(info.req);
           done(ok, ok ? undefined : 401);
         }
       : undefined,

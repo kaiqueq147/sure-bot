@@ -129,3 +129,7 @@
 .xb-switch input:checked + .xb-track::after { transform: translateX(17px); background: #fff; }
 .xb-switch input:focus-visible + .xb-track { outline: 2px solid var(--b); outline-offset: 2px; }
 .xb-all { height: 30px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+.badge.wait { color: var(--money, #8fd7ff); border-color: rgba(143, 215, 255, .4); }
+.access-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mini-btn { height: 26px; padding: 0 9px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 700; white-space: nowrap; color: inherit; border: 1px solid var(--border); background: rgba(255, 255, 255, .04); }
+.mini-btn:hover { background: rgba(85, 166, 255, .16); border-color: rgba(85, 166, 255, .5); }

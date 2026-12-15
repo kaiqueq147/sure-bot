@@ -34,6 +34,7 @@
     <main class="admin-main">
       <nav class="admin-tabs" role="tablist" aria-label="Seções">
         <button type="button" role="tab" class="admin-tab" data-sec="users" aria-selected="true"><i class="ui" style="--icon: url(/icons/ui/users.svg)"></i>Usuários</button>
+        <button type="button" role="tab" class="admin-tab" data-sec="payments" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i>Pagamentos</button>
         <button type="button" role="tab" class="admin-tab" data-sec="books" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/shield.svg)"></i>Casas exclusivas</button>
         <button type="button" role="tab" class="admin-tab" data-sec="logins" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/key-round.svg)"></i>Acessos</button>
         <button type="button" role="tab" class="admin-tab" data-sec="system" aria-selected="false"><i class="ui" style="--icon: url(/icons/ui/server.svg)"></i>Sistema</button>
@@ -53,7 +54,23 @@
         </div>
         <div class="table-wrap">
           <table class="admin-table" id="users-table">
-            <thead><tr><th>Usuário</th><th>Papel</th><th>Situação</th><th>Último acesso</th><th>Criado em</th><th class="actions-col"><span class="sr-only">Ações</span></th></tr></thead>
+            <thead><tr><th>Usuário</th><th>Papel</th><th>Situação</th><th>Acesso até</th><th>Último acesso</th><th>Criado em</th><th class="actions-col"><span class="sr-only">Ações</span></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Pagamentos -->
+      <section class="admin-sec" id="sec-payments" role="tabpanel" hidden>
+        <div class="sec-head">
+          <div>
+            <h1>Pagamentos</h1>
+            <p class="muted" id="pay-info">Cobranças em cripto da página <a href="/assinar" target="_blank">/assinar</a>. O servidor confere a blockchain a cada minuto; use "Confirmar" só se o pagamento chegou e não foi reconhecido.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table" id="payments-table">
+            <thead><tr><th>Criada</th><th>E-mail</th><th>Moeda</th><th>Valor</th><th>Situação</th><th>Pago em</th><th class="actions-col"><span class="sr-only">Ações</span></th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

@@ -29,11 +29,17 @@ export const COOKIE = 'hs_session';
 const MIN_PASSWORD = 8;
 
 /** Páginas e arquivos abertos sem login (a tela de login e o que ela usa). */
-const PUBLIC = [/^\/login(\.html)?$/, /^\/login\.(css|js)$/, /^\/hero-sures\.png$/, /^\/icons\//, /^\/favicon/, /^\/health$/, /^\/auth\/(login|logout)$/];
+const PUBLIC = [
+  /^\/login(\.html)?$/, /^\/login\.(css|js)$/, /^\/hero-sures(-\d+)?\.(png|webp)$/, /^\/icons\//, /^\/favicon/, /^\/health$/, /^\/auth\/(login|logout)$/,
+  // Assinatura (visitante paga e cria a conta): páginas, estilos, imagens do app e a API /pay/*.
+  /^\/(assinar|pagamento|cadastro)(\.html)?$/, /^\/assinar\.(css|js)$/, /^\/landing\//, /^\/pay\//,
+];
+/** Com o acesso vencido, só a conta e a renovação ficam abertas. */
+const EXPIRED_OK = [/^\/api\/me(\/|$)/, /^\/auth\//];
 /** Só administradores */
 const ADMIN_ONLY = [/^\/admin(\.html)?$/, /^\/admin\.(css|js)$/, /^\/api\/admin\//, /^\/api\/(sources|health|pairs|quotes)$/];
 
-export type PublicUser = Pick<User, 'id' | 'email' | 'name' | 'role'> & { hiddenBooks: string[] };
+export type PublicUser = Pick<User, 'id' | 'email' | 'name' | 'role' | 'paidUntil'> & { hiddenBooks: string[]; hasAccess: boolean };
 
 /** Casas que podem ser exclusivas (as do painel). */
 const KNOWN_BOOKS = new Set(Object.keys(BOOK_NAMES));
@@ -134,7 +140,13 @@ export class AuthService {
   onAccessChange?: (users: number[] | 'all') => void;
 
   private publicUser(u: User): PublicUser {
-    return { id: u.id, email: u.email, name: u.name, role: u.role, hiddenBooks: [...this.hiddenBooks(u)] };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, paidUntil: u.paidUntil, hasAccess: this.hasAccess(u), hiddenBooks: [...this.hiddenBooks(u)] };
+  }
+
+  /** Pode usar o painel? Admin e conta sem prazo sempre; conta paga só até `paidUntil`. */
+  hasAccess(u: User | null | undefined, now = Date.now()): boolean {
+    if (!u) return false;
+    return u.role === 'admin' || u.paidUntil == null || u.paidUntil > now;
   }
 
   /**
@@ -180,6 +192,12 @@ export class AuthService {
       }
       return null;
     }
+    // Acesso pago vencido: o painel manda para a renovação (a conta continua existindo).
+    if (!this.hasAccess(user) && !EXPIRED_OK.some((re) => re.test(url.pathname))) {
+      if (api) json(res, 402, { error: 'Seu acesso venceu. Renove em /assinar.' });
+      else res.writeHead(302, { location: '/assinar?venceu=1', 'cache-control': 'no-store' }).end();
+      return null;
+    }
     if (ADMIN_ONLY.some((re) => re.test(url.pathname)) && user.role !== 'admin') {
       if (api) json(res, 403, { error: 'só administradores' });
       else res.writeHead(302, { location: '/' }).end();
@@ -208,6 +226,11 @@ export class AuthService {
 
   private cookie(req: IncomingMessage, value: string, maxAgeS: number): string {
     return [`${COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeS}`, ...(this.secure(req) ? ['Secure'] : [])].join('; ');
+  }
+
+  /** Abre a sessão (cadastro pelo pagamento). */
+  startSession(req: IncomingMessage, res: ServerResponse, user: User): void {
+    this.issue(req, res, user);
   }
 
   private issue(req: IncomingMessage, res: ServerResponse, user: User): void {
