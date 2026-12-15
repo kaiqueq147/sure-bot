@@ -1,0 +1,77 @@
+---
+name: importar-casa
+description: Integra uma casa de apostas nova ao sure-bot (Hero Sures). Identifica a plataforma do site (Betby, evoxgames, Altenar, LSports, Solutiplay, 4casters ou plataforma própria), acha a API pública de odds, liga a casa no motor de sure, nas promoções e nas Super Odds, e coloca ícone, cor e config. Use sempre que o usuário mandar o link de uma casa ou site de apostas e pedir para "analisar", "implementar a API", "adicionar", "colocar no painel" ou "integrar", mesmo sem dizer "casa" ou "API".
+---
+
+# Importar casa nova
+
+O objetivo é ter odds reais da casa no store, cruzando com as outras casas no motor de sure,
+com o mínimo de código novo. A maioria das casas brasileiras é white-label de uma plataforma
+que já integramos. O caminho mais rápido quase sempre é descobrir qual é e entrar só com config.
+
+## 1. Reconhecer a plataforma
+
+Rode o detector. Ele baixa a home e a página de esportes, procura as impressões digitais das
+plataformas conhecidas e lista os hosts que parecem API. Se a casa for Betby, ele também busca
+o brand_id e testa o feed, a Múltipla do dia e as Super Odds.
+
+```bash
+node .claude/skills/importar-casa/scripts/detectar.mjs https://casa.com [/rota-de-esportes]
+```
+
+Leia a saída junto com [references/plataformas.md](references/plataformas.md), que traz cada
+plataforma, os endpoints, as armadilhas e a fonte que serve de molde.
+
+Agregadores de cassino como invisiblesport, metagrator e evoxgames aparecem em quase todo site.
+O que importa é o sportsbook. Quando aparecem duas plataformas, a pista que decide é a página de
+esportes (os iframes, o `bt-renderer` e as chamadas do widget).
+
+Se o site responder 403 ou 503, ou mostrar "Um momento…", isso vem da fingerprint TLS do
+`fetch`/`curl` e não prova que o site bloqueia. Siga a skill `cloudflare-access` com impit antes
+de concluir qualquer coisa. Captcha ou Turnstile se resolvem com `captcha-2captcha`. Em
+produção não há navegador; Playwright é o último recurso.
+
+## 2. Escolher o caminho
+
+- **Plataforma conhecida:** reaproveite a fonte dela com uma config nova. Não copie a fonte. Se
+  algo da plataforma está preso a uma casa (por exemplo, o bloco de Super Odds só do Bingo em
+  Casa), generalize para uma lista, como `betbyBoostBooks` em `src/index.ts`.
+- **Plataforma nova:** escreva `src/sources/<id>.ts` usando como molde a fonte mais parecida
+  (veja a tabela em plataformas.md) e um teste do parser com um JSON real reduzido. Mantenha o
+  formato das outras fontes: um docblock com os endpoints no topo, uma requisição por vez,
+  `retryAfter` no 429 e `reset()` no 403.
+
+Antes de editar, rode `git status`. Outros agentes mexem neste repo em outras abas.
+
+## 3. Ligar a casa
+
+Siga [references/checklist.md](references/checklist.md). Ali estão todos os arquivos que
+mudam (servidor, painel, ícone e cor) e o script de verificação. O `tsc` acusa o `BookId` novo
+que faltar nos `Record<BookId,…>`; as listas do painel (`public/app.js` e `public/admin.js`)
+precisam ser lembradas à mão.
+
+Ligue tudo o que a casa oferece sem login: odds ao vivo e pré-jogo, promoções e Super Odds.
+Se uma parte estiver vazia hoje (a marca não publica nenhuma oferta), deixe-a ligada e diga isso
+no relatório. Ela começa a aparecer quando a casa publicar.
+
+## 4. Provar que funciona
+
+A casa só está pronta quando a fonte real rodou contra o site e encheu o store, além de
+`tsc`, `node --check` e `npm test` limpos. Use números para isso: quantas odds, quais
+modalidades, a latência e se houve bloqueio. Teste de unidade sozinho não prova que a API
+responde a partir do servidor.
+
+## 5. Relatar e subir
+
+Conte ao usuário, em português e em poucas linhas:
+
+- que plataforma é;
+- de onde vêm as odds;
+- o que entrou e com quantas odds;
+- o que ficou vazio e por quê.
+
+Não faça commit nem push sem o "pode subir". Quando ele vier, siga o final do checklist: add
+arquivo por arquivo, push em `railway-origin main` e acompanhamento do deploy.
+
+Se a casa trouxe uma plataforma nova ou uma armadilha nova, acrescente uma linha em
+`references/plataformas.md`. Assim a próxima casa sai mais rápido.

@@ -83,6 +83,10 @@ if (config.simulator) {
     sources.push(new BetbySource(store, { ...config.betarobet, onPromos: (list) => setPromos('betarobet', list) }));
     books.push('betarobet');
   }
+  if (config.velvetspin.enabled) {
+    sources.push(new BetbySource(store, { ...config.velvetspin, onPromos: (list) => setPromos('velvetspin', list) }));
+    books.push('velvetspin');
+  }
   if (config.spartans.enabled) {
     sources.push(new SpartansSource(store, { ...config.spartans, browser: config.http.browser }));
     books.push('spartans');
@@ -147,6 +151,7 @@ const commissionPct: Record<BookId, number> = {
   oddsturbo: config.oddsturbo.commissionPct,
   bingoemcasa: config.bingoemcasa.commissionPct,
   betarobet: config.betarobet.commissionPct,
+  velvetspin: config.velvetspin.commissionPct,
   spartans: config.spartans.commissionPct,
 };
 
@@ -242,7 +247,9 @@ const stakeListing = (o: BoostOffer): PromoListing => ({
   url: o.url,
   updatedAt: o.updatedAt,
 });
-const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled || !!chute || !!oddsturbo || (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled));
+/** Casas Betby com Super Odds pela lista pública de banners (sem login). */
+const betbyBoostBooks = [config.bingoemcasa, config.velvetspin].filter((c) => c.enabled && c.boostsEnabled);
+const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.fut365.enabled || !!chute || !!oddsturbo || betbyBoostBooks.length > 0);
 if (boostEnabled) {
   const boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
@@ -251,7 +258,7 @@ if (boostEnabled) {
     commissionPct,
     match: { threshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
     siteUrl: config.stakeBoosts.siteUrl,
-    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000, config.bingoemcasa.boostsIntervalMs * 2 + 60_000),
+    staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000, ...betbyBoostBooks.map((c) => c.boostsIntervalMs * 2 + 60_000)),
   });
   arbSources.push(boostEngine);
   if (config.stakeBoosts.enabled) {
@@ -288,10 +295,10 @@ if (boostEnabled) {
     fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
     sources.push(fut365);
   }
-  if (config.bingoemcasa.enabled && config.bingoemcasa.boostsEnabled) {
-    const bc = config.bingoemcasa;
-    const bingoBoosts = new BetbyBoostSource({
-      book: 'bingoemcasa',
+  for (const bc of betbyBoostBooks) {
+    const boostBook = `${bc.book}_boost` as const;
+    const betbyBoosts = new BetbyBoostSource({
+      book: bc.book,
       siteUrl: bc.siteUrl,
       sportsPath: bc.sportsPath,
       intervalMs: bc.boostsIntervalMs,
@@ -299,11 +306,11 @@ if (boostEnabled) {
       brandId: bc.brandId,
       lang: bc.lang,
       bannersUrl: bc.boostsBannersUrl || `${bc.promoApi.replace(/\/api\/v1$/, '/api/v2')}/promo/banners/brand/${bc.brandId}/${bc.promoLang}`,
-      http: httpClient('bingoemcasa_boost'),
+      http: httpClient(boostBook),
     });
-    bingoBoosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'bingoemcasa_boost'));
-    bingoBoosts.on('listings', (list: PromoListing[]) => setPromos('bingoemcasa_boost', list));
-    sources.push(bingoBoosts);
+    betbyBoosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, boostBook));
+    betbyBoosts.on('listings', (list: PromoListing[]) => setPromos(boostBook, list));
+    sources.push(betbyBoosts);
   }
   if (chute) {
     chute.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'chute'));

@@ -7,6 +7,7 @@ const BOOKS = {
   stake: { label: 'Stake', color: '#1475e1' },
   stake_boost: { label: 'Stake (aumentadas)', color: '#f5b400' },
   bingoemcasa_boost: { label: 'Bingo em Casa (aumentadas)', color: '#f2793d' },
+  velvetspin_boost: { label: 'Velvet Spin (aumentadas)', color: '#50e258' },
   play99: { label: '99play', color: '#e11d74' },
   br365: { label: 'BR365', color: '#0ea5a4' },
   fut365: { label: 'fut365', color: '#84cc16' },
@@ -14,11 +15,12 @@ const BOOKS = {
   oddsturbo: { label: 'OddsTurbo', color: '#f4511e' },
   bingoemcasa: { label: 'Bingo em Casa', color: '#f2793d' },
   betarobet: { label: 'Betarobet', color: '#7c3aed' },
+  velvetspin: { label: 'Velvet Spin', color: '#50e258' },
   spartans: { label: 'Spartans', color: '#b91c1c' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 /** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
-const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'betarobet', 'spartans']);
+const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'betarobet', 'velvetspin', 'spartans']);
 const bookLogo = (book) => {
   const b = (book ?? '').replace(/_boost$/, '');
   return BOOK_LOGOS.has(b) ? `/icons/books/${b}.png` : null;
@@ -74,7 +76,7 @@ const CLOSED_TTL_MS = 12_000;
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmtMoney = (v) => `$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Casas que operam em reais: o valor da aposta aparece em R$ (convertido da banca em dólar). */
-const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', betarobet: 'BRL', spartans: 'BRL' };
+const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', betarobet: 'BRL', velvetspin: 'BRL', spartans: 'BRL' };
 const fmtBRL = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Valor (em dólar, como a banca) na moeda da casa. */
 const fmtBookMoney = (book, usd) => (BOOK_CURRENCY[book] === 'BRL' ? fmtBRL(usd * state.usdBrl) : fmtMoney(usd));
@@ -2046,7 +2048,7 @@ function renderValidity(el, now = Date.now()) {
 }
 
 /** Casas com promoções, na ordem do filtro. */
-const PROMO_BOOKS = ['stake', 'play99', 'br365', 'fut365', 'chute', 'bingoemcasa', 'betarobet', 'spartans', 'oddsturbo'].filter((b) => !HIDDEN_BOOKS.has(b));
+const PROMO_BOOKS = ['stake', 'play99', 'br365', 'fut365', 'chute', 'bingoemcasa', 'betarobet', 'velvetspin', 'spartans', 'oddsturbo'].filter((b) => !HIDDEN_BOOKS.has(b));
 function buildPromoBooks() {
   const box = $('#promo-book');
   const mk = (value, label, color, logo) => {

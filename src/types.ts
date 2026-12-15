@@ -1,4 +1,4 @@
-export type BookId = 'polymarket' | 'thunderpick' | 'duel' | 'cloudbet' | 'stake' | 'golazo' | 'play99' | 'br365' | 'fut365' | 'chute' | 'oddsturbo' | 'bingoemcasa' | 'betarobet' | 'spartans';
+export type BookId = 'polymarket' | 'thunderpick' | 'duel' | 'cloudbet' | 'stake' | 'golazo' | 'play99' | 'br365' | 'fut365' | 'chute' | 'oddsturbo' | 'bingoemcasa' | 'betarobet' | 'velvetspin' | 'spartans';
 
 export type Game =
   | 'cs2'
@@ -316,7 +316,7 @@ export interface ValueBet {
 }
 
 export interface SourceStatus {
-  book: BookId | 'simulator' | 'stake_boost' | 'bingoemcasa_boost';
+  book: BookId | 'simulator' | 'stake_boost' | 'bingoemcasa_boost' | 'velvetspin_boost';
   state: 'idle' | 'connecting' | 'connected' | 'degraded' | 'disconnected' | 'error';
   quotes: number;
   lastMessageAt?: number;

@@ -160,6 +160,32 @@ export const config = {
   },
 
   /**
+   * Velvet Spin (velvetspin.fun, mesma plataforma evoxgames da Betarobet, sportsbook Betby): odds
+   * pelo feed público da Betby, sem login. O brand_id vem de `GET https://api.evoxgames.com/sportsbook/betby`
+   * com `Origin: https://velvetspin.fun`.
+   */
+  velvetspin: {
+    enabled: bool("VELVETSPIN_ENABLED", true),
+    book: "velvetspin" as const,
+    apiBase: env("VELVETSPIN_API_BASE", "https://api-a-c7818b61-600.sptpub.com/api/v4"),
+    brandId: env("VELVETSPIN_BRAND_ID", "2731856294163148803"),
+    siteUrl: env("VELVETSPIN_SITE_URL", "https://velvetspin.fun"),
+    sportsPath: env("VELVETSPIN_SPORTS_PATH", "/sports"),
+    lang: env("VELVETSPIN_LANG", "en"),
+    liveIntervalMs: num("VELVETSPIN_LIVE_INTERVAL_MS", 1_000),
+    prematchIntervalMs: num("VELVETSPIN_PREMATCH_INTERVAL_MS", 3_000),
+    /** Múltipla do dia do widget de promoções da Betby */
+    promoApi: env("VELVETSPIN_PROMO_API", "https://api-j-c7818b61-624.sptpub.com/api/v1"),
+    promoLang: env("VELVETSPIN_PROMO_LANG", "pt-BR"),
+    promoIntervalMs: num("VELVETSPIN_PROMO_INTERVAL_MS", 3 * 60_000),
+    /** Super Odds: lista pública de banners (view=boosted_odds), como no Bingo em Casa */
+    boostsBannersUrl: env("VELVETSPIN_BOOSTS_BANNERS_URL", ""),
+    boostsEnabled: bool("VELVETSPIN_BOOSTS_ENABLED", true),
+    boostsIntervalMs: num("VELVETSPIN_BOOSTS_INTERVAL_MS", 3 * 60_000),
+    commissionPct: num("VELVETSPIN_COMMISSION_PCT", 0),
+  },
+
+  /**
    * Spartans (spartans323.com/sports/lsports): sportsbook da Bluestuff sobre a LSports, sem login.
    * `X-Client-Id`/`X-Api-Key` são as credenciais públicas que o próprio widget embute no bundle.
    * Só esportes tradicionais (a casa não tem eSports).
