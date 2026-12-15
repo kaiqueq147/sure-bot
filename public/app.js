@@ -2086,7 +2086,15 @@ function renderPromos() {
     b.classList.toggle('empty', n === 0);
   }
   $('#promo-empty').hidden = list.length > 0;
-  $('p', $('#promo-empty')).textContent = state.promos.length ? 'Nenhuma promoção para os filtros atuais' : 'Nenhuma promoção no momento';
+  // "Só alvos" ligado e nada bate: diz isso (senão parece que as casas não têm promoção).
+  const onlyTargets = state.targetOnly && state.promos.length > 0;
+  $('p', $('#promo-empty')).textContent = onlyTargets
+    ? `${state.promos.length} promoções, mas nenhuma bate seus alvos agora (${state.targets.map(targetLabel).join(' · ') || 'nenhum alvo'}). O filtro "só as que batem um alvo" está ligado.`
+    : state.promos.length
+      ? 'Nenhuma promoção para os filtros atuais'
+      : 'Nenhuma promoção no momento';
+  $('#promo-show-all').hidden = !onlyTargets;
+  $('small', $('#promo-empty')).hidden = onlyTargets;
   $('#result-count').textContent = `${list.length} ${list.length === 1 ? 'promoção' : 'promoções'}`;
   const feed = $('#promo-feed');
   feed.replaceChildren(...list.map((p) => promoCard(p)));
@@ -2392,6 +2400,10 @@ function bindTargets() {
     updateEmpty();
   });
   btn.classList.toggle('filtering', state.targetOnly);
+  $('#promo-show-all').addEventListener('click', () => {
+    only.checked = false;
+    only.dispatchEvent(new Event('change'));
+  });
   syncKind();
   updateTargetCount();
 }

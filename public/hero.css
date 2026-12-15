@@ -1707,3 +1707,5 @@ body.compact .feed > .quote-card .bet-lines tbody:has(.mirrors:not([hidden])) .s
   .promo-targets-btn { flex: 1 1 auto; justify-content: center; }
   .pt-add > * { flex: 1 1 auto; }
 }
+#promo-show-all { display: block; margin: 10px auto 0; }
+#promo-show-all[hidden] { display: none; }
