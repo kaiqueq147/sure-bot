@@ -1684,6 +1684,34 @@ function solveCalc() {
   return { ok: true, effs, stakes, spent, returns, profits, margin: effs.reduce((a, e) => a + 1 / e, 0), k };
 }
 
+/**
+ * Como no surebet.com, as apostas digitadas ficam como estão: a sure só é refeita (`rebalanceCalc`)
+ * quando muda uma odd/comissão/D, quando se clica num F ou quando se edita o valor que está no F.
+ */
+function rebalanceCalc() {
+  const r = solveCalc();
+  if (!r.ok) return r;
+  calc.legs.forEach((l, i) => {
+    if (i !== r.k) l.stake = (Math.round(calcConv(r.stakes[i], calc.cur, legCur(l)) * 100) / 100).toFixed(2);
+  });
+  return r;
+}
+/** Resultado das apostas que estão na tela (balanceadas ou não). */
+function evaluateCalc() {
+  const legs = calc.legs;
+  const effs = legs.map(calcEff);
+  if (effs.some((e) => !(e > 1))) return { effs, ok: false };
+  const stakes = legs.map((l) => calcConv(calcNum(l.stake), legCur(l), calc.cur));
+  if (stakes.some((x) => !(x >= 0))) {
+    const r = solveCalc();
+    return r.ok ? { ...r, ok: false, err: 'Informe o valor das apostas.' } : r;
+  }
+  const spent = stakes.reduce((a, x) => a + x, 0);
+  if (!(spent > 0)) return { effs, ok: false, err: 'Informe a aposta total.' };
+  const returns = stakes.map((x, i) => x * effs[i]);
+  return { ok: true, effs, stakes, spent, returns, profits: returns.map((x) => x - spent), margin: effs.reduce((a, e) => a + 1 / e, 0) };
+}
+
 /** Linha de handicap/total dividida em meias (linha de quarto: metade em cada lado). */
 function halves(line) {
   const q = Math.round(line * 4);
@@ -1731,7 +1759,6 @@ function legLabel(i) {
 function renderCalcTab() {
   const root = $('#tab-calc');
   const lined = calc.type === 'ah' || calc.type === 'ou';
-  const names = [...new Set(Object.values(BOOK_LABEL))].filter((n) => n !== 'Simulador').sort();
   root.innerHTML = `
     <div class="calc-head">
       <div class="calc-head-l">
@@ -1755,6 +1782,7 @@ function renderCalcTab() {
         <span class="c-n">
           <button type="button" class="calc-lay" title="${l.lay ? 'Voltar para aposta a favor' : 'Aposta contra (lay) em exchange'}" aria-pressed="${l.lay}">${l.lay ? '−' : '+'}</button>
           <b>${calcEsc(legLabel(i))}</b>
+          ${l.name ? `<small class="c-book" title="${calcEsc(l.name)}">${calcEsc(l.name)}</small>` : ''}
           ${calc.n >= 4 && calc.legs.length > 2 ? '<button type="button" class="calc-del" title="Remover" aria-label="Remover resultado">×</button>' : ''}
         </span>
         <span class="c-odd">
@@ -1771,7 +1799,6 @@ function renderCalcTab() {
             <select class="ci-cur" aria-label="Moeda ${i + 1}"><option value="BRL">R$</option><option value="USD">US$</option></select>
           </span>
           ${l.lay ? '<small class="c-sub">Responsabilidade</small><span class="calc-backer"><b class="ce-backer">—</b><small class="c-sub">Aposta a favor (stake do lay)</small></span>' : ''}
-          <input class="ci-name" list="calc-books" value="${calcEsc(l.name)}" placeholder="Casa / seleção (opcional)" maxlength="60" aria-label="Casa ${i + 1}" />
         </span>
         <span class="c-df c-d"><input type="checkbox" class="ci-d" ${l.d ? 'checked' : ''} aria-label="Distribuir lucro em ${i + 1}" /></span>
         <span class="c-df c-f"><input type="radio" name="calc-fixed" class="ci-f" value="${i}" ${String(calc.fixed) === String(i) ? 'checked' : ''} aria-label="Fixar aposta ${i + 1}" /></span>
@@ -1804,7 +1831,7 @@ function renderCalcTab() {
       <label class="check ${calc.round ? '' : 'off'}"><input type="checkbox" id="calc-roundfx" ${calc.roundFx ? 'checked' : ''} ${calc.round ? '' : 'disabled'} /> Arredondar na moeda de cada aposta</label>
       <button type="button" id="calc-reset"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar</button>
     </div>
-    <datalist id="calc-books">${names.map((n) => `<option value="${calcEsc(n)}"></option>`).join('')}</datalist>`;
+`;
   $('#calc-n').value = String(Math.min(calc.n, 4));
   $('#calc-type').value = calc.type;
   $('#calc-cur').value = calc.cur;
@@ -1816,7 +1843,7 @@ function renderCalcTab() {
 function updateCalc() {
   const root = $('#tab-calc');
   if (!root || root.hidden || !$('#calc-total')) return;
-  const r = solveCalc();
+  const r = evaluateCalc();
   const B = calc.cur;
   const focus = document.activeElement;
   const put = (el, v) => {
@@ -1838,18 +1865,17 @@ function updateCalc() {
     }
     const cur = legCur(l);
     const st = $('.ci-stake', row);
-    if (r.ok) put(st, fmt2(calcConv(r.stakes[i], B, cur)).replace(/\./g, ''));
-    else if (String(calc.fixed) !== String(i)) put(st, '');
+    put(st, calcNum(l.stake) >= 0 ? fmt2(calcNum(l.stake)).replace(/\./g, '') : '');
     st.classList.toggle('fixed', String(calc.fixed) === String(i));
     const backer = $('.ce-backer', row);
-    if (backer) backer.textContent = r.ok ? fmtCur(calcConv(r.stakes[i], B, cur) / (calcNum(l.odd) - 1), cur) : '—';
+    if (backer) backer.textContent = calcNum(l.stake) >= 0 && calcNum(l.odd) > 1 ? fmtCur(calcNum(l.stake) / (calcNum(l.odd) - 1), cur) : '—';
     const p = $('.ce-profit', row);
     p.textContent = r.ok ? fmtCurSigned(r.profits[i], B) : '—';
     p.className = `c-profit ce-profit ${r.ok ? (r.profits[i] >= -0.015 ? 'pos' : 'neg') : ''}`;
   });
-  if (r.ok) put($('#calc-total'), fmt2(r.spent).replace(/\./g, ''));
-  else if (calc.fixed !== 'total') put($('#calc-total'), '');
-  else put($('#calc-total'), calc.total);
+  // com F no total, o campo mostra o total escolhido; senão, a soma das apostas
+  if (calc.fixed === 'total') put($('#calc-total'), calcNum(calc.total) > 0 ? fmt2(calcNum(calc.total)).replace(/\./g, '') : calc.total);
+  else put($('#calc-total'), r.ok ? fmt2(r.spent).replace(/\./g, '') : '');
   $('#calc-total').classList.toggle('fixed', calc.fixed === 'total');
   const allD = calc.legs.every((l) => l.d);
   $('#calc-d-all').checked = allD;
@@ -1874,7 +1900,7 @@ function updateCalc() {
     msg.className = 'calc-msg bad';
     msg.textContent = Math.max(...r.profits) < 0 ? 'Perde em qualquer resultado com essas odds.' : 'Não cobre todos os resultados: algum lado dá prejuízo.';
   }
-  $('#calc-total-profit').textContent = r.ok ? `${fmtCur(r.spent, B)} · ${calcSym(B === 'BRL' ? 'USD' : 'BRL')} ${fmt2(calcConv(r.spent, B, B === 'BRL' ? 'USD' : 'BRL'))}` : '';
+  $('#calc-total-profit').textContent = r.ok ? `apostado ${fmtCur(r.spent, B)} · ${calcSym(B === 'BRL' ? 'USD' : 'BRL')} ${fmt2(calcConv(r.spent, B, B === 'BRL' ? 'USD' : 'BRL'))}` : '';
   // cenários de placar (handicap asiático e mais/menos)
   const sc = calcScenarios(r);
   const box = $('#calc-scen');
@@ -1907,6 +1933,7 @@ function openInCalc(id) {
   fresh.total = String(Math.round(calcConv(state.bankroll, 'USD', fresh.cur)));
   fresh.source = `${opp.eventName}${opp.marketLabel ? ` · ${opp.marketLabel}` : ''}`;
   Object.assign(calc, fresh);
+  rebalanceCalc();
   saveCalc();
   setTab('calc');
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1924,10 +1951,15 @@ function setCalcCount(n) {
 function initCalc() {
   const root = $('#tab-calc');
   const leg = (el) => calc.legs[Number(el.closest('.calc-leg')?.dataset.i)];
-  const done = (rerender = false) => {
+  /** rebalance = refaz a sure em volta do valor do F; rerender = refaz a tabela */
+  const done = ({ rebalance = true, rerender = false } = {}) => {
+    if (rebalance) rebalanceCalc();
     saveCalc();
     if (rerender) renderCalcTab();
     else updateCalc();
+  };
+  const markF = () => {
+    for (const f of root.querySelectorAll('.ci-f')) f.checked = f.value === String(calc.fixed);
   };
   root.addEventListener('input', (e) => {
     const t = e.target;
@@ -1935,16 +1967,20 @@ function initCalc() {
     if (t.classList.contains('ci-odd')) l.odd = t.value;
     else if (t.classList.contains('ci-fee')) l.fee = t.value;
     else if (t.classList.contains('ci-line')) l.line = t.value;
-    else if (t.classList.contains('ci-name')) l.name = t.value;
     else if (t.classList.contains('ci-stake')) {
-      // digitar uma aposta fixa essa aposta (como no surebet.com)
+      // aposta comum: muda só ela (a sure fica desbalanceada); a aposta do F refaz as outras
       l.stake = t.value;
-      calc.fixed = t.closest('.calc-leg').dataset.i;
-      for (const f of root.querySelectorAll('.ci-f')) f.checked = f.value === calc.fixed;
+      const isF = String(calc.fixed) === t.closest('.calc-leg').dataset.i;
+      if (!isF && calc.fixed === 'total') {
+        // como no surebet.com: o total passa a ser a soma das apostas
+        const r = evaluateCalc();
+        if (r.ok) calc.total = (Math.round(r.spent * 100) / 100).toFixed(2);
+      }
+      return done({ rebalance: isF });
     } else if (t.id === 'calc-total') {
       calc.total = t.value;
       calc.fixed = 'total';
-      for (const f of root.querySelectorAll('.ci-f')) f.checked = f.value === 'total';
+      markF();
     } else if (t.id === 'calc-rate') calc.rate = t.value;
     else if (t.id === 'calc-step') calc.step = t.value;
     else return;
@@ -1954,11 +1990,11 @@ function initCalc() {
     const t = e.target;
     if (t.id === 'calc-n') {
       setCalcCount(Number(t.value));
-      return done(true);
+      return done({ rerender: true });
     }
     if (t.id === 'calc-type') {
       calc.type = t.value;
-      return done(true);
+      return done({ rerender: true });
     }
     if (t.classList.contains('ci-d')) {
       leg(t).d = t.checked;
@@ -1966,40 +2002,39 @@ function initCalc() {
     }
     if (t.id === 'calc-d-all') {
       for (const l of calc.legs) l.d = t.checked;
-      return done(true);
+      return done({ rerender: true });
     }
     if (t.classList.contains('ci-f')) {
-      // fixar uma aposta: guarda o valor que ela tem agora
-      if (t.value !== 'total') {
-        const r = solveCalc();
-        const l = calc.legs[Number(t.value)];
-        if (r.ok) l.stake = String(Math.round(calcConv(r.stakes[Number(t.value)], calc.cur, legCur(l)) * 100) / 100);
-      } else {
-        const r = solveCalc();
-        if (r.ok) calc.total = String(Math.round(r.spent * 100) / 100);
+      // apertar o F refaz a sure em volta do valor que está nele agora
+      if (t.value === 'total') {
+        const r = evaluateCalc();
+        if (r.ok) calc.total = (Math.round(r.spent * 100) / 100).toFixed(2);
       }
       calc.fixed = t.value;
       return done();
     }
     if (t.classList.contains('ci-cur')) {
       const l = leg(t);
-      if (String(calc.fixed) === t.closest('.calc-leg').dataset.i && calcNum(l.stake) > 0) l.stake = String(Math.round(calcConv(calcNum(l.stake), legCur(l), t.value) * 100) / 100);
+      if (calcNum(l.stake) > 0) l.stake = (Math.round(calcConv(calcNum(l.stake), legCur(l), t.value) * 100) / 100).toFixed(2);
       l.cur = t.value;
       return done();
     }
     if (t.id === 'calc-cur') {
-      if (calcNum(calc.total) > 0) calc.total = String(Math.round(calcConv(calcNum(calc.total), calc.cur, t.value) * 100) / 100);
+      if (calcNum(calc.total) > 0) calc.total = (Math.round(calcConv(calcNum(calc.total), calc.cur, t.value) * 100) / 100).toFixed(2);
       calc.cur = t.value;
       return done();
     }
-    if (t.id === 'calc-showfee') calc.showFee = t.checked;
-    else if (t.id === 'calc-ownrate') {
+    if (t.id === 'calc-showfee') {
+      calc.showFee = t.checked;
+      return done({ rebalance: false, rerender: true });
+    }
+    if (t.id === 'calc-ownrate') {
       calc.ownRate = t.checked;
       if (t.checked && !(calcNum(calc.rate) > 0)) calc.rate = fmt2(state.usdBrl);
     } else if (t.id === 'calc-round') calc.round = t.checked;
     else if (t.id === 'calc-roundfx') calc.roundFx = t.checked;
     else return;
-    done(true);
+    done({ rerender: true });
   });
   root.addEventListener('click', (e) => {
     const t = e.target.closest('button');
@@ -2008,21 +2043,21 @@ function initCalc() {
       const l = leg(t);
       l.lay = !l.lay;
       if (l.lay) calc.showFee = true;
-      return done(true);
+      return done({ rerender: true });
     }
     if (t.classList.contains('calc-del')) {
       const i = Number(t.closest('.calc-leg').dataset.i);
       calc.legs.splice(i, 1);
       if (calc.fixed !== 'total' && Number(calc.fixed) >= i) calc.fixed = 'total';
-      return done(true);
+      return done({ rerender: true });
     }
     if (t.id === 'calc-add') {
       if (calc.legs.length < 10) calc.legs.push(calcLeg());
-      return done(true);
+      return done({ rerender: true });
     }
     if (t.id === 'calc-reset') {
       Object.assign(calc, calcDefault());
-      return done(true);
+      return done({ rerender: true });
     }
   });
 }
