@@ -392,6 +392,12 @@ export const config = {
     commissionPct: num("ODDSTURBO_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Casas desligadas na subida (ex.: `DISABLED_BOOKS=fut365,br365`). Vale só até o painel de admin
+   * gravar a própria lista em `Casas`; daí em diante quem manda é o painel.
+   */
+  disabledBooks: list("DISABLED_BOOKS", ""),
+
   /** Login do painel e painel de admin */
   auth: {
     /** Desligar só em uso local: sem login, o painel e a API ficam abertos para quem alcançar a porta */

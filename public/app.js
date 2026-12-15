@@ -95,10 +95,14 @@ const bookLogo = (book) => {
   return BOOK_LOGOS.has(b) ? `/icons/books/${b}.png` : null;
 };
 /**
- * Casas exclusivas que este usuário não vê (definidas no admin). O servidor já não manda nada
- * delas; aqui elas só saem dos filtros. Vem no snapshot e fica guardada para montar os filtros.
+ * Casas que este painel não mostra: as exclusivas que o usuário não vê e as removidas no admin.
+ * O servidor já não manda nada delas; aqui elas só saem dos filtros. Vem no snapshot e fica
+ * guardada para montar os filtros.
  */
-const HIDDEN_BOOKS = new Set(JSON.parse(localStorage.getItem('hiddenBooks') || '[]'));
+const HIDDEN_BOOKS = new Set([
+  ...JSON.parse(localStorage.getItem('hiddenBooks') || '[]'),
+  ...JSON.parse(localStorage.getItem('disabledBooks') || '[]'),
+]);
 const BOOK_LABEL = Object.fromEntries(Object.entries(BOOKS).map(([k, v]) => [k, v.label]));
 
 const GAMES = {
@@ -516,15 +520,18 @@ function apply(msg) {
       break;
     }
     case 'snapshot': {
-      // Acesso às casas exclusivas mudou: guarda e recarrega para remontar os filtros.
-      if (Array.isArray(msg.hiddenBooks)) {
-        const next = [...msg.hiddenBooks].sort();
-        if (next.join(',') !== [...HIDDEN_BOOKS].sort().join(',')) {
-          localStorage.setItem('hiddenBooks', JSON.stringify(next));
-          location.reload();
-          return;
-        }
-      }
+      // Acesso às casas exclusivas ou a lista de casas removidas mudou: guarda e recarrega para
+      // remontar os filtros (casas removidas não aparecem nem como opção).
+      const reloadIfChanged = (key, list) => {
+        if (!Array.isArray(list)) return false;
+        const next = [...new Set(list)].sort();
+        const cur = JSON.parse(localStorage.getItem(key) || '[]');
+        if (next.join(',') === [...cur].sort().join(',')) return false;
+        localStorage.setItem(key, JSON.stringify(next));
+        location.reload();
+        return true;
+      };
+      if (reloadIfChanged('hiddenBooks', msg.hiddenBooks) || reloadIfChanged('disabledBooks', msg.disabledBooks)) return;
       quiet();
       const ids = new Set(msg.opportunities.map((o) => o.id));
       for (const [id, entry] of state.opps) if (!ids.has(id)) removeCard(id, entry);

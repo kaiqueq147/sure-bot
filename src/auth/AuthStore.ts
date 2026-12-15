@@ -191,6 +191,24 @@ export class AuthStore {
     return Number(this.db.prepare('DELETE FROM users WHERE id = ?').run(id).changes) > 0;
   }
 
+  // ---- casas removidas (não consultar nem exibir) ----
+
+  /** Casas desligadas pelo admin; `null` = o painel nunca salvou (vale o DISABLED_BOOKS do ambiente). */
+  disabledBooks(): string[] | null {
+    const row = this.db.prepare(`SELECT value FROM meta WHERE key = 'disabled_books'`).get() as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const list = JSON.parse(row.value) as unknown;
+      return Array.isArray(list) ? list.filter((b): b is string => typeof b === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  setDisabledBooks(books: string[]): void {
+    this.db.prepare(`INSERT INTO meta (key, value) VALUES ('disabled_books', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify([...new Set(books)].sort()));
+  }
+
   // ---- casas exclusivas ----
 
   /** Casas que só aparecem para os usuários liberados (administradores veem todas). */

@@ -57,6 +57,18 @@ export class OddsStore extends EventEmitter {
     if (prev && this.quotes.delete(key)) this.emit('keys', prev.book);
   }
 
+  /** Remove todas as odds de uma casa (casa removida pelo admin). Devolve quantas saíram. */
+  removeBook(book: BookId): number {
+    let n = 0;
+    for (const [key, q] of this.quotes) {
+      if (q.book !== book) continue;
+      this.quotes.delete(key);
+      n++;
+    }
+    if (n) this.emit('keys', book);
+    return n;
+  }
+
   get(key: string): Quote | undefined {
     return this.quotes.get(key);
   }

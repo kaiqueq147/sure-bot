@@ -93,6 +93,10 @@ const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0
 export class AuthService {
   private secret = '';
   private readonly failures = new Map<string, { n: number; first: number; lockedUntil: number }>();
+  /** Chamado quando o admin liga/desliga casas: o dono do processo para/inicia as fontes e apaga os dados. */
+  onBooksToggle?: (disabled: string[]) => Promise<void> | void;
+  /** Casas com fonte configurada neste processo (o painel mostra as demais como "sem fonte"). */
+  sourceBooks?: () => string[];
 
   private constructor(
     readonly store: AuthStore,
@@ -359,7 +363,21 @@ export class AuthService {
       // Casas que saíram do painel (ex.: Betarobet, hoje dentro da Altenar) não voltam para a tela do admin.
       const known = (list: string[]) => list.filter((b) => KNOWN_BOOKS.has(b));
       const grants = Object.fromEntries(Object.entries(this.store.allUserBooks()).map(([id, list]) => [id, known(list)]));
-      return json(res, 200, { books: Object.entries(BOOK_NAMES).map(([id, name]) => ({ id, name })), exclusive: known(this.store.exclusiveBooks()), grants });
+      return json(res, 200, {
+        books: Object.entries(BOOK_NAMES).map(([id, name]) => ({ id, name })),
+        exclusive: known(this.store.exclusiveBooks()),
+        grants,
+        disabled: known(this.store.disabledBooks() ?? []),
+        configured: known(this.sourceBooks?.() ?? []).sort(),
+      });
+    }
+    if (route === 'books/disabled' && method === 'PUT') {
+      const body = await readBody(req);
+      const disabled = validBooks(body.disabled);
+      this.store.setDisabledBooks(disabled);
+      await this.onBooksToggle?.(disabled);
+      log.info(`casas removidas pelo admin (${me.email}): [${disabled.join(', ')}]`);
+      return json(res, 200, { disabled: this.store.disabledBooks() ?? [] });
     }
     if (route === 'books' && method === 'PUT') {
       const body = await readBody(req);

@@ -39,7 +39,7 @@ import { ChuteSource } from './sources/chute.js';
 import { OddsTurboSource } from './sources/oddsturbo.js';
 import { ThunderpickSource } from './sources/thunderpick.js';
 import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
-import { bookName } from './core/books.js';
+import { BOOK_NAMES, bookName } from './core/books.js';
 import { BillingService } from './billing/BillingService.js';
 
 const log = createLogger('main');
@@ -58,84 +58,27 @@ store.setTtl('oddsturbo', config.oddsturbo.staleMs);
 store.setTtl('spartans', config.spartans.staleMs);
 store.setLiveMaxAge(config.engine.liveMaxAgeMs, ['polymarket']);
 
-const sources: Source[] = [];
+/**
+ * Casas com odds (motores de arbitragem) ligadas pelo ambiente. As fontes em si só são montadas
+ * depois, quando o admin já disse quais casas estão desligadas (ver `configuredBooks`).
+ */
 const books: BookId[] = [];
 if (config.simulator) {
   log.warn('modo SIMULADOR ativo: odds sintéticas, nenhuma casa real é consultada');
-  sources.push(new SimulatorSource(store));
   books.push('polymarket', 'thunderpick', 'duel');
 } else {
-  if (config.polymarket.enabled) {
-    sources.push(new PolymarketSource(store, config.polymarket));
-    books.push('polymarket');
-  }
-  if (config.thunderpick.enabled) {
-    sources.push(new ThunderpickSource(store, { ...config.thunderpick, http: config.thunderpick.mode === 'http' ? httpClient('thunderpick') : undefined }));
-    books.push('thunderpick');
-  }
-  if (config.duel.enabled) {
-    sources.push(new BetbySource(store, config.duel));
-    books.push('duel');
-  }
-  if (config.bingoemcasa.enabled) {
-    // Múltiplas do dia do widget da Betby (públicas) na aba de promoções.
-    sources.push(new BetbySource(store, { ...config.bingoemcasa, onPromos: (list) => setPromos('bingoemcasa', list) }));
-    books.push('bingoemcasa');
-  }
-  if (config.altenar.enabled) {
-    // Uma casa para todos os sites da Altenar (BR365, Trunfo, 99play, Velvet Spin, Betarobet): mesmas odds.
-    const http = new HttpClient({ browser: config.http.browser, proxyUrl: config.http.proxyUrl, minGapMs: config.altenar.gapMs }, 'altenar');
-    sources.push(new AltenarSource(store, { ...config.altenar, http }));
-    books.push('altenar');
-  }
-  if (config.spartans.enabled) {
-    sources.push(new SpartansSource(store, { ...config.spartans, browser: config.http.browser }));
-    books.push('spartans');
-  }
-  if (config.cloudbet.enabled) {
-    sources.push(new CloudbetSource(store, config.cloudbet));
-    books.push('cloudbet');
-  }
-  if (config.stake.enabled) {
-    const feed = config.stake.feed;
-    if (feed === 'sportsbook' && !config.stake.sportsbookKey) {
-      sources.push(new UnavailableSource('stake', 'feed sportsbook: defina SPORTSBOOK_API_KEY com a chave fornecida pela Stake'));
-    } else if (feed === 'sportsbook') {
-      sources.push(new StakeSportsbookSource(store, config.stake));
-      books.push('stake');
-    } else if (feed === 'http') {
-      // HTTP puro imitando navegador (impit): passa pelo anti-bot sem abrir navegador.
-      const transport = new StakeHttpTransport({
-        url: config.stake.apiUrl,
-        lang: config.stake.lang,
-        browser: config.http.browser,
-        minGapMs: config.http.gapMs,
-        proxyUrl: config.http.proxyUrl,
-        headers: config.stake.accessToken ? { 'x-access-token': config.stake.accessToken } : undefined,
-      });
-      sources.push(new StakeSource(store, { ...config.stake, transport }));
-      books.push('stake');
-    } else {
-      // graphql: fetch direto (precisa de STAKE_ACCESS_TOKEN de uma sessão válida).
-      sources.push(new StakeSource(store, { ...config.stake, transport: undefined }));
-      books.push('stake');
-    }
-  }
-  if (config.golazo.enabled) {
-    sources.push(new GolazoSource(store, config.golazo));
-    books.push('golazo');
-  }
-}
-/** Chute da Sorte: odds no motor de sure; as Super Odds entram mais abaixo (com o motor de aumentadas). */
-const chute = !config.simulator && config.chute.enabled ? new ChuteSource(store, { ...config.chute, boosts: true }) : null;
-if (chute) {
-  sources.push(chute);
-  books.push('chute');
-}
-const oddsturbo = !config.simulator && config.oddsturbo.enabled ? new OddsTurboSource(store, { ...config.oddsturbo, promos: true }) : null;
-if (oddsturbo) {
-  sources.push(oddsturbo);
-  books.push('oddsturbo');
+  if (config.polymarket.enabled) books.push('polymarket');
+  if (config.thunderpick.enabled) books.push('thunderpick');
+  if (config.duel.enabled) books.push('duel');
+  if (config.bingoemcasa.enabled) books.push('bingoemcasa');
+  if (config.altenar.enabled) books.push('altenar');
+  if (config.spartans.enabled) books.push('spartans');
+  if (config.cloudbet.enabled) books.push('cloudbet');
+  // Sem a chave do feed sportsbook a casa fica só com a fonte "indisponível" avisando no painel.
+  if (config.stake.enabled && !(config.stake.feed === 'sportsbook' && !config.stake.sportsbookKey)) books.push('stake');
+  if (config.golazo.enabled) books.push('golazo');
+  if (config.chute.enabled) books.push('chute');
+  if (config.oddsturbo.enabled) books.push('oddsturbo');
 }
 
 const commissionPct: Record<BookId, number> = {
@@ -253,9 +196,10 @@ const stakeListing = (o: BoostOffer): PromoListing => ({
 });
 /** Casas Betby com Super Odds pela lista pública de banners (sem login). */
 const betbyBoostBooks = [config.bingoemcasa].filter((c) => c.enabled && c.boostsEnabled);
-const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.trunfo.enabled || config.velvetspin.enabled || config.betarobet.enabled || config.betou.enabled || config.fut365.enabled || !!chute || !!oddsturbo || betbyBoostBooks.length > 0);
+const boostEnabled = !config.simulator && (config.stakeBoosts.enabled || config.play99.enabled || config.br365.enabled || config.trunfo.enabled || config.velvetspin.enabled || config.betarobet.enabled || config.betou.enabled || config.fut365.enabled || config.chute.enabled || config.oddsturbo.enabled || betbyBoostBooks.length > 0);
+let boostEngine: BoostEngine | undefined;
 if (boostEnabled) {
-  const boostEngine = new BoostEngine(store, {
+  boostEngine = new BoostEngine(store, {
     minProfitPct: config.engine.minProfitPct,
     maxLossPct: 0,
     confirmMs: config.engine.confirmMs,
@@ -265,75 +209,180 @@ if (boostEnabled) {
     staleMs: Math.max(5 * 60_000, config.stakeBoosts.oddsIntervalMs * 4, config.play99.intervalMs * 2 + 60_000, config.br365.intervalMs * 2 + 60_000, config.trunfo.intervalMs * 2 + 60_000, config.velvetspin.intervalMs * 2 + 60_000, config.betarobet.intervalMs * 2 + 60_000, config.betou.intervalMs * 2 + 60_000, config.fut365.intervalMs * 2 + 60_000, config.chute.boostsIntervalMs * 2 + 60_000, config.oddsturbo.promosIntervalMs * 2 + 60_000, ...betbyBoostBooks.map((c) => c.boostsIntervalMs * 2 + 60_000)),
   });
   arbSources.push(boostEngine);
-  if (config.stakeBoosts.enabled) {
-    // HTTP puro com fingerprint de navegador (impit): passa pelo Kasada, sem navegador e sem login.
-    const transport = new StakeHttpTransport({
-      url: config.stakeBoosts.apiUrl,
-      lang: 'br',
-      browser: config.http.browser,
-      minGapMs: config.http.gapMs,
-      proxyUrl: config.http.proxyUrl,
-    });
-    const boostSource = new StakeBoostSource({ ...config.stakeBoosts, transport });
-    boostSource.on('offers', (offers: BoostOffer[]) => {
-      boostEngine.setOffers(offers, 'stake');
-      setPromos('stake', offers.map(stakeListing));
-    });
-    sources.push(boostSource);
-  }
-  if (config.play99.enabled) {
-    const play99 = new Play99BoostSource({ ...config.play99, http: httpClient('play99') });
-    play99.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'play99'));
-    play99.on('listings', (list: PromoListing[]) => setPromos('play99', list));
-    sources.push(play99);
-  }
-  if (config.br365.enabled) {
-    const br365 = new Play99BoostSource({ ...config.br365, book: 'br365', http: httpClient('br365') });
-    br365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'br365'));
-    br365.on('listings', (list: PromoListing[]) => setPromos('br365', list));
-    sources.push(br365);
-  }
-  // Super Odds dos outros sites da Altenar, cada um separado (as odds normais vêm da casa "altenar").
-  for (const book of ['trunfo', 'velvetspin', 'betarobet', 'betou'] as const) {
-    const site = config[book];
-    if (!site.enabled) continue;
-    const boosts = new Play99BoostSource({ ...site, book, http: httpClient(book) });
-    boosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, book));
-    boosts.on('listings', (list: PromoListing[]) => setPromos(book, list));
-    sources.push(boosts);
-  }
-  if (config.fut365.enabled) {
-    const fut365 = new Fut365BoostSource({ ...config.fut365, http: httpClient('fut365') });
-    fut365.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'fut365'));
-    fut365.on('listings', (list: PromoListing[]) => setPromos('fut365', list));
-    sources.push(fut365);
-  }
-  for (const bc of betbyBoostBooks) {
-    const boostBook = `${bc.book}_boost` as const;
-    const betbyBoosts = new BetbyBoostSource({
-      book: bc.book,
-      siteUrl: bc.siteUrl,
-      sportsPath: bc.sportsPath,
-      intervalMs: bc.boostsIntervalMs,
-      apiBase: bc.apiBase,
-      brandId: bc.brandId,
-      lang: bc.lang,
-      bannersUrl: bc.boostsBannersUrl || `${bc.promoApi.replace(/\/api\/v1$/, '/api/v2')}/promo/banners/brand/${bc.brandId}/${bc.promoLang}`,
-      http: httpClient(boostBook),
-    });
-    betbyBoosts.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, boostBook));
-    betbyBoosts.on('listings', (list: PromoListing[]) => setPromos(boostBook, list));
-    sources.push(betbyBoosts);
-  }
-  if (chute) {
-    chute.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'chute'));
-    chute.on('listings', (list: PromoListing[]) => setPromos('chute', list));
-  }
-  if (oddsturbo) {
-    oddsturbo.on('offers', (offers: BoostOffer[]) => boostEngine.setOffers(offers, 'oddsturbo'));
-    oddsturbo.on('listings', (list: PromoListing[]) => setPromos('oddsturbo', list));
+}
+
+/**
+ * Fontes de uma casa, criadas na hora (nada é montado antes de saber se a casa está ligada).
+ * O painel de admin desliga uma casa parando estas fontes e apagando os dados; religar chama a
+ * fábrica de novo em vez de reiniciar uma fonte parada (evita o laço antigo voltar em dobro).
+ */
+function createBookSources(book: string): Source[] {
+  switch (book) {
+    case 'simulator':
+      return [new SimulatorSource(store)];
+    case 'polymarket':
+      return [new PolymarketSource(store, config.polymarket)];
+    case 'thunderpick':
+      return [new ThunderpickSource(store, { ...config.thunderpick, http: config.thunderpick.mode === 'http' ? httpClient('thunderpick') : undefined })];
+    case 'duel':
+      return [new BetbySource(store, config.duel)];
+    case 'bingoemcasa': {
+      // Múltiplas do dia do widget da Betby (públicas) na aba de promoções + Super Odds em banners.
+      const list: Source[] = [];
+      if (config.bingoemcasa.enabled) list.push(new BetbySource(store, { ...config.bingoemcasa, onPromos: (items) => setPromos('bingoemcasa', items) }));
+      for (const bc of betbyBoostBooks) {
+        const boostBook = `${bc.book}_boost` as const;
+        const betbyBoosts = new BetbyBoostSource({
+          book: bc.book,
+          siteUrl: bc.siteUrl,
+          sportsPath: bc.sportsPath,
+          intervalMs: bc.boostsIntervalMs,
+          apiBase: bc.apiBase,
+          brandId: bc.brandId,
+          lang: bc.lang,
+          bannersUrl: bc.boostsBannersUrl || `${bc.promoApi.replace(/\/api\/v1$/, '/api/v2')}/promo/banners/brand/${bc.brandId}/${bc.promoLang}`,
+          http: httpClient(boostBook),
+        });
+        betbyBoosts.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, boostBook));
+        betbyBoosts.on('listings', (items: PromoListing[]) => setPromos(boostBook, items));
+        list.push(betbyBoosts);
+      }
+      return list;
+    }
+    case 'altenar':
+      // Uma casa para todos os sites da Altenar (BR365, Trunfo, 99play, Velvet Spin, Betarobet): mesmas odds.
+      return [new AltenarSource(store, { ...config.altenar, http: new HttpClient({ browser: config.http.browser, proxyUrl: config.http.proxyUrl, minGapMs: config.altenar.gapMs }, 'altenar') })];
+    case 'spartans':
+      return [new SpartansSource(store, { ...config.spartans, browser: config.http.browser })];
+    case 'cloudbet':
+      return [new CloudbetSource(store, config.cloudbet)];
+    case 'stake': {
+      const list: Source[] = [];
+      if (config.stake.enabled) {
+        const feed = config.stake.feed;
+        if (feed === 'sportsbook' && !config.stake.sportsbookKey) {
+          list.push(new UnavailableSource('stake', 'feed sportsbook: defina SPORTSBOOK_API_KEY com a chave fornecida pela Stake'));
+        } else if (feed === 'sportsbook') {
+          list.push(new StakeSportsbookSource(store, config.stake));
+        } else if (feed === 'http') {
+          // HTTP puro imitando navegador (impit): passa pelo anti-bot sem abrir navegador.
+          const transport = new StakeHttpTransport({
+            url: config.stake.apiUrl,
+            lang: config.stake.lang,
+            browser: config.http.browser,
+            minGapMs: config.http.gapMs,
+            proxyUrl: config.http.proxyUrl,
+            headers: config.stake.accessToken ? { 'x-access-token': config.stake.accessToken } : undefined,
+          });
+          list.push(new StakeSource(store, { ...config.stake, transport }));
+        } else {
+          // graphql: fetch direto (precisa de STAKE_ACCESS_TOKEN de uma sessão válida).
+          list.push(new StakeSource(store, { ...config.stake, transport: undefined }));
+        }
+      }
+      if (boostEnabled && config.stakeBoosts.enabled) {
+        // HTTP puro com fingerprint de navegador (impit): passa pelo Kasada, sem navegador e sem login.
+        const transport = new StakeHttpTransport({
+          url: config.stakeBoosts.apiUrl,
+          lang: 'br',
+          browser: config.http.browser,
+          minGapMs: config.http.gapMs,
+          proxyUrl: config.http.proxyUrl,
+        });
+        const boostSource = new StakeBoostSource({ ...config.stakeBoosts, transport });
+        boostSource.on('offers', (offers: BoostOffer[]) => {
+          boostEngine?.setOffers(offers, 'stake');
+          setPromos('stake', offers.map(stakeListing));
+        });
+        list.push(boostSource);
+      }
+      return list;
+    }
+    case 'golazo':
+      return [new GolazoSource(store, config.golazo)];
+    case 'chute': {
+      // Chute da Sorte: odds no motor de sure e as Super Odds (aumentadas) na mesma fonte.
+      const src = new ChuteSource(store, { ...config.chute, boosts: true });
+      src.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, 'chute'));
+      src.on('listings', (items: PromoListing[]) => setPromos('chute', items));
+      return [src];
+    }
+    case 'oddsturbo': {
+      const src = new OddsTurboSource(store, { ...config.oddsturbo, promos: true });
+      src.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, 'oddsturbo'));
+      src.on('listings', (items: PromoListing[]) => setPromos('oddsturbo', items));
+      return [src];
+    }
+    case 'play99': {
+      const src = new Play99BoostSource({ ...config.play99, http: httpClient('play99') });
+      src.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, 'play99'));
+      src.on('listings', (items: PromoListing[]) => setPromos('play99', items));
+      return [src];
+    }
+    case 'br365': {
+      const src = new Play99BoostSource({ ...config.br365, book: 'br365', http: httpClient('br365') });
+      src.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, 'br365'));
+      src.on('listings', (items: PromoListing[]) => setPromos('br365', items));
+      return [src];
+    }
+    case 'trunfo':
+    case 'velvetspin':
+    case 'betarobet':
+    case 'betou': {
+      // Super Odds dos outros sites da Altenar, cada um separado (as odds normais vêm da casa "altenar").
+      const site = config[book];
+      const src = new Play99BoostSource({ ...site, book, http: httpClient(book) });
+      src.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, book));
+      src.on('listings', (items: PromoListing[]) => setPromos(book, items));
+      return [src];
+    }
+    case 'fut365': {
+      const src = new Fut365BoostSource({ ...config.fut365, http: httpClient('fut365') });
+      src.on('offers', (offers: BoostOffer[]) => boostEngine?.setOffers(offers, 'fut365'));
+      src.on('listings', (items: PromoListing[]) => setPromos('fut365', items));
+      return [src];
+    }
+    default:
+      return [];
   }
 }
+
+/** Casas com fonte configurada neste processo: o admin liga/desliga estas (as outras são "sem fonte"). */
+const configuredBooks: BookId[] = (() => {
+  if (config.simulator) return [];
+  const ids = new Set<BookId>();
+  if (config.polymarket.enabled) ids.add('polymarket');
+  if (config.thunderpick.enabled) ids.add('thunderpick');
+  if (config.duel.enabled) ids.add('duel');
+  if (config.bingoemcasa.enabled) ids.add('bingoemcasa');
+  if (config.altenar.enabled) ids.add('altenar');
+  if (config.spartans.enabled) ids.add('spartans');
+  if (config.cloudbet.enabled) ids.add('cloudbet');
+  if (config.stake.enabled) ids.add('stake');
+  if (config.golazo.enabled) ids.add('golazo');
+  if (config.chute.enabled) ids.add('chute');
+  if (config.oddsturbo.enabled) ids.add('oddsturbo');
+  if (boostEnabled) {
+    if (config.stakeBoosts.enabled) ids.add('stake');
+    if (config.play99.enabled) ids.add('play99');
+    if (config.br365.enabled) ids.add('br365');
+    if (config.trunfo.enabled) ids.add('trunfo');
+    if (config.velvetspin.enabled) ids.add('velvetspin');
+    if (config.betarobet.enabled) ids.add('betarobet');
+    if (config.betou.enabled) ids.add('betou');
+    if (config.fut365.enabled) ids.add('fut365');
+    if (betbyBoostBooks.length) ids.add('bingoemcasa');
+  }
+  return [...ids];
+})();
+
+/** Fontes montadas agora, por casa (casa removida pelo admin nem monta fonte nenhuma). */
+const bookSources = new Map<string, Source[]>();
+const listSources = (): Source[] => [...bookSources.values()].flat();
+const mountBook = (book: string): void => {
+  const list = createBookSources(book);
+  if (list.length) bookSources.set(book, list);
+};
 
 const valueScanner = new ValueScanner(store, allPairs, {
   ...config.ev,
@@ -482,7 +531,7 @@ const legAges = (keys?: Iterable<string>): Record<string, [number, number]> => {
   return out;
 };
 const pairCount = () => engines.reduce((n, e) => n + e.pairCount, 0);
-const sourceStatus = () => sources.map((s) => s.status());
+const sourceStatus = () => listSources().map((s) => s.status());
 const health = new HealthMonitor(store, sourceStatus);
 const fx = new FxRates(config.fx);
 fx.start();
@@ -510,8 +559,22 @@ const systemInfo = () => {
   };
 };
 
+/** Casas removidas (admin ou DISABLED_BOOKS na primeira subida): nada delas é montado nem consultado. */
+const disabledBooks = new Set<BookId>();
+
 /** Login do painel (sem ele, só para uso local: AUTH_ENABLED=false). */
 const auth = config.auth.enabled ? await AuthService.create(config.auth, systemInfo) : undefined;
+if (auth) {
+  // O painel é quem manda; o DISABLED_BOOKS do ambiente só semeia a primeira vez (banco sem a chave).
+  const stored = auth.store.disabledBooks();
+  const seed = stored ?? config.disabledBooks.filter((b): b is BookId => b in BOOK_NAMES);
+  if (!stored && seed.length) auth.store.setDisabledBooks(seed);
+  for (const b of seed) if (b in BOOK_NAMES) disabledBooks.add(b as BookId);
+  auth.sourceBooks = () => configuredBooks;
+  auth.onBooksToggle = applyDisabledBooks;
+} else {
+  for (const b of config.disabledBooks) if (b in BOOK_NAMES) disabledBooks.add(b as BookId);
+}
 // Assinatura em cripto: precisa do login (as contas pagas vivem no mesmo banco).
 const billing = auth ? new BillingService(auth, config.billing) : undefined;
 billing?.start();
@@ -548,6 +611,7 @@ const server = startServer({
       taken: db?.takenIds() ?? [],
       promos: promosFor(c.hidden),
       hiddenBooks: [...c.hidden],
+      disabledBooks: [...disabledBooks],
       fx: fx.get(),
       maxLossPct: config.engine.maxLossPct,
     };
@@ -651,6 +715,67 @@ const server = startServer({
     },
   },
 });
+
+/**
+ * O admin ligou/desligou casas: desliga as fontes e apaga tudo o que veio delas (odds, promoções,
+ * aumentadas, EV) na hora; ao religar, monta fontes novas e volta a consultar.
+ */
+async function applyDisabledBooks(next: string[]): Promise<void> {
+  const want = new Set<BookId>(next.filter((b): b is BookId => b in BOOK_NAMES));
+  const off = [...want].filter((b) => !disabledBooks.has(b));
+  const on = [...disabledBooks].filter((b) => !want.has(b));
+  disabledBooks.clear();
+  for (const b of want) disabledBooks.add(b);
+  for (const book of off) {
+    const running = bookSources.get(book) ?? [];
+    bookSources.delete(book);
+    await Promise.allSettled(running.map((s) => Promise.resolve(s.stop())));
+    clearBookData(book);
+    log.info(`casa removida pelo admin: ${bookName(book)} (${running.length} fonte(s) parada(s))`);
+  }
+  for (const book of on) {
+    if (!configuredBooks.includes(book)) continue;
+    store.setAvailable(book, true);
+    mountBook(book);
+    for (const s of bookSources.get(book) ?? []) {
+      Promise.resolve(s.start()).catch((err) => log.error(`falha ao iniciar ${s.name}`, err));
+    }
+    log.info(`casa religada pelo admin: ${bookName(book)}`);
+  }
+  if (off.length || on.length) server.dropClients(() => true);
+}
+
+/** Apaga odds, promoções, aumentadas e EV de uma casa (nada dela fica em memória nem no painel). */
+function clearBookData(book: BookId): void {
+  const removed = store.removeBook(book);
+  store.setAvailable(book, false);
+  // Aumentadas: a casa e a variante `_boost` (ex.: Bingo em Casa) saem do motor.
+  boostEngine?.setOffers([], book);
+  boostEngine?.setOffers([], `${book}_boost`);
+  // Promoções: listas da casa (chave da fonte) e itens dela em qualquer lista.
+  let changed = false;
+  for (const [key, items] of promoListings) {
+    if (baseBook(key) === book) {
+      promoListings.delete(key);
+      changed = true;
+      continue;
+    }
+    const keep = items.filter((p) => baseBook(p.book) !== book);
+    if (keep.length !== items.length) {
+      promoListings.set(key, keep);
+      changed = true;
+    }
+  }
+  if (changed) onPromos();
+  // Motores reavaliam agora (sem esperar a varredura) e o EV é reescaneado no mesmo instante.
+  for (const e of engines) e.evaluate();
+  threeWay.evaluate();
+  boostEngine?.evaluate();
+  valueScanner.scan();
+  evItems = undefined;
+  evSent.clear();
+  log.info(`${removed} odds de ${bookName(book)} apagadas`);
+}
 
 /**
  * Histerese do log: uma oportunidade que oscila (some e volta, lucro sobe e desce) só é
@@ -903,7 +1028,11 @@ setInterval(() => {
   }));
 }, 2_000);
 
-for (const s of sources) {
+// Monta só as casas ligadas: casa removida (admin ou DISABLED_BOOKS) nem cria fonte, nenhuma
+// requisição é feita e nada dela chega ao painel.
+if (config.simulator) mountBook('simulator');
+for (const book of configuredBooks) if (!disabledBooks.has(book)) mountBook(book);
+for (const s of listSources()) {
   Promise.resolve(s.start()).catch((err) => log.error(`falha ao iniciar ${s.name}`, err));
 }
 
@@ -916,7 +1045,7 @@ const shutdown = async () => {
   db?.close();
   billing?.stop();
   auth?.close();
-  await Promise.allSettled(sources.map((s) => s.stop()));
+  await Promise.allSettled(listSources().map((s) => s.stop()));
   await server.close();
   process.exit(0);
 };

@@ -196,6 +196,7 @@ O painel exige login (cookie de sessão `HttpOnly`, assinado com HMAC; senhas co
 
 - **Primeiro acesso:** com o banco de usuários vazio, o servidor cria o administrador `ADMIN_EMAIL` (padrão `admin`). Com `ADMIN_PASSWORD` definido, essa é a senha; sem ele, uma senha provisória sai no log (`administrador criado: … senha provisória: …`). Troque em **Admin → Minha conta**.
 - **`/admin`** (só administradores): criar usuários com senha provisória, mudar papel (usuário/administrador), desativar, redefinir senha, encerrar sessões e excluir. A aba **Acessos** mostra as tentativas de login dos últimos 30 dias, e **Sistema** mostra uptime, memória, painéis abertos e o estado das fontes.
+- **`/admin` → Casas:** **remover** uma casa para as fontes dela na hora (nenhuma requisição nem dado dela no painel; a escolha fica salva em `auth.db` e vale após reiniciar) e definir as **casas exclusivas** por usuário. `DISABLED_BOOKS=fut365,br365` só semeia a primeira subida, antes de alguém usar a tela.
 - **Proteções:** bloqueio por IP e por e-mail após `AUTH_MAX_FAILURES` senhas erradas (`AUTH_LOCK_MS`). Pedidos que alteram dados só passam da mesma origem e em JSON (CSRF). Desativar, rebaixar ou trocar a senha de alguém derruba as sessões dessa pessoa na hora. Ninguém consegue remover o último administrador ativo, nem desativar ou excluir a própria conta.
 - **Perdeu a senha do admin?** Suba uma vez com `ADMIN_FORCE_RESET=true` e um novo `ADMIN_PASSWORD`, entre e desligue a variável.
 - Uso só local, sem login: `AUTH_ENABLED=false`.

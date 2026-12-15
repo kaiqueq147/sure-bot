@@ -115,6 +115,7 @@
 .xb-state { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: var(--muted); border: 1px solid var(--border); white-space: nowrap; }
 .xb-state .ui { width: 11px; height: 11px; }
 .xb-book.on .xb-state { color: #071225; background: var(--b); border-color: var(--b); }
+.xb-book.nosource:not(.on) { opacity: .55; }
 .xb-wrap { background: rgba(4, 12, 28, .25); }
 .xb-table th.xb-col, .xb-table td.xb-col { text-align: center; width: 92px; }
 .xb-colhead { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }

@@ -320,3 +320,55 @@ test('casas exclusivas: só o usuário liberado vê; admin vê todas; mudança d
     auth.close();
   }
 });
+
+test('casas removidas: admin desliga/religa, fica guardado no banco e avisa o servidor', async () => {
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  writeFileSync(path.join(pub, 'index.html'), '<!doctype html>');
+  const auth = await AuthService.create(OPTS);
+  auth.sourceBooks = () => ['fut365', 'br365', 'spartans'];
+  const toggles: string[][] = [];
+  auth.onBooksToggle = (disabled) => {
+    toggles.push(disabled);
+  };
+  const server = startServer({
+    port: 0,
+    host: '127.0.0.1',
+    publicDir: pub,
+    auth,
+    api: {},
+    snapshot: () => ({ type: 'snapshot' }),
+  });
+  await server.listening;
+  const base = `http://127.0.0.1:${server.port()}`;
+  const put = (url: string, body: unknown, cookie: string) =>
+    fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+  try {
+    assert.equal(auth.store.disabledBooks(), null, 'sem lista salva: vale o DISABLED_BOOKS do ambiente');
+    const adminCookie = await loginCookie(base, 'chefe@exemplo.com', 'senha-do-admin');
+    const ana = (await (await post(`${base}/api/admin/users`, { email: 'ana', password: 'senha-da-ana', role: 'user' }, adminCookie)).json()) as { id: number };
+    const anaCookie = await loginCookie(base, 'ana', 'senha-da-ana');
+
+    assert.equal((await put(`${base}/api/admin/books/disabled`, { disabled: ['naoexiste'] }, adminCookie)).status, 400);
+    assert.equal((await put(`${base}/api/admin/books/disabled`, { disabled: ['br365'] }, anaCookie)).status, 403);
+
+    const off = await put(`${base}/api/admin/books/disabled`, { disabled: ['fut365', 'br365'] }, adminCookie);
+    assert.equal(off.status, 200);
+    assert.deepEqual(((await off.json()) as { disabled: string[] }).disabled, ['br365', 'fut365']);
+    assert.deepEqual(toggles.at(-1), ['fut365', 'br365']);
+    assert.deepEqual(auth.store.disabledBooks(), ['br365', 'fut365']);
+
+    const list = (await (await fetch(`${base}/api/admin/books`, { headers: { cookie: adminCookie } })).json()) as { disabled: string[]; configured: string[] };
+    assert.deepEqual(list.disabled, ['br365', 'fut365']);
+    assert.deepEqual(list.configured, ['br365', 'fut365', 'spartans']);
+
+    // religar: some da lista de removidas
+    const on = await put(`${base}/api/admin/books/disabled`, { disabled: [] }, adminCookie);
+    assert.equal(on.status, 200);
+    assert.deepEqual(((await on.json()) as { disabled: string[] }).disabled, []);
+    assert.deepEqual(toggles.at(-1), []);
+    assert.equal(ana.id > 0, true);
+  } finally {
+    await server.close();
+    auth.close();
+  }
+});

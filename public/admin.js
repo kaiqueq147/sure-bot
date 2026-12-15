@@ -352,9 +352,40 @@ async function loadBooks() {
 }
 
 function renderBooks() {
-  const { books, exclusive, grants, users } = booksState;
+  const { books, exclusive, grants, users, disabled = [], configured = [] } = booksState;
   const ex = new Set(exclusive);
+  const dis = new Set(disabled);
+  const conf = new Set(configured);
   const names = Object.fromEntries(books.map((b) => [b.id, b.name]));
+
+  // Casas removidas: sem consulta e sem dados (nem no servidor, nem no painel).
+  $('#xb-removed-count').textContent = dis.size ? `${dis.size} removida${dis.size === 1 ? '' : 's'}` : 'Nenhuma: todas são consultadas';
+  $('#xb-disabled').replaceChildren(
+    ...books.map((b) => {
+      const removed = dis.has(b.id);
+      const hasSource = conf.has(b.id);
+      const label = removed ? 'Removida' : hasSource ? 'No ar' : 'Sem fonte';
+      return el(
+        'button',
+        {
+          type: 'button',
+          class: `xb-book${removed ? ' on' : ''}${hasSource ? '' : ' nosource'}`,
+          style: `--b: ${removed ? '#ff5d6c' : BOOK_COLOR[b.id] || '#55a6ff'}`,
+          'aria-pressed': String(removed),
+          title: removed
+            ? 'Removida: clique para religar e voltar a consultar a casa'
+            : hasSource
+              ? 'No ar: clique para remover (parar as consultas e apagar os dados dela)'
+              : 'Sem fonte configurada neste servidor: marcar como removida vale quando a fonte for ligada no ambiente',
+          onclick: () => toggleDisabled(b.id),
+        },
+        bookLogo(b.id),
+        el('span', { class: 'xb-name', text: b.name }),
+        el('span', { class: 'xb-state' }, icon(removed ? 'circle-x' : hasSource ? 'eye' : 'eye-off'), label),
+      );
+    }),
+  );
+
   $('#xb-count').textContent = ex.size ? `${ex.size} de ${books.length} exclusivas` : 'Nenhuma: todos veem todas as casas';
 
   $('#xb-books').replaceChildren(
@@ -459,6 +490,26 @@ function renderBooks() {
     );
   }
   table.replaceChildren(head, body);
+}
+
+async function toggleDisabled(id) {
+  const dis = new Set(booksState.disabled || []);
+  const remove = !dis.has(id);
+  const name = booksState.books.find((b) => b.id === id)?.name || id;
+  const msg = remove
+    ? `Remover ${name}? As fontes param agora e nada dela é consultado nem aparece no painel.`
+    : `Religar ${name}? As fontes voltam a consultar a casa agora.`;
+  if (!(await confirmBox(msg, remove ? 'Remover' : 'Religar'))) return;
+  if (remove) dis.add(id);
+  else dis.delete(id);
+  try {
+    const r = await api('/api/admin/books/disabled', { method: 'PUT', body: { disabled: [...dis] } });
+    booksState.disabled = r.disabled;
+    toast(remove ? `${name} removida.` : `${name} religada.`);
+  } catch (err) {
+    toast(err.message, true);
+  }
+  renderBooks();
 }
 
 async function toggleExclusive(id) {
