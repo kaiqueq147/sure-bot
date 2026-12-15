@@ -1770,7 +1770,7 @@ function renderCalcTab() {
       <div class="calc-pct" id="calc-pct"><small>Lucro da sure</small><strong>—</strong><em></em></div>
     </div>
     ${calc.source ? `<p class="calc-source"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span>Trazido do card: <strong>${calcEsc(calc.source)}</strong>. Troque as odds pelas que as casas mostram agora; a do card fica embaixo ("era").</span></p>` : ''}
-    <div class="calc-table ${calc.showFee ? 'with-fee' : ''} ${lined ? 'with-line' : ''}" role="table" aria-label="Calculadora">
+    <div class="calc-table with-fee ${lined ? 'with-line' : ''}" role="table" aria-label="Calculadora">
       <div class="calc-row calc-th" role="row">
         <span></span><span>Odd</span><span class="c-line">Linha</span><span class="c-fee">Comissão <abbr title="Negativa: comissão sobre a aposta. Positiva: comissão sobre o lucro (ex.: exchange 6,5).">?</abbr></span><span class="c-eff">Odd efetiva</span><span>Aposta</span>
         <span class="c-df"><abbr title="D: resultados que recebem o lucro (os desmarcados só empatam)">D</abbr></span><span class="c-df"><abbr title="F: valor fixo; as outras apostas se ajustam a ele">F</abbr></span><span class="c-profit">Lucro</span>
@@ -1823,7 +1823,6 @@ function renderCalcTab() {
     <div class="calc-msg" id="calc-msg" hidden></div>
     <div class="calc-scen" id="calc-scen" hidden></div>
     <div class="calc-options">
-      <label class="check"><input type="checkbox" id="calc-showfee" ${calc.showFee ? 'checked' : ''} /> Mostrar comissões</label>
       <label class="check"><input type="checkbox" id="calc-ownrate" ${calc.ownRate ? 'checked' : ''} /> Usar câmbio próprio
         <span class="calc-adorn calc-rate">US$ 1 = R$ <input id="calc-rate" inputmode="decimal" value="${calcEsc(calc.rate || fmt2(state.usdBrl))}" ${calc.ownRate ? '' : 'disabled'} /></span></label>
       <label class="check"><input type="checkbox" id="calc-round" ${calc.round ? 'checked' : ''} /> Arredondar apostas até
@@ -2024,10 +2023,6 @@ function initCalc() {
       calc.cur = t.value;
       return done();
     }
-    if (t.id === 'calc-showfee') {
-      calc.showFee = t.checked;
-      return done({ rebalance: false, rerender: true });
-    }
     if (t.id === 'calc-ownrate') {
       calc.ownRate = t.checked;
       if (t.checked && !(calcNum(calc.rate) > 0)) calc.rate = fmt2(state.usdBrl);
@@ -2090,7 +2085,10 @@ function setTab(tab) {
   chipsSig = '';
   if (tab === 'hist') return void loadReport();
   if (tab === 'promo') return void renderPromos();
-  if (tab === 'calc') return void renderCalcTab();
+  if (tab === 'calc') {
+    if (!calc.ownRate && calc.legs.some((l) => legCur(l) !== calc.cur)) rebalanceCalc();
+    return void renderCalcTab();
+  }
   reportRequest?.abort();
   clearTimeout(reportTimer);
   renderSortOptions();
@@ -2442,6 +2440,12 @@ function setFx(fx) {
   }
   scheduleSort();
   updateEmpty();
+  // calculadora com moedas misturadas: refaz com a cotação nova (a menos que use câmbio próprio)
+  if (state.tab === 'calc' && !calc.ownRate && calc.legs.some((l) => legCur(l) !== calc.cur)) {
+    rebalanceCalc();
+    saveCalc();
+    updateCalc();
+  }
 }
 
 // ------------------------------------------------------------------ promoções

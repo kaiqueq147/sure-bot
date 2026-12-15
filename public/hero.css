@@ -1760,9 +1760,9 @@ body[data-tab='calc'] .dashboard { grid-template-columns: minmax(0,1fr); }
   background: var(--glass-bg); border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
-.calc-table.with-fee { --cols: 92px minmax(90px,1fr) 104px 84px minmax(220px,1.6fr) 44px 44px minmax(110px,1fr); }
+.calc-table.with-fee { --cols: 84px minmax(78px,1fr) 86px 62px minmax(176px,1.6fr) 36px 36px minmax(92px,1fr); }
 .calc-table.with-line { --cols: 92px minmax(90px,1fr) 96px minmax(220px,1.6fr) 44px 44px minmax(110px,1fr); }
-.calc-table.with-fee.with-line { --cols: 92px minmax(90px,1fr) 96px 104px 84px minmax(220px,1.6fr) 44px 44px minmax(110px,1fr); }
+.calc-table.with-fee.with-line { --cols: 84px minmax(78px,1fr) 76px 86px 62px minmax(176px,1.6fr) 36px 36px minmax(92px,1fr); }
 .calc-table:not(.with-fee) :is(.c-fee, .c-eff) { display: none; }
 .calc-table:not(.with-line) .c-line { display: none; }
 .calc-row { display: grid; grid-template-columns: var(--cols); align-items: start; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--glass-line); }
@@ -1833,6 +1833,8 @@ body[data-tab='calc'] .dashboard { grid-template-columns: minmax(0,1fr); }
 /* celular: cada resultado vira um bloco */
 @media (max-width: 860px) {
   .calc-th { display: none; }
+  .calc-row .c-fee::before { content: 'Comissão %'; color: var(--muted); font-size: 11px; font-weight: 600; }
+  .calc-row .c-line::before { content: 'Linha'; color: var(--muted); font-size: 11px; font-weight: 600; }
   .calc-row, .calc-table.with-fee .calc-row, .calc-table.with-line .calc-row { grid-template-columns: 1fr 1fr; }
   .calc-row .c-n { grid-column: 1 / -1; }
   .calc-row .c-stake { grid-column: 1 / -1; }
