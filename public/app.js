@@ -19,10 +19,11 @@ const BOOKS = {
   betarobet: { label: 'Betarobet', color: '#7c3aed' },
   betou: { label: 'Betou', color: '#fe8e00' },
   spartans: { label: 'Spartans', color: '#b91c1c' },
+  apexium: { label: 'Apexium', color: '#b750fb' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 /** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
-const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans']);
+const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans', 'apexium']);
 /**
  * Sites que usam o sportsbook da Altenar com as mesmas odds: a perna "Altenar" abre o jogo direto
  * em um deles, sorteado a cada clique (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).

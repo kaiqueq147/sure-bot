@@ -257,6 +257,34 @@ export const config = {
     commissionPct: num("GOLAZO_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Apexium (apexiumbet.com): broker que roteia a aposta para Pinnacle, Betfair, Polymarket, sx.bet,
+   * sharp.ag... API pública de visitante (`user-api.<domínio>`, o `apiBaseUrl` do `/config.js`),
+   * por impit. sportIds da própria Apexium: 10 futebol, 11 basquete, 12 tênis, 13 beisebol,
+   * 14 NFL, 20 MMA, 21 boxe, 16 Dota 2, 17 CS2, 18 LoL, 61 Valorant.
+   */
+  apexium: {
+    enabled: bool("APEXIUM_ENABLED", true),
+    apiBase: env("APEXIUM_API_BASE", "https://user-api.apexiumbet.com"),
+    siteUrl: env("APEXIUM_SITE_URL", "https://apexiumbet.com"),
+    sports: list("APEXIUM_SPORTS", "16,17,18,61,10,11,12,13,14,20,21").map(Number).filter((n) => n > 0),
+    /** Casas roteadas aceitas (slugs de /public/trade/available-bookmakers/active); vazio = todas */
+    bookmakers: list("APEXIUM_BOOKMAKERS", ""),
+    /** A odd só vale se o livro daquela casa cobre ao menos isto (USD) nesse preço */
+    minStake: num("APEXIUM_MIN_STAKE", 10),
+    /** Visitante tem limite de taxa (~18 chamadas em rajada): uma chamada a cada X ms */
+    gapMs: num("APEXIUM_GAP_MS", 2_000),
+    listIntervalMs: num("APEXIUM_LIST_INTERVAL_MS", 60_000),
+    marketsIntervalMs: num("APEXIUM_MARKETS_INTERVAL_MS", 6 * 3_600_000),
+    liveIntervalMs: num("APEXIUM_LIVE_INTERVAL_MS", 8_000),
+    esportsIntervalMs: num("APEXIUM_ESPORTS_INTERVAL_MS", 30_000),
+    prematchIntervalMs: num("APEXIUM_PREMATCH_INTERVAL_MS", 120_000),
+    prematchHours: num("APEXIUM_PREMATCH_HOURS", 48),
+    staleMs: num("APEXIUM_STALE_MS", 30_000),
+    proxyUrl: env("APEXIUM_PROXY_URL", httpProxy),
+    commissionPct: num("APEXIUM_COMMISSION_PCT", 0),
+  },
+
   stake: {
     enabled: bool("STAKE_ENABLED", true),
     apiUrl: env("STAKE_API_URL", "https://stake.com/_api/graphql"),

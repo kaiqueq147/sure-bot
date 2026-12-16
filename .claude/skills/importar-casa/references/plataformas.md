@@ -11,6 +11,7 @@ apostas brasileiros são quase todos white-label: muda o domínio, a marca e um 
 | Bluestuff/LSports | iframe `bluestufftech.com` | `src/sources/spartans.ts` | Spartans | config, se for outra marca |
 | 4casters | `api.4casters.io` | `src/sources/golazo.ts` | Golazo | config |
 | Solutiplay (Next.js) | `/api/esportes`, `/api/aovivo`, `/api/esportes/superodds` | `src/sources/oddsturbo.ts` | OddsTurbo | quase só config |
+| Apexium (broker) | `/config.js` com `__APEXIUM_CONFIG__`, API `user-api.<domínio>/public/trade/*` | `src/sources/apexium.ts` | Apexium | config, se for outra marca |
 | Própria | nenhuma das acima | fonte nova | Chute da Sorte, fut365, Cloudbet, Stake, Thunderpick, Polymarket | fonte nova + teste |
 
 ## evoxgames: pergunte ao site qual sportsbook ele mostra
@@ -99,6 +100,17 @@ O widget consome `sb2frontend-altenar2.biahosted.com/api/widget/<Método>?integr
 Cloudflare recusa chamadas feitas fora do navegador, por isso as consultas saem da aba da casa no
 navegador compartilhado. Uma casa nova da Altenar precisa só do seu `integration`, que aparece
 nas URLs do widget no DevTools.
+
+## Apexium (broker de bolsas)
+
+Não tem odds próprias: roteia para Pinnacle, Betfair, Polymarket, sx.bet, sharp.ag e outras. A
+fonte pega a melhor odd de cada seleção entre elas, só no nível do livro que cobre
+`APEXIUM_MIN_STAKE` (um topo de US$ 1 na Betfair não vira sure). O catálogo `/public/trade/markets`
+traduz `outcomeId` em tipo, período e linha, e o `handicap` é sempre a linha do time 1. O visitante
+leva 429 depois de ~18 chamadas em rajada, e `/odds` aceita no máximo 100 `fixtureIds`.
+
+**Armadilha do Git Bash:** um argumento como `/public/trade/x` vira `C:/Program Files/Git/public/...`
+e o impit acusa "dns error". Rode as sondas com `MSYS_NO_PATHCONV=1`.
 
 ## Plataforma própria
 
