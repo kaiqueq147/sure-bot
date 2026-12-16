@@ -130,14 +130,15 @@ async function main(): Promise<void> {
   const env = (k: string, d = '') => process.env[k]?.trim() || d;
   const sureUrl = env('SURE_URL', 'https://herosures.app').replace(/\/+$/, '');
   const token = env('INTERNAL_TOKEN');
-  const webhook = env('DISCORD_WEBHOOK_URL');
+  const webhooks = [...new Set(env('DISCORD_WEBHOOK_URL').split(',').map(url => url.trim()).filter(Boolean))];
   const pollMs = Number(env('POLL_MS', '20000'));
   const cfg: AlertConfig = {
     promoOdds: env('DISCORD_PROMO_ODDS', '1.5').split(',').map(Number).filter((n) => n > 1),
     mentionHere: env('DISCORD_MENTION_HERE', 'true') !== 'false',
     publicUrl: env('PUBLIC_URL', sureUrl).replace(/\/+$/, ''),
   };
-  if (!token || !webhook) throw new Error('faltam INTERNAL_TOKEN e/ou DISCORD_WEBHOOK_URL');
+  if (!token || !webhooks.length) throw new Error('faltam INTERNAL_TOKEN e/ou DISCORD_WEBHOOK_URL');
+  log(`destinos configurados: ${webhooks.length}`);
   const seen = new Seen(env('SEEN_PATH', '/data/discord-seen.json'));
   let silent = !seen.existed;
   log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
@@ -156,7 +157,8 @@ async function main(): Promise<void> {
         silent = false;
       } else {
         for (const p of news) {
-          await post(webhook, promoMessage(p, cfg));
+          const body = promoMessage(p, cfg);
+          await Promise.all(webhooks.map((url, i) => post(url, body).catch(() => log(`falha de conexão no destino ${i + 1}`))));
           log(`avisou ${p.bookName ?? p.book}: ${p.eventName} · ${p.selection} @ ${fmtOdd(p.odds)}`);
           await sleep(1_000);
         }
