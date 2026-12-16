@@ -2455,6 +2455,8 @@ function setFx(fx) {
 state.promos = [];
 state.promoBook = 'all';
 state.promoKind = 'all';
+/** Promoções: "all" (padrão, sem as de boas-vindas) ou "welcome" (só ofertas para contas novas) */
+state.promoScope = 'all';
 state.promoSureOnly = false;
 state.promoSearch = '';
 /** Só mostra aumentadas que sobem a odd pelo menos isso (%); Super Odds não têm odd normal e sempre entram. */
@@ -2577,9 +2579,21 @@ function refreshPromosIfChanged() {
   if (sig !== promoSig) renderPromos();
 }
 
+/** Oferta de boas-vindas: marcada pela casa ou odd fixa 10,00/20,00 ("Novos jogadores" da Altenar). */
+const isWelcomePromo = (p) => !!p.welcome || isNewUserOdds(p.odds);
+
 function renderPromos() {
-  const good = goodPromos();
-  promoSig = good.map((p) => `${p.id}|${p.odds}`).join(',');
+  const all = goodPromos();
+  promoSig = all.map((p) => `${p.id}|${p.odds}`).join(',');
+  const nWelcome = all.filter(isWelcomePromo).length;
+  for (const b of $('#promo-scope').querySelectorAll('button[data-value]')) {
+    const n = b.dataset.value === 'welcome' ? nWelcome : all.length - nWelcome;
+    $('.seg-count', b).textContent = n;
+    b.classList.toggle('empty', n === 0);
+    b.setAttribute('aria-pressed', String(b.dataset.value === state.promoScope));
+  }
+  $('#promo-welcome-note').hidden = state.promoScope !== 'welcome';
+  const good = all.filter((p) => (state.promoScope === 'welcome') === isWelcomePromo(p));
   const q = norm(state.promoSearch);
   // Contador de cada casa: os outros filtros valem, o de casa não.
   const other = good.filter((p) =>
@@ -2600,7 +2614,7 @@ function renderPromos() {
   const fallback = $('#promo-target-fallback');
   fallback.hidden = !noHits;
   if (noHits) $('span', fallback).textContent = `Nenhuma promoção bate seus alvos agora (${state.targets.map(targetLabel).join(' · ') || 'nenhum alvo'}): mostrando todas. Você é avisado quando uma bater.`;
-  $('p', $('#promo-empty')).textContent = state.promos.length ? 'Nenhuma promoção para os filtros atuais' : 'Nenhuma promoção no momento';
+  $('p', $('#promo-empty')).textContent = !state.promos.length ? 'Nenhuma promoção no momento' : !good.length && state.promoScope === 'welcome' ? 'Nenhuma oferta de boas-vindas no momento' : 'Nenhuma promoção para os filtros atuais';
   $('#result-count').textContent = `${list.length} ${list.length === 1 ? 'promoção' : 'promoções'}`;
   const feed = $('#promo-feed');
   feed.replaceChildren(...list.map((p) => promoCard(p)));
@@ -2785,7 +2799,7 @@ function buildPromoBooks() {
 
 function bindPromoControls() {
   buildPromoBooks();
-  for (const [id, key] of [['#promo-book', 'promoBook'], ['#promo-kind', 'promoKind']]) {
+  for (const [id, key] of [['#promo-scope', 'promoScope'], ['#promo-book', 'promoBook'], ['#promo-kind', 'promoKind']]) {
     $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button[data-value]');
       if (!b) return;
@@ -2991,6 +3005,7 @@ function alertPromo(p) {
     // Super Odd sem odd normal não tem % de aumento: passa por qualquer mínimo.
     value: p.boostPct ?? null,
     tag: `promo:${p.id}`,
+    promoScope: isWelcomePromo(p) ? 'welcome' : 'all',
   });
 }
 
@@ -3157,14 +3172,14 @@ function clearTabAlert(tab) {
  * notificação do sistema (painel em segundo plano) e ponto pulsando na aba.
  * `value` em %; null passa por qualquer mínimo.
  */
-function notify(kind, { title, body, value = null, badge, tag, game, open, boostScope = null }, force = false) {
+function notify(kind, { title, body, value = null, badge, tag, game, open, boostScope = null, promoScope = null }, force = false) {
   const cfg = state.notify[kind];
   const meta = NOTIFY_TABS[kind];
   if (!cfg || (!force && (!cfg.on || (meta.min && value != null && value < cfg.min - 1e-9)))) return;
   if (state.sound && cfg.sound !== 'none') playSound(cfg.sound);
   // Tipo de alerta sem aba própria (ex.: alvo de Super Odd) abre a aba dele.
   const tab = meta.tab ?? kind;
-  const go = () => goToAlert(tab, game, open, boostScope);
+  const go = () => goToAlert(tab, game, open, boostScope, promoScope);
   if (document.hidden) {
     unseen++;
     document.title = `(${unseen}) ${baseTitle}`;
@@ -3181,7 +3196,11 @@ function notify(kind, { title, body, value = null, badge, tag, game, open, boost
 }
 
 /** Abre a aba do alerta (e a categoria certa) e destaca o card, se ele ainda existir. */
-function goToAlert(tab, game, open, boostScope = null) {
+function goToAlert(tab, game, open, boostScope = null, promoScope = null) {
+  if (tab === 'promo' && promoScope && promoScope !== state.promoScope) {
+    state.promoScope = promoScope;
+    if (state.tab === tab) renderPromos();
+  }
   if (tab === 'boost' && boostScope && boostScope !== state.boostScope) {
     state.boostScope = boostScope;
     syncBoostScope();

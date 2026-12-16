@@ -255,6 +255,10 @@
       </section>
       <section id="tab-promo" hidden>
         <div class="promo-bar">
+          <div class="promo-seg promo-scope" id="promo-scope" role="group" aria-label="Ofertas">
+            <button type="button" data-value="all" aria-pressed="true" title="Promoções para qualquer conta (padrão)">Promoções<b class="seg-count">0</b></button>
+            <button type="button" data-value="welcome" aria-pressed="false" title="Ofertas de boas-vindas: só para contas novas">Boas-vindas<b class="seg-count">0</b></button>
+          </div>
           <div class="promo-seg promo-books" id="promo-book" role="group" aria-label="Casa"></div>
           <div class="promo-seg" id="promo-kind" role="group" aria-label="Tipo">
             <button type="button" data-value="all" aria-pressed="true">Tudo</button>
@@ -284,6 +288,10 @@
           <label class="check pt-only"><input type="checkbox" id="pt-only" /> Mostrar só as promoções que batem um alvo</label>
         </div>
         <p class="promo-note">Promoções boas que <strong>não</strong> fecham sure agora. As que fecham ficam na aba <strong>Aumentadas</strong>.</p>
+        <p class="boost-new-note promo-welcome-note" id="promo-welcome-note" hidden>
+          <i class="ui" style="--icon: url(/icons/ui/triangle-alert.svg)"></i>
+          <span><strong>Só para novos usuários:</strong> ofertas de boas-vindas (e as odds fixas de <strong>10,00</strong> e <strong>20,00</strong>) valem apenas para contas novas na casa; a aposta máxima costuma ser baixa.</span>
+        </p>
         <p id="promo-target-fallback" class="promo-target-fallback" hidden><i class="ui" style="--icon: url(/icons/ui/target.svg)"></i><span></span></p>
         <div id="promo-empty" class="empty">
           <span class="empty-icon"><i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i></span>

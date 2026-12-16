@@ -1164,6 +1164,15 @@ body[data-subtab='boost'] .boost-scope { display: inline-flex !important; align-
 }
 .boost-new-note .ui { flex: none; width: 15px; height: 15px; margin-top: 1px; background: var(--amber); }
 body[data-subtab='boost'] .boost-new-note:not([hidden]) { display: flex; }
+/* Promoções: Promoções (padrão) × Boas-vindas */
+body[data-tab='promo'] .promo-welcome-note:not([hidden]) { display: flex; }
+.promo-scope button { display: inline-flex; align-items: center; gap: 6px; }
+.promo-scope .seg-count {
+  min-width: 20px; padding: 1px 5px; border-radius: 999px; text-align: center;
+  font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums; background: rgba(255,255,255,.08);
+}
+.promo-scope button[data-value='welcome'][aria-pressed='true'] .seg-count { background: #f5b400; color: #1d1300; }
+.promo-scope button.empty:not([aria-pressed='true']) { opacity: .45; }
 @media (max-width: 760px) {
   .boost-scope { flex: 1 1 auto; min-width: 0; }
   .boost-scope button { flex: 1 1 0; justify-content: center; padding: 7px 8px; font-size: 12.5px; }
