@@ -18,59 +18,70 @@
   </label>
 </div>
 <p class="alert" id="bot-err" role="alert" hidden></p>
-<section class="box" id="bot-terms" hidden>
-  <h3>Antes de ligar</h3>
-  <ul class="terms">
-    <li>O bot aposta dinheiro de verdade, com as suas contas, sem pedir confirmação a cada aposta.</li>
-    <li>Apostar por automação pode ir contra os termos da casa e levar a limitação ou bloqueio da conta.</li>
-    <li>A senha fica guardada cifrada no servidor, só para o bot entrar. Use uma senha que você não usa em outro lugar.</li>
-    <li>Você pode desligar o bot ou apagar a conta a qualquer momento.</li>
-  </ul>
-  <label class="check"><input type="checkbox" id="bot-terms-ok" /> Entendi e quero usar o bot por minha conta e risco</label>
-</section>
-<section class="box">
-  <h3>Ajustes</h3>
-  <div class="row">
-    <label class="field">
-      <span>Odd aumentada mínima</span>
-      <input type="number" id="bot-min-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
-    </label>
-    <button type="button" class="btn" id="bot-save-odds">Salvar</button>
+<div class="bot-grid">
+  <div class="bot-main">
+    <section class="box" id="bot-terms" hidden>
+      <h3>Antes de ligar</h3>
+      <ul class="terms">
+        <li>O bot aposta dinheiro de verdade, com as suas contas, sem pedir confirmação a cada aposta.</li>
+        <li>Apostar por automação pode ir contra os termos da casa e levar a limitação ou bloqueio da conta.</li>
+        <li>A senha fica guardada cifrada no servidor, só para o bot entrar. Use uma senha que você não usa em outro lugar.</li>
+        <li>Você pode desligar o bot ou apagar a conta a qualquer momento.</li>
+      </ul>
+      <label class="check"><input type="checkbox" id="bot-terms-ok" /> Entendi e quero usar o bot por minha conta e risco</label>
+    </section>
+    <section class="box bot-settings">
+      <div class="bot-summary" id="bot-summary"></div>
+      <div class="row">
+        <label class="field">
+          <span>Odd aumentada mínima</span>
+          <input type="number" id="bot-min-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
+        </label>
+        <button type="button" class="btn" id="bot-save-odds">Salvar</button>
+      </div>
+      <p class="hint">Só pega aumentadas com odd igual ou acima desse valor, no máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
+    </section>
+    <section class="box">
+      <div class="box-head">
+        <h3>Contas <span class="n" id="bot-acc-count">0</span></h3>
+        <button type="button" class="btn small ghost" id="bot-add-open" aria-expanded="false" aria-controls="bot-add-form">+ Adicionar conta</button>
+      </div>
+      <form id="bot-add-form" class="add-form" autocomplete="off" hidden>
+        <label class="field"><span>Site</span><select id="bot-add-site" required></select></label>
+        <label class="field"><span>E-mail ou usuário do site</span><input type="text" id="bot-add-login" required maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+        <label class="field"><span>Senha do site</span><input type="password" id="bot-add-pass" required maxlength="200" autocomplete="new-password" /></label>
+        <label class="field"><span>Teto por aposta em R$ <em>(opcional)</em></span><input type="number" id="bot-add-max" inputmode="decimal" step="0.01" min="1" placeholder="Sem teto: o máximo da promoção" /></label>
+        <div class="add-actions"><button type="submit" class="btn" id="bot-add-submit">Conectar conta</button><button type="button" class="btn ghost" id="bot-add-cancel">Cancelar</button></div>
+      </form>
+      <div id="bot-accounts"></div>
+    </section>
   </div>
-  <p class="hint">O bot só pega aumentadas com odd igual ou acima desse valor. Em cada uma, aposta o máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
-</section>
-<section class="box">
-  <div class="box-head"><h3>Contas <span class="n" id="bot-acc-count">0</span></h3></div>
-  <ul class="accounts" id="bot-accounts"></ul>
-  <details class="add" id="bot-add-box">
-    <summary class="btn ghost">+ Adicionar conta</summary>
-    <form id="bot-add-form" autocomplete="off">
-      <label class="field"><span>Site</span><select id="bot-add-site" required></select></label>
-      <label class="field"><span>E-mail ou usuário do site</span><input type="text" id="bot-add-login" required maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
-      <label class="field"><span>Senha do site</span><input type="password" id="bot-add-pass" required maxlength="200" autocomplete="new-password" /></label>
-      <label class="field"><span>Teto por aposta em R$ <em>(opcional)</em></span><input type="number" id="bot-add-max" inputmode="decimal" step="0.01" min="1" placeholder="Sem teto: o máximo da promoção" /></label>
-      <button type="submit" class="btn" id="bot-add-submit">Conectar conta</button>
-    </form>
-  </details>
-</section>
-<section class="box">
-  <div class="box-head">
-    <h3>Apostas</h3>
-    <div class="seg" role="tablist" aria-label="Filtrar apostas">
-      <button type="button" role="tab" data-f="placed" aria-selected="true">Pegas <span class="n" id="bot-n-placed">0</span></button>
-      <button type="button" role="tab" data-f="missed" aria-selected="false">Não pegas <span class="n" id="bot-n-missed">0</span></button>
-      <button type="button" role="tab" data-f="all" aria-selected="false">Todas</button>
-    </div>
-  </div>
-  <p class="totals" id="bot-totals"></p>
-  <ul class="bets" id="bot-bets"></ul>
-  <p class="hint">Últimos 7 dias. "Não pegas" mostra as recusadas pela casa, as que ainda vão ser tentadas de novo e as aumentadas abertas agora que ficaram de fora pelo seu ajuste.</p>
-</section>`;
+  <aside class="bot-side">
+    <section class="box">
+      <div class="box-head">
+        <h3>Apostas</h3>
+        <div class="seg" role="tablist" aria-label="Filtrar apostas">
+          <button type="button" role="tab" data-f="placed" aria-selected="true">Pegas <span class="n" id="bot-n-placed">0</span></button>
+          <button type="button" role="tab" data-f="missed" aria-selected="false">Não pegas <span class="n" id="bot-n-missed">0</span></button>
+          <button type="button" role="tab" data-f="all" aria-selected="false">Todas</button>
+        </div>
+      </div>
+      <p class="totals" id="bot-totals"></p>
+      <div class="reasons" id="bot-reasons"></div>
+      <ul class="bets" id="bot-bets"></ul>
+      <p class="hint">Últimos 7 dias. "Não pegas" mostra as recusadas pela casa, as que ainda vão ser tentadas de novo e as aumentadas abertas agora que ficaram de fora pelo seu ajuste.</p>
+    </section>
+  </aside>
+</div>`;
 
   let state = null;
   let filter = 'placed';
   /** Depósito/saque aberto num cartão: { id, kind: 'deposit'|'withdraw', pix, txId, expiresAt, status, needsDocument } */
   let money = null;
+  /** Contas com "Configurar" aberto (sobrevive à atualização periódica) */
+  const openCfg = new Set();
+  /** Filtro de motivo na lista de não pegas */
+  let reasonFilter = null;
   let moneyTimer;
   let mounted = false;
   let timer;
@@ -98,6 +109,8 @@
   }
 
   const siteName = (id) => state?.sites.find((s) => s.id === id)?.name ?? id;
+  const siteUrl = (id) => state?.sites.find((s) => s.id === id)?.url ?? '#';
+  const icon = (site, size = 20) => `<img class="book-ico" src="/icons/books/${esc(site)}.png" width="${size}" height="${size}" alt="" loading="lazy" />`;
 
   function renderSettings() {
     const s = state.settings;
@@ -106,6 +119,13 @@
     $('bot-terms').hidden = !!s.termsAt;
     if (document.activeElement !== $('bot-min-odds')) $('bot-min-odds').value = s.minOdds.toFixed(2);
     $('bot-min-odds').min = state.floorOdds;
+    const accs = state.accounts;
+    const live = accs.filter((a) => a.enabled && a.status === 'ok').length;
+    const total = accs.reduce((sum, a) => sum + (a.balance || 0), 0);
+    $('bot-summary').innerHTML = `
+      <div><small>Status</small><strong class="${s.enabled ? 'on' : ''}">${s.enabled ? 'Apostando' : 'Parado'}</strong></div>
+      <div><small>Contas ativas</small><strong>${live} de ${accs.length}</strong></div>
+      <div><small>Saldo somado</small><strong>${brl(total)}</strong></div>`;
     const sel = $('bot-add-site');
     if (!sel.options.length) sel.innerHTML = state.sites.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
   }
@@ -161,36 +181,55 @@
 </div>`;
   }
 
+  function accountCard(a) {
+    const busy = money?.id === a.id;
+    return `<li class="acc ${a.enabled ? '' : 'off'}" data-id="${a.id}">
+  <div class="acc-top">
+    <div class="acc-id"><span class="acc-name">${esc(a.login)}</span>${statusOf(a)}</div>
+    <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
+  </div>
+  <div class="acc-balance"><small>Saldo</small><strong>${brl(a.balance)}</strong><small>Teto por aposta: ${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</small></div>
+  <div class="acc-money-btns">
+    <button type="button" class="btn small" data-act="deposit" aria-expanded="${busy && money.kind === 'deposit'}">Depositar</button>
+    <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${busy && money.kind === 'withdraw'}">Sacar</button>
+  </div>
+  ${moneyPanel(a)}
+  <details class="acc-more" data-cfg ${openCfg.has(a.id) ? 'open' : ''}>
+    <summary>Configurar conta</summary>
+    <div class="acc-actions">
+      <label class="field"><span>Teto por aposta (R$)</span><input type="number" step="0.01" min="1" inputmode="decimal" data-max placeholder="Vazio = sem teto" value="${a.maxStake ?? ''}" /></label>
+      <button type="button" class="btn small ghost" data-act="max">Salvar teto</button>
+    </div>
+    <div class="acc-actions">
+      <button type="button" class="btn small ghost" data-act="test">Testar login</button>
+      <button type="button" class="btn small ghost" data-act="pass">Trocar senha</button>
+      <button type="button" class="btn small danger" data-act="remove">Remover</button>
+    </div>
+  </details>
+</li>`;
+  }
+
   function renderAccounts(force = false) {
     const list = state.accounts;
     $('bot-acc-count').textContent = list.length;
     // Não redesenha com um campo em edição ou um depósito/saque aberto (a atualização periódica apagaria o que foi digitado).
     if (!force && ($('bot-accounts').contains(document.activeElement) || money)) return;
-    $('bot-accounts').innerHTML = list.length
-      ? list
-          .map(
-            (a) => `<li class="acc" data-id="${a.id}">
-  <div class="acc-top">
-    <div><div class="acc-name">${esc(a.login)}</div><div class="acc-site">${esc(siteName(a.site))}</div></div>
-    <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
-  </div>
-  <div class="acc-meta"><span>${statusOf(a)}</span><span>Saldo <b>${brl(a.balance)}</b></span><span>Teto <b>${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</b></span></div>
-  <div class="acc-money-btns">
-    <button type="button" class="btn small" data-act="deposit" aria-expanded="${money?.id === a.id && money.kind === 'deposit'}">Depositar</button>
-    <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${money?.id === a.id && money.kind === 'withdraw'}">Sacar</button>
-  </div>
-  ${moneyPanel(a)}
-  <div class="acc-actions">
-    <label class="field"><span class="sr">Teto por aposta (R$)</span><input type="number" step="0.01" min="1" inputmode="decimal" data-max placeholder="Teto R$ (vazio = sem)" value="${a.maxStake ?? ''}" aria-label="Teto por aposta da conta ${esc(a.login)}" /></label>
-    <button type="button" class="btn small ghost" data-act="max">Salvar teto</button>
-    <button type="button" class="btn small ghost" data-act="test">Testar login</button>
-    <button type="button" class="btn small ghost" data-act="pass">Trocar senha</button>
-    <button type="button" class="btn small danger" data-act="remove">Remover</button>
-  </div>
-</li>`,
-          )
-          .join('')
-      : '<li class="bot-empty">Nenhuma conta ainda. Adicione uma conta de um dos sites abaixo.</li>';
+    if (!list.length) {
+      $('bot-accounts').innerHTML = '<p class="bot-empty">Nenhuma conta ainda. Toque em "Adicionar conta" para conectar a primeira.</p>';
+      return;
+    }
+    // Uma seção por casa, na ordem da lista de sites.
+    const groups = state.sites.map((site) => ({ site, accs: list.filter((a) => a.site === site.id) })).filter((g) => g.accs.length);
+    $('bot-accounts').innerHTML = groups
+      .map(
+        (g) => `<section class="house" aria-label="${esc(g.site.name)}">
+  <header class="house-head">${icon(g.site.id, 28)}<strong>${esc(g.site.name)}</strong><span class="n">${g.accs.length}</span>
+    <span class="house-bal">${brl(g.accs.reduce((sum, a) => sum + (a.balance || 0), 0))}</span>
+    <a class="house-link" href="${esc(g.site.url)}" target="_blank" rel="noopener">Abrir site</a></header>
+  <ul class="accounts">${g.accs.map(accountCard).join('')}</ul>
+</section>`,
+      )
+      .join('');
   }
 
   function betItems() {
@@ -201,6 +240,8 @@
   }
 
   const LABEL = { placed: 'Pega', failed: 'Não pega', pending: 'Vai tentar de novo', skipped: 'Não pega', ignored: 'Fora do ajuste' };
+  /** Motivo agrupado (sem números variáveis): "odd abaixo da mínima (1.50)" -> "odd abaixo da mínima" */
+  const reasonKey = (b) => String(b.reason ?? LABEL[b.status] ?? '').replace(/\s*\(.*\)\s*$/, '').replace(/^odd [\d.,]+ /, 'odd ');
 
   function renderBets() {
     const groups = betItems();
@@ -208,20 +249,29 @@
     $('bot-n-missed').textContent = groups.missed.length;
     const total = groups.placed.reduce((s, b) => s + (b.stake || 0), 0);
     const ret = groups.placed.reduce((s, b) => s + (b.stake || 0) * b.odds, 0);
-    $('bot-totals').innerHTML = groups.placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
-    const items = groups[filter];
-    const accName = (id) => {
-      const a = state.accounts.find((x) => x.id === id);
-      return a ? `${a.login} · ${siteName(a.site)}` : '';
-    };
+    $('bot-totals').innerHTML = filter !== 'missed' && groups.placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
+    // Não pegas: resumo por motivo, clicável para filtrar.
+    let items = groups[filter];
+    if (filter === 'missed' && items.length) {
+      const counts = new Map();
+      for (const b of items) counts.set(reasonKey(b), (counts.get(reasonKey(b)) ?? 0) + 1);
+      if (reasonFilter && !counts.has(reasonFilter)) reasonFilter = null;
+      $('bot-reasons').innerHTML = [...counts]
+        .sort((x, y) => y[1] - x[1])
+        .map(([k, n]) => `<button type="button" class="reason" data-reason="${esc(k)}" aria-pressed="${reasonFilter === k}">${esc(k)} <span class="n">${n}</span></button>`)
+        .join('');
+      if (reasonFilter) items = items.filter((b) => reasonKey(b) === reasonFilter);
+    } else $('bot-reasons').innerHTML = '';
+    const accName = (id) => state.accounts.find((x) => x.id === id)?.login ?? '';
     $('bot-bets').innerHTML = items.length
       ? items
+          .slice(0, 300)
           .map(
-            (b) => `<li class="bet">
-  <div class="bet-ev"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
+            (b) => `<li class="bet ${b.status}">
+  <div class="bet-ev">${icon(b.site, 18)}<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
   <div class="bet-odds"><strong>${odd(b.odds)}</strong>${b.stake != null && b.status === 'placed' ? `<small>${brl(b.stake)}</small>` : ''}</div>
   <div class="bet-sel">${esc(b.market)} · ${esc(b.selection)}</div>
-  <div class="bet-foot"><span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>${b.reason ? `<span>${esc(b.reason)}</span>` : ''}<span>${esc(b.accountId ? accName(b.accountId) : siteName(b.site))}</span>${b.at ? `<span>${when(b.at)}</span>` : ''}</div>
+  <div class="bet-foot"><span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>${b.reason ? `<span>${esc(b.reason)}</span>` : ''}<span>${esc(siteName(b.site))}${b.accountId ? ` · ${esc(accName(b.accountId))}` : ''}</span>${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
 </li>`,
           )
           .join('')
@@ -367,6 +417,25 @@
   }
 
   function bind() {
+    const addOpen = (open) => {
+      $('bot-add-form').hidden = !open;
+      $('bot-add-open').setAttribute('aria-expanded', String(open));
+      if (open) $('bot-add-site').focus();
+    };
+    $('bot-add-open').addEventListener('click', () => addOpen($('bot-add-form').hidden));
+    $('bot-add-cancel').addEventListener('click', () => addOpen(false));
+    $('bot-accounts').addEventListener('toggle', (e) => {
+      if (!e.target.matches?.('[data-cfg]')) return;
+      const id = Number(e.target.closest('.acc').dataset.id);
+      if (e.target.open) openCfg.add(id);
+      else openCfg.delete(id);
+    }, true);
+    $('bot-reasons').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-reason]');
+      if (!b) return;
+      reasonFilter = reasonFilter === b.dataset.reason ? null : b.dataset.reason;
+      renderBets();
+    });
     $('bot-on').addEventListener('change', async (e) => {
       const on = e.target.checked;
       if (on && !state.settings.termsAt && !$('bot-terms-ok').checked) {
@@ -395,7 +464,8 @@
       btn.textContent = 'Conectar conta';
       if (r?.ok) {
         $('bot-add-form').reset();
-        $('bot-add-box').open = false;
+        $('bot-add-form').hidden = true;
+        $('bot-add-open').setAttribute('aria-expanded', 'false');
       }
     });
 
