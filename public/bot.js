@@ -101,6 +101,7 @@
       </div>
       <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
       <p class="totals" id="bot-totals"></p>
+      <div class="reasons" id="bot-bet-sites" role="group" aria-label="Filtrar apostas por casa"></div>
       <div class="reasons" id="bot-reasons"></div>
       <ul class="bets" id="bot-bets"></ul>
       <p class="hint">Últimos 7 dias. "Não pegas" mostra as recusadas pela casa, as que ainda vão ser tentadas de novo e as aumentadas abertas agora que ficaram de fora pelo seu ajuste.</p>
@@ -112,6 +113,8 @@
   let filter = 'placed';
   /** Mostrar as pendentes cuja aumentada já fechou na casa (o bot não tenta mais) */
   let showClosed = false;
+  /** Casa escolhida em "Apostas" (null = todas) */
+  let betSite = null;
   let view = null;
   let openFilter = 'good';
   /** Depósito/saque aberto num cartão: { id, kind: 'deposit'|'withdraw', pix, txId, expiresAt, status, needsDocument } */
@@ -344,11 +347,15 @@
     $('bot-show-closed').checked = showClosed;
     $('bot-n-placed').textContent = groups.placed.length;
     $('bot-n-missed').textContent = groups.missed.length;
-    const total = groups.placed.reduce((s, b) => s + (b.stake || 0), 0);
-    const ret = groups.placed.reduce((s, b) => s + (b.stake || 0) * b.odds, 0);
-    $('bot-totals').innerHTML = filter !== 'missed' && groups.placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
+    // Filtro por casa (dentro de Pegas/Não pegas/Todas)
+    $('bot-bet-sites').innerHTML = siteChips(groups[filter], betSite);
+    const inSite = (list) => (betSite ? list.filter((b) => b.site === betSite) : list);
+    const placed = inSite(groups.placed);
+    const total = placed.reduce((s, b) => s + (b.stake || 0), 0);
+    const ret = placed.reduce((s, b) => s + (b.stake || 0) * b.odds, 0);
+    $('bot-totals').innerHTML = filter !== 'missed' && placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
     // Não pegas: resumo por motivo, clicável para filtrar.
-    let items = groups[filter];
+    let items = inSite(groups[filter]);
     if (filter === 'missed' && items.length) {
       const counts = new Map();
       for (const b of items) counts.set(reasonKey(b), (counts.get(reasonKey(b)) ?? 0) + 1);
@@ -360,19 +367,22 @@
       if (reasonFilter) items = items.filter((b) => reasonKey(b) === reasonFilter);
     } else $('bot-reasons').innerHTML = '';
     const accName = (id) => state.accounts.find((x) => x.id === id)?.login ?? '';
-    $('bot-bets').innerHTML = items.length
-      ? items
-          .slice(0, 300)
-          .map(
-            (b) => `<li class="bet ${b.status}${isClosed(b) ? " closed" : ""}">
-  <div class="bet-ev">${icon(b.site, 18)}<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
+    const card = (b) => `<li class="bet ${b.status}${isClosed(b) ? ' closed' : ''}">
+  <div class="bet-ev"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
   <div class="bet-odds"><strong>${odd(b.odds)}</strong>${b.stake != null && b.status === 'placed' ? `<small>${brl(b.stake)}</small>` : ''}</div>
   <div class="bet-sel">${esc(b.market)} · ${esc(b.selection)}</div>
-  <div class="bet-foot">${isClosed(b) ? '<span class="tag closed">Encerrada</span>' : `<span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>`}${b.reason ? `<span>${esc(b.reason)}</span>` : ''}<span>${esc(siteName(b.site))}${b.accountId ? ` · ${esc(accName(b.accountId))}` : ''}</span>${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
-</li>`,
-          )
-          .join('')
-      : `<li class="bot-empty">${filter === 'placed' ? 'Nenhuma aposta feita ainda.' : 'Nada por aqui.'}</li>`;
+  <div class="bet-foot">${isClosed(b) ? '<span class="tag closed">Encerrada</span>' : `<span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>`}${b.reason ? `<span>${esc(b.reason)}</span>` : ''}${b.accountId ? `<span>${esc(accName(b.accountId))}</span>` : ''}${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
+</li>`;
+    // Pegas: o título de cada casa traz quanto foi apostado nela.
+    const staked = (list) => {
+      const v = list.filter((b) => b.status === 'placed').reduce((sum, b) => sum + (b.stake || 0), 0);
+      return v ? `<small class="house-sum">${brl(v)}</small>` : '';
+    };
+    $('bot-bets').innerHTML = items.length
+      ? bySiteHtml(items.slice(0, 300), card, staked)
+      : betSite
+        ? `<li class="bot-empty">Nada na ${esc(siteName(betSite))} neste filtro.</li>`
+        : `<li class="bot-empty">${filter === 'placed' ? 'Nenhuma aposta feita ainda.' : 'Nada por aqui.'}</li>`;
   }
 
   const pct = (v, digits = 0) => (v == null ? '—' : `${(v * 100).toFixed(digits).replace('.', ',')}%`);
@@ -393,6 +403,43 @@
     return { all, good: all.filter((o) => o.analysis?.verdict === 'boa'), picked: all.filter((o) => o.picked) };
   }
 
+  /** Ordem das casas: a da lista de sites (casas fora da lista no fim) */
+  const siteRank = (id) => {
+    const i = state.sites.findIndex((x) => x.id === id);
+    return i < 0 ? state.sites.length : i;
+  };
+
+  /** Botões de filtro por casa ("Todas as casas" + uma por casa, com a contagem). */
+  function siteChips(all, selected) {
+    const counts = new Map();
+    for (const o of all) counts.set(o.site, (counts.get(o.site) ?? 0) + 1);
+    if (selected && !counts.has(selected)) counts.set(selected, 0);
+    if (!all.length && !selected) return '';
+    const chip = (id, label, n) => `<button type="button" class="reason" data-site="${esc(id)}" aria-pressed="${(selected ?? '') === id}">${label} <span class="n">${n}</span></button>`;
+    return (
+      chip('', 'Todas as casas', all.length) +
+      [...counts]
+        .sort((x, y) => siteRank(x[0]) - siteRank(y[0]))
+        .map(([id, n]) => chip(id, `${icon(id, 16)} ${esc(siteName(id))}`, n))
+        .join('')
+    );
+  }
+
+  /** Lista dividida por casa: um título (ícone, nome, contagem e um extra opcional) e os cartões. */
+  function bySiteHtml(items, card, extra = () => '') {
+    const groups = new Map();
+    for (const o of items) groups.set(o.site, [...(groups.get(o.site) ?? []), o]);
+    return [...groups]
+      .sort((x, y) => siteRank(x[0]) - siteRank(y[0]))
+      .map(
+        ([site, list]) => `<li class="bet-house" aria-label="${esc(siteName(site))}">
+  <h4>${icon(site, 20)}<span>${esc(siteName(site))}</span><span class="n">${list.length}</span>${extra(list)}</h4>
+  <ul class="bets">${list.map(card).join('')}</ul>
+</li>`,
+      )
+      .join('');
+  }
+
   function renderOpen() {
     const g = openItems();
     $('bot-n-open').textContent = g.all.length;
@@ -400,19 +447,7 @@
     $('bot-n-picked').textContent = g.picked.length;
     const all = g[openFilter];
     // Filtro por casa: contagem de cada casa dentro do filtro atual (Boas/Escolhidas/Todas).
-    const order = state.sites.map((x) => x.id);
-    const rank = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
-    const counts = new Map();
-    for (const o of all) counts.set(o.site, (counts.get(o.site) ?? 0) + 1);
-    if (openSite && !counts.has(openSite)) counts.set(openSite, 0);
-    const chip = (id, label, n) => `<button type="button" class="reason" data-site="${esc(id)}" aria-pressed="${(openSite ?? '') === id}">${label} <span class="n">${n}</span></button>`;
-    $('bot-open-sites').innerHTML = all.length || openSite
-      ? chip('', 'Todas as casas', all.length) +
-        [...counts]
-          .sort((x, y) => rank(x[0]) - rank(y[0]))
-          .map(([id, n]) => chip(id, `${icon(id, 16)} ${esc(siteName(id))}`, n))
-          .join('')
-      : '';
+    $('bot-open-sites').innerHTML = siteChips(all, openSite);
     const items = openSite ? all.filter((o) => o.site === openSite) : all;
     const hasAcc = (site) => state.accounts.some((a) => a.site === site && a.enabled);
     const card = (o) => {
@@ -431,19 +466,8 @@
   <div class="bet-foot">${o.startTime ? `<span>jogo ${when(o.startTime)}</span>` : ''}<span class="bet-act">${btn}</span></div>
 </li>`;
     };
-    // Uma seção por casa, na ordem da lista de sites (casas fora da lista no fim).
-    const bySite = new Map();
-    for (const o of items.slice(0, 200)) bySite.set(o.site, [...(bySite.get(o.site) ?? []), o]);
     $('bot-open').innerHTML = items.length
-      ? [...bySite]
-          .sort((x, y) => rank(x[0]) - rank(y[0]))
-          .map(
-            ([site, list]) => `<li class="bet-house" aria-label="${esc(siteName(site))}">
-  <h4>${icon(site, 20)}<span>${esc(siteName(site))}</span><span class="n">${list.length}</span></h4>
-  <ul class="bets">${list.map(card).join('')}</ul>
-</li>`,
-          )
-          .join('')
+      ? bySiteHtml(items.slice(0, 200), card)
       : openSite
         ? `<li class="bot-empty">Nada na ${esc(siteName(openSite))} neste filtro agora.</li>`
         : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma aumentada aberta com análise boa agora.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
@@ -626,6 +650,12 @@
       if (e.target.open) openCfg.add(id);
       else openCfg.delete(id);
     }, true);
+    $('bot-bet-sites').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-site]');
+      if (!b) return;
+      betSite = b.dataset.site || null;
+      renderBets();
+    });
     $('bot-show-closed').addEventListener('change', (e) => {
       showClosed = e.target.checked;
       renderBets();

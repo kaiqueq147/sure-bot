@@ -291,3 +291,4 @@
 .bot-tab .bot-issues li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .bot-tab .bot-issues li .book-ico { margin-top: 2px; flex: none; }
 .bot-tab .bot-issues small { display: block; color: var(--b-muted); font-size: 12px; overflow-wrap: anywhere; }
+.bot-tab .bet-house h4 .house-sum { margin-left: auto; font: 600 13px/1 system-ui, sans-serif; color: var(--b-green); font-variant-numeric: tabular-nums; }
