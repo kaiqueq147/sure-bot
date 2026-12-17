@@ -8,6 +8,10 @@
  * Chave de "já avisado": casa + jogo + seleção + odd (o id interno muda quando o site reinicia).
  * Na primeira vez, sem memória salva, só registra o que já existe, sem avisar.
  *
+ * Quando o site diz que a aumentada ainda está sendo analisada (`analyzing`), espera até
+ * `ANALYSIS_WAIT_MS` pela análise do modelo (chance, valor e últimos jogos dos times) e avisa
+ * sem ela se não chegar.
+ *
  * Arquivo único, sem dependências: o `fn()` embute este código no comando de início (Bun).
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -29,6 +33,29 @@ export interface Promo {
   startTime?: number;
   endsAt?: number;
   url: string;
+  /** Análise do modelo do site (null = sem análise) */
+  analysis?: Analysis | null;
+  /** O site ainda vai analisar esta aumentada */
+  analyzing?: boolean;
+}
+
+export interface PastGame {
+  for: number;
+  against: number;
+  home: boolean;
+  at: number;
+  opp?: string;
+}
+
+export interface Analysis {
+  verdict: 'boa' | 'neutra' | 'fraca' | null;
+  p: number | null;
+  pMarket: number | null;
+  pHist: number | null;
+  histGames: number;
+  ev: number | null;
+  notes: string[];
+  form: { home: string; away: string; homeName?: string; awayName?: string; last?: { home: PastGame[]; away: PastGame[] } } | null;
 }
 
 export interface AlertConfig {
@@ -38,6 +65,7 @@ export interface AlertConfig {
 }
 
 const SEEN_TTL_MS = 3 * 24 * 3_600_000;
+export const ANALYSIS_WAIT_MS = 4 * 60_000;
 const COLOR = 0x8fd7ff;
 const cents = (n: number) => Math.round(n * 100);
 const fmtOdd = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
@@ -46,6 +74,34 @@ const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 /** Mesmo sinal = mesma casa, jogo, seleção e odd. */
 export const promoKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.selection), cents(p.odds)].join('|');
 export const matches = (p: Promo, cfg: Pick<AlertConfig, 'promoOdds'>) => cfg.promoOdds.some((t) => cents(t) === cents(p.odds));
+
+const VERDICT = { boa: '✅ Boa', neutra: '➖ Neutra', fraca: '❌ Fraca' } as const;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+const day = (at: number) => new Date(at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' });
+
+/** Campos da análise: veredito, chance e valor, e os últimos jogos de cada time. */
+export function analysisFields(a: Analysis | null | undefined) {
+  if (!a || !a.verdict) return [];
+  const lines = [
+    `**${VERDICT[a.verdict]}** · bateu **${a.pHist != null ? pct(a.pHist) : '—'}** em ${a.histGames} jogos`,
+    ...a.notes.map((n) => `• ${n}`),
+  ].filter(Boolean);
+  const out = [{ name: 'Análise do modelo', value: lines.join('\n').slice(0, 1024), inline: false }];
+  const team = (name: string | undefined, form: string, games: PastGame[] | undefined) => {
+    if (!games?.length) return;
+    const rows = games.map((g) => {
+      const res = g.for > g.against ? 'V' : g.for < g.against ? 'D' : 'E';
+      return `\`${res}\` ${g.for}-${g.against} ${g.home ? 'vs' : '@'} ${g.opp ?? '?'} · ${day(g.at)}`;
+    });
+    out.push({ name: `${name ?? 'Time'} · ${form}`.slice(0, 256), value: rows.join('\n').slice(0, 1024), inline: true });
+  };
+  const f = a.form;
+  if (f) {
+    team(f.homeName, f.home, f.last?.home);
+    team(f.awayName, f.away, f.last?.away);
+  }
+  return out;
+}
 
 export function promoMessage(p: Promo, cfg: AlertConfig) {
   const name = p.bookName || p.book;
@@ -68,7 +124,7 @@ export function promoMessage(p: Promo, cfg: AlertConfig) {
         title: p.eventName.slice(0, 256),
         url: p.url,
         description: [`**${p.selection}**`, p.market, p.league, `\n[Abrir na ${name}](${p.url})`].filter(Boolean).join('\n').slice(0, 4000),
-        fields,
+        fields: [...fields, ...analysisFields(p.analysis)],
         color: COLOR,
         footer: { text: 'Hero Sures · Promoções' },
         timestamp: new Date().toISOString(),
@@ -98,13 +154,22 @@ export class Seen {
   }
 }
 
-/** Promoções novas que batem com o alvo (e as marca como vistas). */
-export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOdds'>, now = Date.now()): Promo[] {
+/**
+ * Promoções novas que batem com o alvo (e as marca como vistas). As que o site ainda está
+ * analisando ficam em `waiting` até a análise chegar ou passar `ANALYSIS_WAIT_MS`.
+ */
+export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOdds'>, now = Date.now(), waiting = new Map<string, number>(), waitMs = ANALYSIS_WAIT_MS): Promo[] {
   const out: Promo[] = [];
   for (const p of list) {
     if (!matches(p, cfg)) continue;
     const key = promoKey(p);
     if (seen.map.has(key)) continue;
+    if (p.analyzing && !p.analysis) {
+      const since = waiting.get(key) ?? now;
+      waiting.set(key, since);
+      if (now - since < waitMs) continue;
+    }
+    waiting.delete(key);
     seen.map.set(key, now);
     out.push(p);
   }
@@ -143,6 +208,7 @@ async function main(): Promise<void> {
   let silent = !seen.existed;
   log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
   let failing = false;
+  const waiting = new Map<string, number>();
   for (;;) {
     try {
       const r = await fetch(`${sureUrl}/internal/promos`, { headers: { 'x-internal-token': token }, signal: AbortSignal.timeout(15_000) });
@@ -150,7 +216,9 @@ async function main(): Promise<void> {
       const { promos } = (await r.json()) as { promos: Promo[] };
       if (failing) log('site voltou');
       failing = false;
-      const news = fresh(promos, seen, cfg);
+      // Primeira vez: registra tudo, sem esperar análise.
+      const news = fresh(promos, seen, cfg, Date.now(), waiting, silent ? 0 : ANALYSIS_WAIT_MS);
+      for (const [k, at] of waiting) if (Date.now() - at > 3_600_000) waiting.delete(k);
       if (news.length || silent) seen.save();
       if (silent) {
         log(`registrou ${news.length} promoções que já existiam, sem avisar`);

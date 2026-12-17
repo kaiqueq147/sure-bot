@@ -39,7 +39,7 @@
         </label>
         <button type="button" class="btn" id="bot-save-odds">Salvar</button>
       </div>
-      <p class="hint">Só pega aumentadas com odd igual ou acima desse valor, no máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
+      <p class="hint">Só pega aumentadas com exatamente essa odd, no máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
       <div class="mode">
         <span class="mode-label" id="bot-mode-label">Como o bot escolhe</span>
         <div class="seg" role="radiogroup" aria-labelledby="bot-mode-label">
@@ -84,7 +84,7 @@
         </div>
       </div>
       <ul class="bets" id="bot-open"></ul>
-      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Chance = probabilidade estimada pelo modelo; valor = quanto a odd aumentada paga acima do justo.</p>
+      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Boa = a aposta bateu em 70% ou mais dos jogos recentes dos times; neutra, de 55% a 70%; fraca, abaixo de 55%. Sem histórico (jogador, parcial, handicap) não tem nota.</p>
     </section>
     <section class="box" id="bot-bets-box">
       <div class="box-head">
@@ -325,8 +325,7 @@
     const form = a.form && (a.form.home || a.form.away) ? `<span class="an-form" title="Últimos 5 jogos, mais recente à esquerda">forma ${esc(a.form.home || '—')} x ${esc(a.form.away || '—')}</span>` : '';
     return `<div class="an ${esc(a.verdict ?? '')}">
   <span class="tag v-${esc(a.verdict ?? 'none')}">${VERDICT[a.verdict] ?? 'Sem análise'}</span>
-  <span>chance ${pct(a.p)}</span>
-  <span>valor ${a.ev == null ? '—' : `${a.ev >= 0 ? '+' : ''}${pct(a.ev, 1)}`}</span>
+  <span>${a.pHist == null ? 'sem histórico' : `bateu ${pct(a.pHist)} em ${a.histGames} jogos`}</span>
   ${form}
 </div>${a.notes?.length ? `<p class="an-notes">${a.notes.slice(0, 3).map(esc).join(' · ')}</p>` : ''}`;
   }

@@ -87,9 +87,11 @@ test('histórico conta quantas vezes a aposta bateu e mistura com o mercado', ()
 
   const e = evaluate(2.3, 0.45, { p: 0.55, n: 20, notes: [] });
   assert.ok(Math.abs(e.p! - (0.6 * 0.45 + 0.4 * 0.55)) < 1e-9);
-  assert.equal(e.verdict, 'boa');
-  assert.equal(evaluate(1.8, 0.5, null).verdict, 'fraca');
-  assert.equal(evaluate(2, 0.5, null).verdict, 'neutra');
+  // O veredito vem só do histórico, não do valor.
+  assert.equal(e.verdict, 'neutra', 'bateu 55%');
+  assert.equal(evaluate(1.2, 0.5, { p: 0.7, n: 10, notes: [] }).verdict, 'boa', 'valor negativo, mas bateu 70%');
+  assert.equal(evaluate(3, 0.5, { p: 0.5, n: 10, notes: [] }).verdict, 'fraca', 'valor alto, mas bateu 50%');
+  assert.equal(evaluate(2, 0.5, null).verdict, null, 'sem histórico, sem nota');
 });
 
 test('tabela da liga: jogos do time antes do jogo e números da temporada', () => {

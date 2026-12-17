@@ -79,6 +79,11 @@ async function pixQr(pix: string): Promise<string | undefined> {
   }
 }
 
+/** O que o alerta do Discord mostra da análise (sem os campos internos). */
+export function alertView(m: ModelRow) {
+  return { verdict: m.verdict, p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, notes: m.notes.slice(0, 3), form: m.form };
+}
+
 const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.selection.includes(' + ');
 
 /**
@@ -128,7 +133,8 @@ export class BoostBot {
           const m = this.store.model(l.id);
           return !m || now - m.at > MODEL_TTL || Math.abs(m.odds - l.odds) > 1e-9;
         })
-        .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
+        // As nunca analisadas primeiro (o alerta do Discord espera por elas), depois as mais próximas.
+        .sort((a, b) => Number(!!this.store.model(a.id)) - Number(!!this.store.model(b.id)) || (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
         .slice(0, max);
       let changed = false;
       for (const l of open) {
@@ -186,6 +192,17 @@ export class BoostBot {
   }
 
   /** Aumentadas apostáveis agora num site (pré-jogo, com prazo no futuro). */
+  /**
+   * Análise para o alerta do Discord: a salva (com a odd de agora), 'pending' se o modelo ainda vai
+   * analisar esta aumentada, ou null se não há como (casa fora do bot, criar aposta, jogo começado).
+   */
+  alertAnalysis(l: PromoListing, now = Date.now()): ModelRow | 'pending' | null {
+    if (!this.analyzer || !this.site(l.book) || isBuilder(l) || !listingTarget(l)) return null;
+    const m = this.store.model(l.id);
+    if (m && Math.abs(m.odds - l.odds) < 1e-9) return m;
+    return this.boostsOf(l.book, now).some((b) => b.id === l.id) ? 'pending' : (m ?? null);
+  }
+
   private boostsOf(site: string, now = Date.now()): PromoListing[] {
     return this.listings().filter(
       (l) => l.book === site && (l.kind === 'boost' || l.kind === 'special') && (!l.endsAt || l.endsAt > now) && (!l.startTime || l.startTime > now),

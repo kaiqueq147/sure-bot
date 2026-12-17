@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
-import type { Pick, Verdict } from './boostModel.js';
+import type { Form, Pick, Verdict } from './boostModel.js';
 
 /**
  * Senhas das casas cifradas com AES-256-GCM (`v1.iv.tag.dados`, base64url). A chave vem de
@@ -81,7 +81,7 @@ export interface ModelRow {
   ev: number | null;
   verdict: Verdict | null;
   notes: string[];
-  form: { home: string; away: string } | null;
+  form: Form | null;
   lrId: number | null;
   startTime: number | null;
   at: number;
@@ -147,7 +147,7 @@ const toModel = (r: ModelDbRow): ModelRow => ({
   ev: r.ev,
   verdict: (r.verdict as Verdict | null) ?? null,
   notes: parseJson<string[]>(r.notes) ?? [],
-  form: parseJson<{ home: string; away: string }>(r.form),
+  form: parseJson<Form>(r.form),
   lrId: r.lr_id,
   startTime: r.start_time,
   at: r.at,

@@ -43,7 +43,7 @@ import { ThunderpickSource } from './sources/thunderpick.js';
 import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
 import { BOOK_NAMES, bookName } from './core/books.js';
 import { BillingService } from './billing/BillingService.js';
-import { BoostBot } from './bot/BoostBot.js';
+import { alertView, BoostBot } from './bot/BoostBot.js';
 import { BoostAnalyzer } from './bot/boostModel.js';
 import { BotStore } from './bot/BotStore.js';
 import type { BotSite } from './bot/altenarBet.js';
@@ -643,7 +643,14 @@ const server = startServer({
   // Promoções para o alerta do Discord, que roda em outro serviço do Railway (.railway/discord-alerts.ts).
   internal: {
     token: config.internalToken,
-    routes: { promos: () => ({ promos: promos().map((p) => ({ ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId) })) }) },
+    routes: {
+      promos: () => ({
+        promos: promos().map((p) => {
+          const a = bot?.alertAnalysis(p);
+          return { ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId), analysis: a === 'pending' || !a ? null : alertView(a), analyzing: a === 'pending' };
+        }),
+      }),
+    },
   },
   publicDir: path.join(rootDir, 'public'),
   // Cada painel recebe só o que mostra: sem perda/casa fixa ligadas, as milhares de operações com

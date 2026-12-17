@@ -14,7 +14,8 @@ const log = createLogger('modelo');
  *    a tabela da liga traz os jogos recentes de cada time com placar, e os "fun facts" trazem
  *    vitórias e médias dos últimos 20 jogos. Conta quantas vezes a aposta teria batido.
  *  - Probabilidade final = mistura dos dois (o histórico pesa até 40%, conforme o número de jogos).
- *  - Valor esperado = p × odd aumentada − 1.
+ *  - Valor esperado = p × odd aumentada − 1 (informativo).
+ *  - Veredito pelo histórico: boa com 70%+ de acerto, neutra de 55% a 70%, fraca abaixo de 55%.
  *
  * O histórico só existe para vencedor, total do jogo e ambas marcam; o resto usa só o mercado.
  */
@@ -32,6 +33,17 @@ export interface PastGame {
   against: number;
   home: boolean;
   at: number;
+  /** Adversário */
+  opp?: string;
+}
+
+/** Forma recente salva com a análise: V/E/D dos últimos 5 e os jogos (para o alerta). */
+export interface Form {
+  home: string;
+  away: string;
+  homeName?: string;
+  awayName?: string;
+  last?: { home: PastGame[]; away: PastGame[] };
 }
 
 export interface HistoryStats {
@@ -57,8 +69,8 @@ export interface BoostAnalysis {
   ev: number | null;
   verdict: Verdict | null;
   notes: string[];
-  /** Forma recente: V/E/D dos últimos 5 de cada time */
-  form?: { home: string; away: string };
+  /** Forma recente: V/E/D dos últimos 5 de cada time e os jogos */
+  form?: Form;
   lrId: number | null;
   sport: string | null;
   at: number;
@@ -68,8 +80,9 @@ export interface BoostAnalysis {
 const SINGLE_MARGIN = 1.08;
 /** Peso máximo do histórico na mistura */
 const MAX_HIST_WEIGHT = 0.4;
-const EV_GOOD = 0.03;
-const EV_BAD = -0.03;
+/** Veredito pelo histórico: boa se a aposta bateu em 70% ou mais dos jogos, fraca abaixo de 55%. */
+export const HIT_GOOD = 0.7;
+export const HIT_BAD = 0.55;
 
 const norm = (s: string) =>
   s
@@ -213,7 +226,7 @@ export function teamGames(table: LrTable, team: string, before = Infinity): Past
         const at = Date.parse(m.start_date ?? '');
         if (!sc || !Number.isFinite(at) || at >= before) continue;
         const home = norm(m.home_team ?? '') === key;
-        games.set(`${at}|${m.home_team}|${m.away_team}`, { for: home ? sc[0] : sc[1], against: home ? sc[1] : sc[0], home, at });
+        games.set(`${at}|${m.home_team}|${m.away_team}`, { for: home ? sc[0] : sc[1], against: home ? sc[1] : sc[0], home, at, opp: (home ? m.away_team : m.home_team) ?? undefined });
       }
     }
   return [...games.values()].sort((a, b) => b.at - a.at).slice(0, 20);
@@ -371,7 +384,10 @@ export const formOf = (games: PastGame[], n = 5) =>
     .map((g) => (g.for > g.against ? 'V' : g.for < g.against ? 'D' : 'E'))
     .join('');
 
-/** Mistura mercado + histórico e dá o veredito. */
+/**
+ * Mistura mercado + histórico (chance e valor, só informativos) e dá o veredito pelo histórico:
+ * quantas vezes a aposta bateu nos jogos recentes. Sem histórico (props etc.), sem veredito.
+ */
 export function evaluate(odds: number, pMarket: number | null, hist: HistoryStats | null): { p: number | null; ev: number | null; verdict: Verdict | null } {
   if (pMarket === null && !hist) return { p: null, ev: null, verdict: null };
   let p: number;
@@ -382,7 +398,8 @@ export function evaluate(odds: number, pMarket: number | null, hist: HistoryStat
     p = (1 - w) * pMarket + w * hist.p;
   }
   const ev = p * odds - 1;
-  return { p, ev, verdict: ev >= EV_GOOD ? 'boa' : ev <= EV_BAD ? 'fraca' : 'neutra' };
+  const verdict: Verdict | null = !hist ? null : hist.p >= HIT_GOOD ? 'boa' : hist.p < HIT_BAD ? 'fraca' : 'neutra';
+  return { p, ev, verdict };
 }
 
 /** A aposta bateu? (placar do tempo normal). `null` = não dá para dizer. */
@@ -519,7 +536,8 @@ export class BoostAnalyzer {
           const hg = table ? teamGames(table, home.name, before) : [];
           const ag = table ? teamGames(table, away.name, before) : [];
           const fun = parseFunfacts(m.funfacts, [home.name, away.name]);
-          if (hg.length || ag.length) out.form = { home: formOf(hg), away: formOf(ag) };
+          if (hg.length || ag.length)
+            out.form = { home: formOf(hg), away: formOf(ag), homeName: home.name, awayName: away.name, last: { home: hg.slice(0, 5), away: ag.slice(0, 5) } };
           const season = (n: string) => (table ? teamSeason(table, n) : undefined);
           if (out.pick)
             hist = historyProbability(
