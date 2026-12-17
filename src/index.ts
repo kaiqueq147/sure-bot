@@ -45,6 +45,7 @@ import { BOOK_NAMES, bookName } from './core/books.js';
 import { BillingService } from './billing/BillingService.js';
 import { alertView, BoostBot } from './bot/BoostBot.js';
 import { BoostAnalyzer } from './bot/boostModel.js';
+import { Sofascore } from './sources/sofascore.js';
 import { BotStore } from './bot/BotStore.js';
 import type { BotSite } from './bot/altenarBet.js';
 
@@ -620,10 +621,17 @@ if (config.bot.enabled) {
       () => new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.proxyUrl, minGapMs: config.bot.gapMs }, 'bot'),
       config.bot,
       config.bot.modelIntervalMs > 0
-        ? new BoostAnalyzer(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 300 }, 'modelo'), (book) => {
-            const s = botSites.find((x) => x.book === book);
-            return s && { base: s.widgetBase, integration: s.integration, siteUrl: s.siteUrl };
-          })
+        ? new BoostAnalyzer(
+            new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 300 }, 'modelo'),
+            (book) => {
+              const s = botSites.find((x) => x.book === book);
+              return s && { base: s.widgetBase, integration: s.integration, siteUrl: s.siteUrl };
+            },
+            // O token do Sofascore fica preso à sessão: um cliente só para ele.
+            config.bot.captchaKey
+              ? new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 400 }, 'sofascore'), config.bot.captchaKey)
+              : undefined,
+          )
         : undefined,
     );
     bot.start();

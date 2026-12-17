@@ -47,6 +47,17 @@ export interface PastGame {
   opp?: string;
 }
 
+export interface PlayerHistory {
+  name: string;
+  label: string;
+  line: number;
+  over: boolean;
+  hits: number;
+  n: number;
+  avg: number;
+  games: Array<{ at: number; opp: string; home: boolean; value: number }>;
+}
+
 export interface Analysis {
   verdict: 'boa' | 'neutra' | 'fraca' | null;
   p: number | null;
@@ -55,7 +66,7 @@ export interface Analysis {
   histGames: number;
   ev: number | null;
   notes: string[];
-  form: { home: string; away: string; homeName?: string; awayName?: string; last?: { home: PastGame[]; away: PastGame[] } } | null;
+  form: { home: string; away: string; homeName?: string; awayName?: string; last?: { home: PastGame[]; away: PastGame[] }; player?: PlayerHistory } | null;
 }
 
 export interface AlertConfig {
@@ -101,7 +112,18 @@ export function analysisFields(a: Analysis | null | undefined) {
     out.push({ name: `${name ?? 'Time'} · ${form}`.slice(0, 256), value: rows.join('\n').slice(0, 1024), inline: true });
   };
   const f = a.form;
-  if (f) {
+  const pl = f?.player;
+  if (pl?.games.length) {
+    // Aposta de jogador: o jogo a jogo dele na estatística da aposta, no lugar dos times.
+    const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+    const hit = (v: number) => (pl.over ? v > pl.line : v < pl.line);
+    const rows = pl.games.map((g) => `${hit(g.value) ? '✅' : '❌'} **${num(g.value)}** ${g.home ? 'vs' : '@'} ${g.opp} · ${day(g.at)}`);
+    out.push({
+      name: `${pl.name} · ${pl.label} (${pl.over ? 'mais' : 'menos'} de ${num(pl.line)})`.slice(0, 256),
+      value: [`Bateu **${pl.hits} de ${pl.n}** · média ${num(pl.avg)}`, ...rows].join('\n').slice(0, 1024),
+      inline: false,
+    });
+  } else if (f) {
     team(f.homeName, f.home, f.last?.home);
     team(f.awayName, f.away, f.last?.away);
   }

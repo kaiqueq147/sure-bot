@@ -2,6 +2,25 @@ import { createLogger } from '../core/logger.js';
 import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
+import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
+import {
+  ESPN_COMMON,
+  ESPN_SEARCH,
+  gamelogValues,
+  parsePlayerPick,
+  pickAthlete,
+  pickSofaPlayer,
+  playerHistory,
+  sofaNeedsDetail,
+  sofaPlayed,
+  sofaValue,
+  STAT_LABEL,
+  type EspnGamelog,
+  type EspnSearch,
+  type PlayerGame,
+  type PlayerHistory,
+  type PlayerPick,
+} from './playerStats.js';
 
 const log = createLogger('modelo');
 
@@ -17,7 +36,8 @@ const log = createLogger('modelo');
  *  - Valor esperado = p × odd aumentada − 1 (informativo).
  *  - Veredito pelo histórico: boa com 70%+ de acerto, neutra de 55% a 70%, fraca abaixo de 55%.
  *
- * O histórico só existe para vencedor, total do jogo e ambas marcam; o resto usa só o mercado.
+ * O histórico existe para vencedor, total do jogo e ambas marcam (times) e para props de jogador
+ * da NBA e do futebol (ESPN: pontos, rebotes, assistências, cestas de 3, gols, chutes...).
  */
 
 export type Pick =
@@ -44,6 +64,8 @@ export interface Form {
   homeName?: string;
   awayName?: string;
   last?: { home: PastGame[]; away: PastGame[] };
+  /** Aposta de jogador: o histórico dele na estatística da aposta (ESPN) */
+  player?: PlayerHistory;
 }
 
 export interface HistoryStats {
@@ -384,6 +406,45 @@ export const formOf = (games: PastGame[], n = 5) =>
     .map((g) => (g.for > g.against ? 'V' : g.for < g.against ? 'D' : 'E'))
     .join('');
 
+/** Nome do esporte da casa -> slug do Sofascore */
+export function sofaSport(name: string | null | undefined): string | null {
+  const n = norm(name ?? '');
+  if (/futebol|soccer|football/.test(n) && !/americano/.test(n)) return 'football';
+  if (/basquete|basketball/.test(n)) return 'basketball';
+  if (/tenis|tennis/.test(n) && !/mesa/.test(n)) return 'tennis';
+  if (/hoquei|hockey/.test(n)) return 'ice-hockey';
+  if (/volei|volleyball/.test(n)) return 'volleyball';
+  if (/handebol|handball/.test(n)) return 'handball';
+  if (/americano|american football/.test(n)) return 'american-football';
+  if (/beisebol|baseball/.test(n)) return 'baseball';
+  if (/mma|ufc/.test(n)) return 'mma';
+  if (/esports?|e sports/.test(n)) return 'esports';
+  return null;
+}
+
+/** Jogo de cada eSport nos torneios do Sofascore */
+const ESPORT_RE: Record<string, RegExp> = {
+  cs2: /counter|cs2|cs:?go|\bcs\b|major|blast|esl pro|iem/i,
+  dota2: /dota/i,
+  lol: /league of legends|\blol\b|lck|lec|lpl|lta|worlds|msi/i,
+  valorant: /valorant|vct/i,
+};
+
+/** "A vs. B", "A x B", "A - B" -> [A, B] */
+export function splitTeams(eventName: string): [string, string] | null {
+  const parts = eventName.split(/\s+(?:vs\.?|x|v|-|–|@)\s+/i).map((s) => s.trim()).filter(Boolean);
+  return parts.length === 2 ? [parts[0]!, parts[1]!] : null;
+}
+
+/** Jogo do Sofascore visto pelo time `team` (placar: gols, pontos, sets ou mapas). */
+export function sofaGame(e: SofaEvent, team: string): PastGame | null {
+  const hs = e.homeScore?.current ?? e.homeScore?.display;
+  const as = e.awayScore?.current ?? e.awayScore?.display;
+  if (hs == null || as == null) return null;
+  const home = norm(e.homeTeam.name) === norm(team) || norm(e.awayTeam.name) !== norm(team);
+  return { for: home ? hs : as, against: home ? as : hs, home, at: e.startTimestamp * 1000, opp: (home ? e.awayTeam : e.homeTeam).name };
+}
+
 /**
  * Mistura mercado + histórico (chance e valor, só informativos) e dá o veredito pelo histórico:
  * quantas vezes a aposta bateu nos jogos recentes. Sem histórico (props etc.), sem veredito.
@@ -444,7 +505,67 @@ export class BoostAnalyzer {
   constructor(
     private readonly http: HttpClient,
     private readonly widgetBase: (book: string) => { base: string; integration: string; siteUrl: string } | undefined,
+    /** Sofascore (com a chave do 2captcha): jogadores e times de todos os esportes e eSports */
+    private readonly sofa?: Sofascore,
   ) {}
+
+  /** Jogador pelo Sofascore: jogos em que entrou em quadra/campo, com a estatística da aposta. */
+  private async sofaPlayer(pick: PlayerPick): Promise<PlayerHistory | null> {
+    const sofa = this.sofa!;
+    const who = pickSofaPlayer(await sofa.search(pick.player), pick);
+    if (!who) return null;
+    const ev = await sofa.playerEvents(who.id);
+    const events = (ev?.events ?? [])
+      .filter((e) => e.status?.type === 'finished' && sofaPlayed(ev?.statisticsMap?.[String(e.id)]))
+      .sort((a, b) => b.startTimestamp - a.startTimestamp)
+      .slice(0, 20);
+    const games: PlayerGame[] = [];
+    for (const e of events) {
+      const st = sofaNeedsDetail(pick) ? await sofa.playerEventStats(e.id, who.id) : ev?.statisticsMap?.[String(e.id)];
+      if (!st) continue;
+      const teamId = ev?.playedForTeamMap?.[String(e.id)];
+      const home = teamId ? e.homeTeam.id === teamId : true;
+      const opp = home ? e.awayTeam : e.homeTeam;
+      games.push({ at: e.startTimestamp * 1000, home, opp: opp.nameCode ?? opp.name, value: sofaValue(st, pick.stat) });
+    }
+    return playerHistory(who.name, pick, games);
+  }
+
+  /** Time (ou tenista) no Sofascore pelo nome, no esporte certo; nos eSports, no jogo certo. */
+  private async sofaTeam(name: string, sport: string, game?: string | null): Promise<{ name: string; events: SofaEvent[] } | null> {
+    const sofa = this.sofa!;
+    const want = norm(name);
+    const hits = (await sofa.search(name)).filter((h) => h.type === 'team' && h.entity.sport?.slug === sport);
+    const exact = hits.filter((h) => norm(h.entity.name) === want);
+    const near = hits.filter((h) => norm(h.entity.name) !== want && (norm(h.entity.name).includes(want) || want.includes(norm(h.entity.name))));
+    for (const h of [...exact, ...near].slice(0, 4)) {
+      const events = await sofa.teamEvents(h.entity.id);
+      if (!events.length) continue;
+      // Mesmo nome em vários jogos (NAVI de CS, Dota e LoL): confere o jogo pelos torneios.
+      const re = sport === 'esports' && game ? ESPORT_RE[game] : undefined;
+      if (re && !events.slice(0, 5).some((e) => re.test(`${e.tournament?.category?.name ?? ''} ${e.tournament?.name ?? ''} ${e.slug ?? ''}`))) continue;
+      return { name: h.entity.name, events };
+    }
+    return null;
+  }
+
+  /** Últimos jogos dos dois times pelo Sofascore (quando a fonte da Altenar não tem o jogo). */
+  private async sofaSides(eventName: string, sportName: string | null, game?: string | null): Promise<[Side, Side] | null> {
+    const sport = game ? 'esports' : sofaSport(sportName);
+    const teams = splitTeams(eventName);
+    if (!sport || !teams) return null;
+    const h = await this.sofaTeam(teams[0], sport, game);
+    const a = h ? await this.sofaTeam(teams[1], sport, game) : null;
+    if (!h || !a) return null;
+    const side = (t: { name: string; events: SofaEvent[] }): Side => ({
+      name: t.name,
+      games: t.events
+        .slice(0, 20)
+        .map((e) => sofaGame(e, t.name))
+        .filter((g): g is PastGame => !!g),
+    });
+    return [side(h), side(a)];
+  }
 
   private async json<T>(key: string, ttl: number, url: string, headers?: Record<string, string>): Promise<T | null> {
     const hit = this.cache.get(key);
@@ -477,6 +598,35 @@ export class BoostAnalyzer {
   async lrId(eventId: number): Promise<number | null> {
     const ids = await this.json<number[]>(`lr:${eventId}`, 12 * 3_600_000, `${LR_BASE}my-matches-source?id=${eventId}&source=Altenar`);
     return Array.isArray(ids) && typeof ids[0] === 'number' ? ids[0] : null;
+  }
+
+  /** Histórico do jogador na estatística da aposta (Sofascore; sem ele, ESPN). */
+  async player(pick: PlayerPick): Promise<PlayerHistory | null> {
+    if (this.sofa) {
+      const h = await this.sofaPlayer(pick).catch((err) => {
+        log.debug(`sofascore: ${pick.player} falhou`, err);
+        return null;
+      });
+      if (h && h.n) return h;
+    }
+    const q = new URLSearchParams({ query: pick.player, limit: '8', type: 'player' });
+    const search = await this.json<EspnSearch>(`ps:${pick.sport}:${pick.player}`, 24 * 3_600_000, `${ESPN_SEARCH}?${q}`);
+    const who = search ? pickAthlete(search, pick) : null;
+    if (!who) return null;
+    const sport = pick.sport === 'basketball' ? 'basketball' : 'soccer';
+    const url = `${ESPN_COMMON}/${sport}/${who.league}/athletes/${who.id}/gamelog`;
+    const gl = await this.json<EspnGamelog>(`pg:${who.id}`, 3 * 3_600_000, url);
+    if (!gl) return null;
+    let games = gamelogValues(gl, pick.stat);
+    // Começo de temporada: completa com a anterior.
+    if (games.length < 10) {
+      const season = Number(gl.filters?.find((f) => f.name === 'season')?.value);
+      if (season > 2000) {
+        const prev = await this.json<EspnGamelog>(`pg:${who.id}:${season - 1}`, 24 * 3_600_000, `${url}?season=${season - 1}`);
+        if (prev) games = [...games, ...gamelogValues(prev, pick.stat)];
+      }
+    }
+    return playerHistory(who.name, pick, games);
   }
 
   async match(lrId: number, ttl = 30 * 60_000): Promise<LrMatch | null> {
@@ -550,12 +700,44 @@ export class BoostAnalyzer {
     } catch (err) {
       log.debug(`histórico de ${l.eventName} falhou`, err);
     }
+    // Jogo fora da fonte da Altenar (copas, tênis, eSports): times pelo Sofascore.
+    if (!hist && out.pick && this.sofa) {
+      const sides = await this.sofaSides(l.eventName, l.sport ?? null, l.game ?? null).catch((err) => {
+        log.debug(`sofascore: times de ${l.eventName} falharam`, err);
+        return null;
+      });
+      if (sides) {
+        const [hs, as] = sides;
+        hist = historyProbability(out.pick, hs, as);
+        if (hs.games.length || as.games.length)
+          out.form = { home: formOf(hs.games), away: formOf(as.games), homeName: hs.name, awayName: as.name, last: { home: hs.games.slice(0, 5), away: as.games.slice(0, 5) } };
+      }
+    }
+    // Prop de jogador: quantas vezes ele passou da linha nos últimos jogos.
+    if (!hist) {
+      const pp = parsePlayerPick(l.market, l.selection, l.sport ?? l.game);
+      if (pp) {
+        const ph = await this.player(pp).catch((err) => {
+          log.debug(`histórico de ${pp.player} falhou`, err);
+          return null;
+        });
+        if (ph && ph.n >= MIN_GAMES) {
+          const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+          hist = {
+            p: ph.hits / ph.n,
+            n: ph.n,
+            notes: [`${ph.name}: ${ph.over ? 'mais' : 'menos'} de ${fmt(ph.line)} ${STAT_LABEL[ph.stat]} em ${ph.hits} dos últimos ${ph.n} jogos (média ${fmt(ph.avg)})`],
+          };
+          out.form = { ...(out.form ?? { home: '', away: '' }), player: ph };
+        } else if (pp) out.notes.push(ph ? `${ph.name}: só ${ph.n} jogos no histórico` : `${pp.player}: sem histórico na ESPN`);
+      }
+    }
     if (hist) {
       out.pHist = hist.p;
       out.histGames = hist.n;
       out.notes.unshift(...hist.notes);
     } else if (out.pick) out.notes.push('sem histórico do jogo na fonte de estatísticas');
-    else out.notes.push('mercado sem histórico (jogador, parcial ou handicap): só o mercado');
+    else if (!out.notes.some((n) => /histórico/.test(n))) out.notes.push('mercado sem histórico (jogador, parcial ou handicap): só o mercado');
     Object.assign(out, evaluate(l.odds, out.pMarket, hist));
     return out;
   }

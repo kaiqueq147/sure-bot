@@ -473,6 +473,8 @@ export const config = {
     /** Modelo das aumentadas: intervalo da análise (0 desliga) e proxy próprio (vazio = direto; o GetEventDetails pesa ~1,5 MB) */
     modelIntervalMs: num("BOT_MODEL_INTERVAL_MS", 2 * 60_000),
     modelProxyUrl: env("BOT_MODEL_PROXY_URL"),
+    /** Chave do 2captcha: liga o Sofascore (estatísticas de jogadores e times de todos os esportes e eSports) */
+    captchaKey: env("TWOCAPTCHA_API_KEY"),
     /** API da plataforma (evoxgames) de cada site; a Velvet Spin tem a própria */
     siteApi: env("BOT_SITE_API", "https://api.koraigaming.com"),
     velvetspinApi: env("BOT_VELVETSPIN_API", "https://api.velvetspin.live"),
