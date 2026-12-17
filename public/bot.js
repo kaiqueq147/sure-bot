@@ -32,6 +32,7 @@
     </section>
     <section class="box bot-settings">
       <div class="bot-summary" id="bot-summary"></div>
+      <div class="bot-issues" id="bot-issues" role="status" hidden></div>
       <span class="targets-label" id="bot-targets-label">Odds aumentadas alvo</span>
       <ul class="targets" id="bot-targets" aria-labelledby="bot-targets-label"></ul>
       <form class="row" id="bot-target-form">
@@ -151,6 +152,32 @@
   const siteUrl = (id) => state?.sites.find((s) => s.id === id)?.url ?? '#';
   const icon = (site, size = 20) => `<img class="book-ico" src="/icons/books/${esc(site)}.png" width="${size}" height="${size}" alt="" loading="lazy" />`;
 
+  /**
+   * Por que o bot não está apostando: contas com erro ou pausadas e as tentativas que falharam desde a
+   * última aposta feita (últimas 24 h), agrupadas por motivo, a mais recente primeiro.
+   */
+  function botIssues() {
+    const out = [];
+    for (const a of state.accounts) {
+      if (a.status && a.status !== 'ok' && (a.enabled || /pausada/.test(a.status)))
+        out.push({ site: a.site, reason: a.status.replace(/^erro: /, ''), where: `conta ${a.login} na ${siteName(a.site)}`, at: a.statusAt ?? null, n: 1 });
+    }
+    const since = Math.max(Date.now() - 86_400_000, ...state.bets.filter((b) => b.status === 'placed').map((b) => b.at));
+    const groups = new Map();
+    for (const b of state.bets) {
+      if (b.at <= since || !(b.status === 'failed' || (b.status === 'pending' && b.active !== false))) continue;
+      const key = `${b.site}|${reasonKey(b)}`;
+      const g = groups.get(key);
+      if (g) {
+        g.n++;
+        continue;
+      }
+      const acc = state.accounts.find((x) => x.id === b.accountId);
+      groups.set(key, { site: b.site, reason: b.reason || LABEL[b.status], where: `${b.eventName} · ${siteName(b.site)}${acc ? ` (${acc.login})` : ''}`, at: b.at, n: 1 });
+    }
+    return [...out, ...[...groups.values()].sort((x, y) => y.at - x.at)].slice(0, 5);
+  }
+
   function renderSettings() {
     const s = state.settings;
     $('bot-on').checked = s.enabled;
@@ -166,10 +193,20 @@
     const accs = state.accounts;
     const live = accs.filter((a) => a.enabled && a.status === 'ok').length;
     const total = accs.reduce((sum, a) => sum + (a.balance || 0), 0);
+    const issues = botIssues();
+    const stuck = s.enabled && issues.length > 0;
     $('bot-summary').innerHTML = `
-      <div><small>Status</small><strong class="${s.enabled ? 'on' : ''}">${s.enabled ? 'Apostando' : 'Parado'}</strong></div>
+      <div><small>Status</small><strong class="${stuck ? 'warn' : s.enabled ? 'on' : ''}">${s.enabled ? (stuck ? 'Com falhas' : 'Apostando') : 'Parado'}</strong></div>
       <div><small>Contas ativas</small><strong>${live} de ${accs.length}</strong></div>
       <div><small>Saldo somado</small><strong>${brl(total)}</strong></div>`;
+    $('bot-issues').hidden = !issues.length;
+    $('bot-issues').innerHTML = issues.length
+      ? `<strong>Não deu para apostar</strong><ul>${issues
+          .map(
+            (i) => `<li>${icon(i.site, 16)}<span><b>${esc(i.reason)}</b>${i.n > 1 ? ` <span class="n">${i.n}x</span>` : ''}<small>${esc(i.where)}${i.at ? ` · ${when(i.at)}` : ''}</small></span></li>`,
+          )
+          .join('')}</ul>`
+      : '';
     for (const b of document.querySelectorAll('#tab-bot [data-mode]')) b.setAttribute('aria-checked', String(b.dataset.mode === s.mode));
     $('tab-bot').classList.toggle('manual', s.mode === 'manual');
     $('bot-mode-hint').textContent =
