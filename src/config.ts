@@ -468,6 +468,9 @@ export const config = {
     probeStake: num("BOT_PROBE_STAKE", 1000),
     floorOdds: num("BOT_FLOOR_ODDS", 1.01),
     gapMs: num("BOT_GAP_MS", 400),
+    /** Modelo das aumentadas: intervalo da análise (0 desliga) e proxy próprio (vazio = direto; o GetEventDetails pesa ~1,5 MB) */
+    modelIntervalMs: num("BOT_MODEL_INTERVAL_MS", 2 * 60_000),
+    modelProxyUrl: env("BOT_MODEL_PROXY_URL"),
     /** API da plataforma (evoxgames) de cada site; a Velvet Spin tem a própria */
     siteApi: env("BOT_SITE_API", "https://api.koraigaming.com"),
     velvetspinApi: env("BOT_VELVETSPIN_API", "https://api.velvetspin.live"),

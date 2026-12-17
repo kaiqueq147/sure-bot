@@ -214,3 +214,41 @@
   .bot-tab .bot-summary strong { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .bot-tab .acc-more > summary::after { transition: none; } }
+
+/* Modo automático / manual */
+.bot-tab .mode { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--b-line); }
+.bot-tab .mode-label { font-size: 13px; color: var(--b-muted); }
+.bot-tab .seg button[aria-checked="true"] { background: var(--b-fill); color: inherit; font-weight: 600; box-shadow: inset 0 -2px 0 var(--b-blue); }
+.bot-tab #bot-filter-row { margin-top: 8px; }
+.bot-tab #bot-filter-row[hidden] { display: none; }
+
+/* Painel da direita: abertas x apostas */
+.bot-tab .side-switch { display: flex; width: 100%; margin-bottom: 10px; }
+.bot-tab .side-switch button { flex: 1; min-height: 44px; }
+
+/* Aumentada aberta com análise */
+.bot-tab .bet-an { grid-column: 1 / -1; margin-top: 6px; }
+.bot-tab .an { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; color: var(--b-muted); font-variant-numeric: tabular-nums; }
+.bot-tab .an.pending { font-style: italic; }
+.bot-tab .an .tag { padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; }
+.bot-tab .tag.v-boa { color: var(--b-green); }
+.bot-tab .tag.v-neutra { color: var(--b-amber); }
+.bot-tab .tag.v-fraca { color: var(--b-red); }
+.bot-tab .tag.v-none { color: var(--b-muted); }
+.bot-tab .an-notes { margin: 4px 0 0; font-size: 13px; color: var(--b-muted); }
+.bot-tab .bet-odds .was { display: block; text-decoration: line-through; }
+.bot-tab .bet.open.picked { border-left: 3px solid var(--b-blue); }
+.bot-tab .bet-act { margin-left: auto; }
+.bot-tab .bet-foot { align-items: center; }
+.bot-tab .muted { color: var(--b-muted); }
+
+/* Desempenho do modelo */
+.bot-tab .bt { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.bot-tab .bt :is(th, td) { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--b-line); }
+.bot-tab .bt :is(th:first-child) { text-align: left; }
+.bot-tab .bt thead th { font-size: 12px; font-weight: 500; color: var(--b-muted); }
+.bot-tab .bt .pos { color: var(--b-green); }
+.bot-tab .bt .neg { color: var(--b-red); }
+@media (min-width: 1180px) { .bot-tab .bot-side #bot-open { max-height: calc(100dvh - 300px); overflow-y: auto; padding-right: 4px; } }
+/* Manual no celular: a lista para escolher vem antes das contas */
+@media (max-width: 1179px) { .bot-tab.manual .bot-side { order: -1; } }

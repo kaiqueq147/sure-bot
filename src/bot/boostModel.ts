@@ -1,0 +1,544 @@
+import { createLogger } from '../core/logger.js';
+import type { HttpClient } from '../sources/impit.js';
+import type { PromoListing } from '../types.js';
+import { listingTarget, type EventDetails } from './altenarBet.js';
+
+const log = createLogger('modelo');
+
+/**
+ * Modelo das aumentadas: diz se a odd aumentada vale a pena.
+ *
+ *  - Probabilidade do mercado: a odd normal da seleção sem a margem da casa (todas as odds do
+ *    mesmo mercado no `GetEventDetails`). Mercado de uma odd só (artilheiro etc.): margem estimada.
+ *  - Histórico (24liveresults, a fonte de estatísticas do próprio widget da Altenar):
+ *    a tabela da liga traz os jogos recentes de cada time com placar, e os "fun facts" trazem
+ *    vitórias e médias dos últimos 20 jogos. Conta quantas vezes a aposta teria batido.
+ *  - Probabilidade final = mistura dos dois (o histórico pesa até 40%, conforme o número de jogos).
+ *  - Valor esperado = p × odd aumentada − 1.
+ *
+ * O histórico só existe para vencedor, total do jogo e ambas marcam; o resto usa só o mercado.
+ */
+
+export type Pick =
+  | { kind: 'winner'; side: 'home' | 'draw' | 'away' }
+  | { kind: 'total'; over: boolean; line: number }
+  | { kind: 'btts'; yes: boolean };
+
+export type Verdict = 'boa' | 'neutra' | 'fraca';
+
+export interface PastGame {
+  /** Pontos/gols do time */
+  for: number;
+  against: number;
+  home: boolean;
+  at: number;
+}
+
+export interface HistoryStats {
+  /** Frequência com que a aposta bateu (0-1) */
+  p: number;
+  /** Jogos usados (o menor entre os dois times) */
+  n: number;
+  /** Frases curtas para o painel */
+  notes: string[];
+}
+
+export interface BoostAnalysis {
+  listingId: string;
+  eventId: number;
+  pick: Pick | null;
+  odds: number;
+  /** Odd normal (sem aumento) */
+  baseOdds: number | null;
+  pMarket: number | null;
+  pHist: number | null;
+  histGames: number;
+  p: number | null;
+  ev: number | null;
+  verdict: Verdict | null;
+  notes: string[];
+  /** Forma recente: V/E/D dos últimos 5 de cada time */
+  form?: { home: string; away: string };
+  lrId: number | null;
+  sport: string | null;
+  at: number;
+}
+
+/** Margem estimada quando o mercado tem uma odd só (props de jogador são mais caras). */
+const SINGLE_MARGIN = 1.08;
+/** Peso máximo do histórico na mistura */
+const MAX_HIST_WEIGHT = 0.4;
+const EV_GOOD = 0.03;
+const EV_BAD = -0.03;
+
+const norm = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+/** Linha do total ("Mais de 220,5", sv "220.5", "220.5|..."). */
+const lineOf = (...vs: Array<string | undefined>): number | undefined => {
+  for (const v of vs) {
+    const m = /(\d+(?:[.,]\d+)?)/.exec(String(v ?? '').split('|')[0] ?? '');
+    if (m) return Number(m[1]!.replace(',', '.'));
+  }
+  return undefined;
+};
+
+/** Partes do jogo e mercados que o histórico de placar final não cobre. */
+const PARTIAL = /tempo|quarto|periodo|set|game|mapa|inning|entrada|jogador|escanteio|cart|handicap|asiatic|chute|falta|impedimento|assist|marcador|ponto[s]? do|rebote|cesta|exato|correto|intervalo|minuto|primeiro|ultimo|metade|hora|time da casa|visitante|turbinad|criar aposta/;
+
+/**
+ * Tipo da aposta pelo mercado e pela seleção (typeId da odd: 1 casa, 2 empate, 3 fora; 12 mais, 13 menos).
+ * `null` = mercado sem histórico (props, handicap, parciais).
+ */
+export function classifyPick(market: string, selection: string, oddTypeId?: number, sv?: string): Pick | null {
+  const m = norm(market.replace(/·.*$/, ''));
+  const s = norm(selection);
+  if (PARTIAL.test(m)) return null;
+  if (/^(vencedor( do encontro| da partida| do jogo)?|resultado( final)?|1x2|vencedor \(incl[^)]*\)|moneyline|para ganhar)$/.test(m)) {
+    if (oddTypeId === 1) return { kind: 'winner', side: 'home' };
+    if (oddTypeId === 2 || s === 'empate' || s === 'x') return { kind: 'winner', side: 'draw' };
+    if (oddTypeId === 3) return { kind: 'winner', side: 'away' };
+    return null;
+  }
+  if (/^(ambas (as )?(equipes )?marcam|ambos marcam)( \(incl[^)]*\))?$/.test(m)) {
+    if (/^sim/.test(s)) return { kind: 'btts', yes: true };
+    if (/^nao/.test(s)) return { kind: 'btts', yes: false };
+    return null;
+  }
+  if (/^total( de (gols|pontos|golos))?( \(incl[^)]*\))?$/.test(m)) {
+    const over = oddTypeId === 12 || /^(mais|acima|over)/.test(s);
+    const under = oddTypeId === 13 || /^(menos|abaixo|under)/.test(s);
+    const line = lineOf(selection, sv);
+    // Linha asiática (x,25 / x,75) paga metade: fora do histórico.
+    if ((over || under) && line !== undefined && Math.abs((line * 4) % 2) !== 1) return { kind: 'total', over: over && !under, line };
+  }
+  return null;
+}
+
+/** Odds de um mercado do GetEventDetails (lista simples ou colunas). */
+const oddIdsOf = (m: { oddIds?: number[]; desktopOddIds?: number[][]; mobileOddIds?: number[][] }): number[] => [
+  ...new Set([...(m.oddIds ?? []), ...(m.desktopOddIds ?? []).flat(), ...(m.mobileOddIds ?? []).flat()]),
+];
+
+/** Odd normal e probabilidade justa (sem margem) da seleção. */
+export function marketProbability(d: EventDetails, oddId: number): { base: number; p: number; fair: boolean; market: string; typeId?: number; sv?: string } | null {
+  const odd = d.odds?.find((o) => o.id === oddId);
+  if (!odd || !(odd.price > 1)) return null;
+  const market = [...(d.markets ?? []), ...(d.childMarkets ?? [])].find((m) => oddIdsOf(m).includes(oddId));
+  const sv = odd.sv || market?.sv;
+  // Total com várias linhas no mesmo mercado: só as odds da mesma linha.
+  const lineKey = (o: { sv?: string; name: string }) => o.sv || String(lineOf(o.name) ?? '');
+  const mine = lineKey(odd);
+  const others = (market ? oddIdsOf(market) : [oddId])
+    .map((id) => d.odds?.find((o) => o.id === id))
+    .filter((o): o is NonNullable<typeof o> => !!o && o.price > 1 && (o.oddStatus ?? 0) === 0);
+  const same = others.filter((o) => lineKey(o) === mine);
+  const prices = (same.length >= 2 ? same : others).map((o) => o.price);
+  const book = prices.reduce((a, v) => a + 1 / v, 0);
+  // Margem plausível (0-25%): senão o mercado não fecha (linhas misturadas, odd faltando).
+  if (prices.length >= 2 && book >= 1 && book <= 1.25) return { base: odd.price, p: 1 / odd.price / book, fair: true, market: market?.name ?? '', typeId: odd.typeId, sv };
+  return { base: odd.price, p: 1 / odd.price / SINGLE_MARGIN, fair: false, market: market?.name ?? '', typeId: odd.typeId, sv };
+}
+
+// ---------------------------------------------------------------- histórico
+
+interface TableMatch {
+  type?: string;
+  start_date?: string;
+  score?: string | null;
+  score_normal_time?: string | null;
+  home_team?: string;
+  away_team?: string;
+}
+interface TableRow {
+  name?: string;
+  columns?: string[];
+  matches?: TableMatch[];
+}
+export interface LrTable {
+  tables?: Array<{ columns?: Array<{ short?: string }>; data?: { total?: TableRow[] } }>;
+}
+
+/** Números da temporada na tabela (quando a liga não traz a lista de jogos). */
+export interface SeasonStats {
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  scored: number;
+  conceded: number;
+}
+
+export function teamSeason(table: LrTable, team: string): SeasonStats | undefined {
+  const key = norm(team);
+  for (const t of table.tables ?? []) {
+    const cols = (t.columns ?? []).map((c) => String(c.short ?? '').toUpperCase());
+    const at = (row: TableRow, ...names: string[]) => {
+      const i = cols.findIndex((c) => names.includes(c));
+      return i >= 0 ? row.columns?.[i] : undefined;
+    };
+    for (const row of t.data?.total ?? []) {
+      if (norm(row.name ?? '') !== key) continue;
+      const played = Number(at(row, 'P', 'GP', 'M'));
+      const won = Number(at(row, 'W'));
+      const lost = Number(at(row, 'L'));
+      const drawn = Number(at(row, 'D') ?? 0);
+      const goals = scoreOf(at(row, 'GOALS', 'F/A', 'SCORE', 'G'));
+      if (!(played > 0) || !Number.isFinite(won) || !Number.isFinite(lost)) continue;
+      return { played, won, drawn: Number.isFinite(drawn) ? drawn : 0, lost, scored: goals?.[0] ?? NaN, conceded: goals?.[1] ?? NaN };
+    }
+  }
+  return undefined;
+}
+
+function scoreOf(s?: string | null): [number, number] | null {
+  const m = /^(\d+):(\d+)$/.exec(String(s ?? '').trim());
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/** Jogos já disputados de um time, do mais novo para o mais velho, só antes de `before`. */
+export function teamGames(table: LrTable, team: string, before = Infinity): PastGame[] {
+  const key = norm(team);
+  const games = new Map<string, PastGame>();
+  for (const t of table.tables ?? [])
+    for (const row of t.data?.total ?? []) {
+      if (norm(row.name ?? '') !== key) continue;
+      for (const m of row.matches ?? []) {
+        if (m.type !== 'past') continue;
+        const sc = scoreOf(m.score_normal_time ?? m.score);
+        const at = Date.parse(m.start_date ?? '');
+        if (!sc || !Number.isFinite(at) || at >= before) continue;
+        const home = norm(m.home_team ?? '') === key;
+        games.set(`${at}|${m.home_team}|${m.away_team}`, { for: home ? sc[0] : sc[1], against: home ? sc[1] : sc[0], home, at });
+      }
+    }
+  return [...games.values()].sort((a, b) => b.at - a.at).slice(0, 20);
+}
+
+/** "Fun facts" dos últimos 20 jogos (inglês): vitórias, derrotas e médias de cada time. */
+export interface FunStats {
+  won?: number;
+  lost?: number;
+  of?: number;
+  avgFor?: number;
+  avgAgainst?: number;
+}
+
+export function parseFunfacts(facts: string[] | null | undefined, teams: string[]): Record<string, FunStats> {
+  const out: Record<string, FunStats> = {};
+  for (const t of teams) out[t] = {};
+  for (const f of facts ?? []) {
+    for (const t of teams) {
+      if (!f.includes(t)) continue;
+      const st = out[t]!;
+      let m = new RegExp(`^${escapeRe(t)} has (won|lost) (\\d+) out of the last (\\d+) matches`).exec(f);
+      if (m) {
+        st[m[1] === 'won' ? 'won' : 'lost'] = Number(m[2]);
+        st.of = Number(m[3]);
+        continue;
+      }
+      m = new RegExp(`average number of (?:points|goals) (conceded )?(?:by|for) team ${escapeRe(t)} in the last (\\d+) matches is (\\d+(?:\\.\\d+)?)`).exec(f);
+      if (m) st[m[1] ? 'avgAgainst' : 'avgFor'] = Number(m[3]);
+    }
+  }
+  return out;
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const pct = (k: number, n: number) => `${k} de ${n}`;
+
+/** Frequência (com suavização) de um evento em jogos */
+const rate = (k: number, n: number, prior = 0.5) => (k + prior) / (n + 1);
+
+/**
+ * Probabilidade pelo histórico: quantas vezes a aposta bateu nos jogos recentes de cada time.
+ * Vencedor: vitórias do time e derrotas do adversário (os 20 jogos dos fun facts, quando há).
+ */
+export interface Side {
+  name: string;
+  games: PastGame[];
+  fun?: FunStats;
+  season?: SeasonStats;
+}
+
+/** P(X > line) para Poisson(lambda) (gols) */
+function poissonOver(lambda: number, line: number): number {
+  let cdf = 0;
+  let term = Math.exp(-lambda);
+  for (let k = 0; k <= Math.floor(line); k++) {
+    cdf += term;
+    term *= lambda / (k + 1);
+  }
+  return 1 - cdf;
+}
+
+/** P(X > line) para Normal(mu, sd) (pontos no basquete) */
+function normalOver(mu: number, sd: number, line: number): number {
+  const z = (line - mu) / sd;
+  // aproximação de Abramowitz-Stegun da erf
+  const t = 1 / (1 + 0.3275911 * Math.abs(z / Math.SQRT2));
+  const erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-((z / Math.SQRT2) ** 2));
+  const cdf = 0.5 * (1 + Math.sign(z) * erf);
+  return 1 - cdf;
+}
+
+/** Mínimo de jogos da lista para contar jogo a jogo (abaixo disso, usa a temporada). */
+const MIN_GAMES = 5;
+
+export function historyProbability(pick: Pick, home: Side, away: Side): HistoryStats | null {
+  const H = home.games;
+  const A = away.games;
+  const notes: string[] = [];
+  if (pick.kind === 'winner') {
+    const res = (g: PastGame) => (g.for > g.against ? 'W' : g.for < g.against ? 'L' : 'D');
+    // Fun facts cobrem 20 jogos; a tabela pode ter só os 5 últimos.
+    const count = (side: Side, want: 'W' | 'L' | 'D'): [number, number] | null => {
+      const f = side.fun;
+      if (f?.of && want === 'W' && f.won !== undefined) return [f.won, f.of];
+      if (f?.of && want === 'L' && f.lost !== undefined) return [f.lost, f.of];
+      if (f?.of && want === 'D' && f.won !== undefined && f.lost !== undefined) return [f.of - f.won - f.lost, f.of];
+      if (side.games.length >= MIN_GAMES || !side.season) return side.games.length ? [side.games.filter((g) => res(g) === want).length, side.games.length] : null;
+      const se = side.season;
+      return [want === 'W' ? se.won : want === 'L' ? se.lost : se.drawn, se.played];
+    };
+    const [mine, other, wantMine, wantOther] =
+      pick.side === 'home' ? [home, away, 'W', 'L'] as const : pick.side === 'away' ? [away, home, 'W', 'L'] as const : [home, away, 'D', 'D'] as const;
+    const a = count(mine, wantMine);
+    const b = count(other, wantOther);
+    if (!a || !b) return null;
+    const prior = pick.side === 'draw' ? 0.25 : 0.4;
+    const p = (rate(a[0], a[1], prior) + rate(b[0], b[1], prior)) / 2;
+    if (pick.side === 'draw') notes.push(`${mine.name} empatou ${pct(a[0], a[1])}`, `${other.name} empatou ${pct(b[0], b[1])}`);
+    else notes.push(`${mine.name} venceu ${pct(a[0], a[1])}`, `${other.name} perdeu ${pct(b[0], b[1])}`);
+    return { p, n: Math.min(a[1], b[1]), notes };
+  }
+  if (H.length < MIN_GAMES || A.length < MIN_GAMES) return seasonModel(pick, home, away);
+  if (pick.kind === 'total') {
+    const hit = (g: PastGame) => (pick.over ? g.for + g.against > pick.line : g.for + g.against < pick.line);
+    const kh = H.filter(hit).length;
+    const ka = A.filter(hit).length;
+    const word = `${pick.over ? 'acima' : 'abaixo'} de ${String(pick.line).replace('.', ',')}`;
+    notes.push(`${home.name}: ${pct(kh, H.length)} jogos ${word}`, `${away.name}: ${pct(ka, A.length)} jogos ${word}`);
+    // Médias dos 20 jogos (fun facts) ajudam quando a tabela tem poucos jogos.
+    const hf = home.fun;
+    const af = away.fun;
+    if (hf?.avgFor && hf.avgAgainst && af?.avgFor && af.avgAgainst) {
+      const exp = (hf.avgFor + af.avgAgainst) / 2 + (af.avgFor + hf.avgAgainst) / 2;
+      notes.push(`média esperada ${exp.toFixed(1)} (últimos 20)`);
+    }
+    return { p: (rate(kh, H.length) + rate(ka, A.length)) / 2, n: Math.min(H.length, A.length), notes };
+  }
+  const hit = (g: PastGame) => (g.for > 0 && g.against > 0) === pick.yes;
+  const kh = H.filter(hit).length;
+  const ka = A.filter(hit).length;
+  notes.push(`${home.name}: ${pct(kh, H.length)} jogos com ${pick.yes ? '' : 'só um ou nenhum '}gol dos dois`.replace('com  ', 'com '), `${away.name}: ${pct(ka, A.length)}`);
+  return { p: (rate(kh, H.length) + rate(ka, A.length)) / 2, n: Math.min(H.length, A.length), notes };
+}
+
+/**
+ * Sem lista de jogos: média de gols/pontos da temporada dos dois times -> placar esperado
+ * (Poisson para gols, Normal para pontos).
+ */
+function seasonModel(pick: Pick, home: Side, away: Side): HistoryStats | null {
+  const h = home.season;
+  const a = away.season;
+  if (!h || !a || !Number.isFinite(h.scored) || !Number.isFinite(a.scored)) return null;
+  const lh = (h.scored / h.played + a.conceded / a.played) / 2;
+  const la = (a.scored / a.played + h.conceded / h.played) / 2;
+  const n = Math.min(h.played, a.played);
+  const points = lh + la > 40;
+  if (pick.kind === 'total') {
+    const mu = lh + la;
+    const over = points ? normalOver(mu, 18, pick.line) : poissonOver(mu, pick.line);
+    return { p: pick.over ? over : 1 - over, n, notes: [`média da temporada: ${mu.toFixed(1)} ${points ? 'pontos' : 'gols'} por jogo (${n} jogos)`] };
+  }
+  if (pick.kind === 'btts' && !points) {
+    const yes = (1 - Math.exp(-lh)) * (1 - Math.exp(-la));
+    return { p: pick.yes ? yes : 1 - yes, n, notes: [`gols esperados ${lh.toFixed(1)} x ${la.toFixed(1)} (temporada)`] };
+  }
+  return null;
+}
+
+/** Forma recente (V/E/D, mais novo à esquerda) */
+export const formOf = (games: PastGame[], n = 5) =>
+  games
+    .slice(0, n)
+    .map((g) => (g.for > g.against ? 'V' : g.for < g.against ? 'D' : 'E'))
+    .join('');
+
+/** Mistura mercado + histórico e dá o veredito. */
+export function evaluate(odds: number, pMarket: number | null, hist: HistoryStats | null): { p: number | null; ev: number | null; verdict: Verdict | null } {
+  if (pMarket === null && !hist) return { p: null, ev: null, verdict: null };
+  let p: number;
+  if (pMarket === null) p = hist!.p;
+  else if (!hist) p = pMarket;
+  else {
+    const w = Math.min(MAX_HIST_WEIGHT, hist.n / 50);
+    p = (1 - w) * pMarket + w * hist.p;
+  }
+  const ev = p * odds - 1;
+  return { p, ev, verdict: ev >= EV_GOOD ? 'boa' : ev <= EV_BAD ? 'fraca' : 'neutra' };
+}
+
+/** A aposta bateu? (placar do tempo normal). `null` = não dá para dizer. */
+export function settlePick(pick: Pick, home: number, away: number): boolean | null {
+  if (pick.kind === 'winner') return pick.side === 'home' ? home > away : pick.side === 'away' ? away > home : home === away;
+  if (pick.kind === 'total') {
+    const t = home + away;
+    if (t === pick.line) return null;
+    return pick.over ? t > pick.line : t < pick.line;
+  }
+  return (home > 0 && away > 0) === pick.yes;
+}
+
+// ---------------------------------------------------------------- busca
+
+export const LR_BASE = 'https://altenar.24liveresults.com/api/';
+
+interface LrMatch {
+  id: number;
+  code_state?: string;
+  match_state?: string;
+  season_id?: number;
+  sport_code_name?: string;
+  start_date?: string;
+  participants?: Array<{ id: number; type?: string; name: string }>;
+  funfacts?: string[] | null;
+  score?: { home_team?: number | null; away_team?: number | null; home_team_normal_time?: number | null; away_team_normal_time?: number | null };
+}
+
+/** Resultado final de um jogo do 24liveresults (tempo normal). */
+export function lrResult(m: LrMatch): { home: number; away: number } | null {
+  if (m.code_state !== 'ended' && m.match_state !== 'after') return null;
+  const h = m.score?.home_team_normal_time ?? m.score?.home_team;
+  const a = m.score?.away_team_normal_time ?? m.score?.away_team;
+  return typeof h === 'number' && typeof a === 'number' ? { home: h, away: a } : null;
+}
+
+/** Busca e cache das fontes do modelo (um HttpClient só, com intervalo entre chamadas). */
+export class BoostAnalyzer {
+  private readonly cache = new Map<string, { at: number; value: unknown }>();
+
+  constructor(
+    private readonly http: HttpClient,
+    private readonly widgetBase: (book: string) => { base: string; integration: string; siteUrl: string } | undefined,
+  ) {}
+
+  private async json<T>(key: string, ttl: number, url: string, headers?: Record<string, string>): Promise<T | null> {
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < ttl) return hit.value as T | null;
+    const r = await this.http.get(url, headers);
+    let value: T | null = null;
+    if (r.status === 200) {
+      try {
+        value = JSON.parse(r.text) as T;
+      } catch {
+        value = null;
+      }
+    } else if (r.status === 0 || r.status >= 500 || r.status === 429) {
+      // falha passageira: não guarda
+      return hit ? (hit.value as T | null) : null;
+    }
+    this.cache.set(key, { at: Date.now(), value });
+    if (this.cache.size > 3000) for (const k of [...this.cache.keys()].slice(0, 500)) this.cache.delete(k);
+    return value;
+  }
+
+  async eventDetails(book: string, eventId: number): Promise<EventDetails | null> {
+    const w = this.widgetBase(book);
+    if (!w) return null;
+    const q = new URLSearchParams({ culture: 'pt-BR', timezoneOffset: '180', integration: w.integration, deviceType: '1', numFormat: 'pt-BR', countryCode: 'BR', eventId: String(eventId) });
+    return this.json<EventDetails>(`d:${book}:${eventId}`, 15 * 60_000, `${w.base}GetEventDetails?${q}`, { origin: w.siteUrl, referer: `${w.siteUrl}/` });
+  }
+
+  /** Id do jogo no 24liveresults a partir do id da Altenar. */
+  async lrId(eventId: number): Promise<number | null> {
+    const ids = await this.json<number[]>(`lr:${eventId}`, 12 * 3_600_000, `${LR_BASE}my-matches-source?id=${eventId}&source=Altenar`);
+    return Array.isArray(ids) && typeof ids[0] === 'number' ? ids[0] : null;
+  }
+
+  async match(lrId: number, ttl = 30 * 60_000): Promise<LrMatch | null> {
+    const r = await this.json<LrMatch | { data: LrMatch }>(`m:${lrId}`, ttl, `${LR_BASE}match/${lrId}?lang=en`);
+    return r && 'data' in r ? r.data : (r as LrMatch | null);
+  }
+
+  async table(seasonId: number): Promise<LrTable | null> {
+    return this.json<LrTable>(`t:${seasonId}`, 30 * 60_000, `${LR_BASE}table/${seasonId}?lang=en`);
+  }
+
+  /** Analisa uma aumentada (Altenar). */
+  async analyze(l: PromoListing): Promise<BoostAnalysis | null> {
+    const target = listingTarget(l);
+    if (!target) return null;
+    const out: BoostAnalysis = {
+      listingId: l.id,
+      eventId: target.eventId,
+      pick: null,
+      odds: l.odds,
+      baseOdds: l.baseOdds ?? null,
+      pMarket: null,
+      pHist: null,
+      histGames: 0,
+      p: null,
+      ev: null,
+      verdict: null,
+      notes: [],
+      lrId: null,
+      sport: l.sport ?? l.game ?? null,
+      at: Date.now(),
+    };
+    const details = await this.eventDetails(l.book, target.eventId).catch(() => null);
+    const mk = details ? marketProbability(details, target.oddId) : null;
+    if (mk) {
+      out.baseOdds = mk.base;
+      out.pMarket = mk.p;
+      out.pick = classifyPick(mk.market || l.market, l.selection, mk.typeId, mk.sv);
+      if (!mk.fair) out.notes.push('mercado de uma odd só: margem da casa estimada');
+    } else if (l.baseOdds && l.baseOdds > 1) {
+      out.pMarket = 1 / l.baseOdds / SINGLE_MARGIN;
+      out.pick = classifyPick(l.market, l.selection);
+      out.notes.push('odd normal da lista (jogo não carregou)');
+    } else out.pick = classifyPick(l.market, l.selection);
+
+    let hist: HistoryStats | null = null;
+    try {
+      out.lrId = await this.lrId(target.eventId);
+      const m = out.lrId ? await this.match(out.lrId) : null;
+      if (m) {
+        out.sport = m.sport_code_name ?? out.sport;
+        const home = m.participants?.find((p) => p.type === 'home_team');
+        const away = m.participants?.find((p) => p.type === 'away_team');
+        const table = m.season_id ? await this.table(m.season_id) : null;
+        if (home && away) {
+          const before = Date.parse(m.start_date ?? '') || Infinity;
+          const hg = table ? teamGames(table, home.name, before) : [];
+          const ag = table ? teamGames(table, away.name, before) : [];
+          const fun = parseFunfacts(m.funfacts, [home.name, away.name]);
+          if (hg.length || ag.length) out.form = { home: formOf(hg), away: formOf(ag) };
+          const season = (n: string) => (table ? teamSeason(table, n) : undefined);
+          if (out.pick)
+            hist = historyProbability(
+              out.pick,
+              { name: home.name, games: hg, fun: fun[home.name], season: season(home.name) },
+              { name: away.name, games: ag, fun: fun[away.name], season: season(away.name) },
+            );
+        }
+      }
+    } catch (err) {
+      log.debug(`histórico de ${l.eventName} falhou`, err);
+    }
+    if (hist) {
+      out.pHist = hist.p;
+      out.histGames = hist.n;
+      out.notes.unshift(...hist.notes);
+    } else if (out.pick) out.notes.push('sem histórico do jogo na fonte de estatísticas');
+    else out.notes.push('mercado sem histórico (jogador, parcial ou handicap): só o mercado');
+    Object.assign(out, evaluate(l.odds, out.pMarket, hist));
+    return out;
+  }
+}

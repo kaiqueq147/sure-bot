@@ -2,7 +2,8 @@ import { createLogger } from '../core/logger.js';
 import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
-import type { BotAccount, BotBet, BotSettings, BotStore } from './BotStore.js';
+import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
+import { lrResult, settlePick, type BoostAnalyzer } from './boostModel.js';
 
 const log = createLogger('bot');
 
@@ -16,6 +17,42 @@ export interface BoostBotOptions {
   probeStake: number;
   /** Odd mínima aceita nos ajustes (a casa não paga aumentadas abaixo disso) */
   floorOdds: number;
+  /** Intervalo da análise das aumentadas pelo modelo (0 = sem modelo) */
+  modelIntervalMs?: number;
+}
+
+/** Uma análise é refeita depois disso (a odd e a forma mudam) */
+const MODEL_TTL = 20 * 60_000;
+/** Conferir o resultado a partir de (depois do início do jogo) */
+const SETTLE_AFTER = 3 * 3_600_000;
+
+/** Resumo do backtest: aumentadas com resultado, por veredito do modelo. */
+export interface BacktestGroup {
+  n: number;
+  hits: number;
+  /** Acertos esperados pelo modelo (soma de p) */
+  expected: number;
+  /** Lucro por R$ 1 apostado em cada uma */
+  roi: number;
+}
+
+export function backtest(rows: ModelRow[]): { all: BacktestGroup; boa: BacktestGroup; neutra: BacktestGroup; fraca: BacktestGroup; brierModel: number | null; brierMarket: number | null } {
+  const group = (list: ModelRow[]): BacktestGroup => {
+    const n = list.length;
+    const hits = list.filter((r) => r.result === 1).length;
+    const profit = list.reduce((a, r) => a + (r.result === 1 ? r.odds - 1 : -1), 0);
+    return { n, hits, expected: list.reduce((a, r) => a + (r.p ?? 0), 0), roi: n ? profit / n : 0 };
+  };
+  const withP = rows.filter((r) => r.p !== null && r.pMarket !== null);
+  const brier = (f: (r: ModelRow) => number) => (withP.length ? withP.reduce((a, r) => a + (f(r) - (r.result ?? 0)) ** 2, 0) / withP.length : null);
+  return {
+    all: group(rows),
+    boa: group(rows.filter((r) => r.verdict === 'boa')),
+    neutra: group(rows.filter((r) => r.verdict === 'neutra')),
+    fraca: group(rows.filter((r) => r.verdict === 'fraca')),
+    brierModel: brier((r) => r.p!),
+    brierMarket: brier((r) => r.pMarket!),
+  };
 }
 
 /** Aumentada que o bot ignorou agora (sem registro no banco: muda quando o ajuste muda). */
@@ -51,6 +88,8 @@ const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.sele
  */
 export class BoostBot {
   private timer?: NodeJS.Timeout;
+  private modelTimer?: NodeJS.Timeout;
+  private modelRunning = false;
   private running = false;
   private again = false;
   private readonly sessions = new Map<number, { acc: AltenarAccount; key: string }>();
@@ -61,15 +100,67 @@ export class BoostBot {
     private readonly listings: () => PromoListing[],
     private readonly httpFor: (accountId: number) => HttpClient,
     private readonly opts: BoostBotOptions,
+    private readonly analyzer?: BoostAnalyzer,
   ) {}
 
   start(): void {
     this.timer = setInterval(() => this.kick(), this.opts.intervalMs);
     setTimeout(() => this.kick(), 5_000);
+    if (this.analyzer && this.opts.modelIntervalMs) {
+      this.modelTimer = setInterval(() => void this.modelTick(), this.opts.modelIntervalMs);
+      setTimeout(() => void this.modelTick(), 15_000);
+    }
   }
 
   stop(): void {
     clearInterval(this.timer);
+    clearInterval(this.modelTimer);
+  }
+
+  /** Analisa as aumentadas abertas (as mais próximas primeiro) e confere as que já terminaram. */
+  async modelTick(now = Date.now(), max = 60): Promise<void> {
+    if (!this.analyzer || this.modelRunning) return;
+    this.modelRunning = true;
+    try {
+      const open = this.sites
+        .flatMap((s) => this.boostsOf(s.book, now))
+        .filter((l) => {
+          const m = this.store.model(l.id);
+          return !m || now - m.at > MODEL_TTL || Math.abs(m.odds - l.odds) > 1e-9;
+        })
+        .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
+        .slice(0, max);
+      let changed = false;
+      for (const l of open) {
+        const a = await this.analyzer.analyze(l).catch((err) => {
+          log.warn(`modelo: análise de ${l.eventName} falhou`, err);
+          return null;
+        });
+        if (!a) continue;
+        this.store.saveModel({ ...a, form: a.form ?? null, site: l.book, eventName: l.eventName, market: l.market, selection: l.selection, startTime: l.startTime ?? null });
+        changed = true;
+      }
+      await this.settleTick(now);
+      // Filtro do modelo ligado: as aumentadas que ficaram boas entram agora.
+      if (changed) this.kick();
+    } finally {
+      this.modelRunning = false;
+    }
+  }
+
+  /** Confere o resultado das aumentadas cujo jogo já acabou (backtest contínuo). */
+  async settleTick(now = Date.now()): Promise<void> {
+    if (!this.analyzer) return;
+    for (const r of this.store.toSettle(now, SETTLE_AFTER, 8)) {
+      const m = await this.analyzer.match(r.lrId!, 10 * 60_000).catch(() => null);
+      const res = m ? lrResult(m) : null;
+      if (!res) {
+        // ainda rolando (ou adiado): só conta tentativa depois de 1 dia
+        if (!m || now - (r.startTime ?? now) > 86_400_000) this.store.settleModel(r.listingId, null, null);
+        continue;
+      }
+      this.store.settleModel(r.listingId, settlePick(r.pick!, res.home, res.away), `${res.home}:${res.away}`);
+    }
   }
 
   /** Nova lista de aumentadas (ou ajuste mudou): varre agora, sem rodar duas varreduras juntas. */
@@ -114,19 +205,33 @@ export class BoostBot {
   }
 
   /** Motivo para não tentar esta aumentada agora (undefined = tentar). */
-  private skipReason(l: PromoListing, s: BotSettings, prev: BotBet | undefined, now: number): string | undefined {
+  private skipReason(l: PromoListing, s: BotSettings, prev: BotBet | undefined, now: number, picked = false): string | undefined {
     if (prev?.status === 'placed' || prev?.status === 'failed' || prev?.status === 'skipped') return 'já processada';
     if (prev?.status === 'pending' && (prev.attempts >= this.opts.maxAttempts || now - prev.at < this.opts.retryMs)) return 'aguardando nova tentativa';
-    if (l.odds < s.minOdds) return `odd ${l.odds.toFixed(2)} abaixo da mínima (${s.minOdds.toFixed(2)})`;
+    // Escolhida à mão: aposta mesmo abaixo da mínima (o usuário decidiu).
+    if (!picked && l.odds < s.minOdds) return `odd ${l.odds.toFixed(2)} abaixo da mínima (${s.minOdds.toFixed(2)})`;
     return undefined;
+  }
+
+  /**
+   * Aumentadas que o usuário quer: as escolhidas à mão sempre; no automático, também as outras
+   * com odd >= mínima (e, com o filtro do modelo, só as que o modelo diz que são boas).
+   */
+  private wanted(l: PromoListing, s: BotSettings, picks: Set<string>): boolean {
+    if (picks.has(l.id)) return true;
+    if (s.mode === 'manual') return false;
+    if (s.modelFilter) return this.store.model(l.id)?.verdict === 'boa';
+    return true;
   }
 
   private async tick(): Promise<void> {
     const now = Date.now();
+    this.store.prunePicks(now - 7 * 86_400_000);
     for (const s of this.store.activeUsers()) {
+      const picks = this.store.picks(s.userId);
       for (const a of this.store.accounts(s.userId)) {
         if (!a.enabled) continue;
-        const todo = this.boostsOf(a.site, now).filter((l) => !this.skipReason(l, s, this.store.bet(a.id, l.id), now));
+        const todo = this.boostsOf(a.site, now).filter((l) => this.wanted(l, s, picks) && !this.skipReason(l, s, this.store.bet(a.id, l.id), now, picks.has(l.id)));
         if (!todo.length) continue;
         await this.runAccount(a, s, todo);
       }
@@ -167,11 +272,12 @@ export class BoostBot {
       const stake = floorCents(Number.isFinite(cap) ? cap : this.opts.probeStake);
       try {
         const details = await acc.eventDetails(target.eventId);
-        let res: PlaceResult = await acc.place(buildPlaceBody(details, target.oddId, stake, acc.site.integration, { minOdds: s.minOdds }));
+        const minOdds = this.store.picks(a.userId).has(l.id) ? this.opts.floorOdds : s.minOdds;
+        let res: PlaceResult = await acc.place(buildPlaceBody(details, target.oddId, stake, acc.site.integration, { minOdds }));
         // Acima do limite: a casa devolve o máximo aceito; aposta esse valor.
         if (!res.ok && res.maxStake && res.maxStake > 0 && res.maxStake < stake) {
           const retry = floorCents(Math.min(res.maxStake, balance ?? Infinity));
-          if (retry >= 0.01) res = await acc.place(buildPlaceBody(details, target.oddId, retry, acc.site.integration, { minOdds: s.minOdds }));
+          if (retry >= 0.01) res = await acc.place(buildPlaceBody(details, target.oddId, retry, acc.site.integration, { minOdds }));
         }
         if (res.ok) {
           if (balance !== undefined) balance = floorCents(balance - res.stake);
@@ -211,12 +317,28 @@ export class BoostBot {
   /** Aumentadas abertas agora que o bot não vai pegar pelo ajuste atual (odd baixa, conta pausada). */
   ignored(userId: number, now = Date.now()): IgnoredBoost[] {
     const s = this.store.settings(userId);
+    const picks = this.store.picks(userId);
     const out: IgnoredBoost[] = [];
     const seen = new Set<string>();
     for (const a of this.store.accounts(userId)) {
       for (const l of this.boostsOf(a.site, now)) {
         if (seen.has(l.id) || this.store.bet(a.id, l.id)) continue;
-        const reason = !s.enabled ? 'bot desligado' : !a.enabled ? 'conta pausada' : l.odds < s.minOdds ? `odd abaixo da mínima (${s.minOdds.toFixed(2)})` : null;
+        // No manual, as não escolhidas aparecem na lista de aumentadas abertas, não aqui.
+        if (s.mode === 'manual' && !picks.has(l.id)) continue;
+        const verdict = this.store.model(l.id)?.verdict;
+        const reason = !s.enabled
+          ? 'bot desligado'
+          : !a.enabled
+            ? 'conta pausada'
+            : picks.has(l.id)
+              ? null
+              : l.odds < s.minOdds
+                ? `odd abaixo da mínima (${s.minOdds.toFixed(2)})`
+                : s.modelFilter && verdict !== 'boa'
+                  ? verdict
+                    ? `modelo: aumentada ${verdict}`
+                    : 'modelo ainda analisando'
+                  : null;
         if (!reason) continue;
         seen.add(l.id);
         out.push({ listingId: l.id, site: a.site, eventName: l.eventName, market: l.market, selection: l.selection, odds: l.odds, url: l.url, startTime: l.startTime ?? null, reason });
@@ -252,12 +374,72 @@ export class BoostBot {
       accounts: this.store.accounts(userId),
       bets: this.store.bets(userId, Date.now() - days * 86_400_000),
       ignored: this.ignored(userId),
+      open: this.openBoosts(userId, hidden),
+      backtest: this.analyzer ? backtest(this.store.settled(Date.now() - 60 * 86_400_000)) : null,
+      model: !!this.analyzer,
     };
   }
 
+  /** Aumentadas abertas nos sites do bot, com a análise do modelo e o que o bot já fez em cada uma. */
+  openBoosts(userId: number, hidden: ReadonlySet<string> = new Set(), now = Date.now(), limit = 200) {
+    const picks = this.store.picks(userId);
+    const accounts = this.store.accounts(userId);
+    const list = this.sites
+      .filter((s) => !hidden.has(s.book))
+      .flatMap((s) => this.boostsOf(s.book, now))
+      .filter((l) => !isBuilder(l) && listingTarget(l))
+      .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
+      .slice(0, limit);
+    const models = this.store.models(list.map((l) => l.id));
+    return list.map((l) => {
+      const m = models.get(l.id);
+      const mine = accounts.filter((a) => a.site === l.book).map((a) => this.store.bet(a.id, l.id)?.status ?? null);
+      return {
+        listingId: l.id,
+        site: l.book,
+        eventName: l.eventName,
+        league: l.league ?? null,
+        market: l.market,
+        selection: l.selection,
+        odds: l.odds,
+        baseOdds: m?.baseOdds ?? l.baseOdds ?? null,
+        startTime: l.startTime ?? null,
+        url: l.url,
+        picked: picks.has(l.id),
+        accounts: mine.length,
+        placed: mine.filter((x) => x === 'placed').length,
+        analysis: m
+          ? { p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
+          : null,
+      };
+    });
+  }
+
+  /** Escolher (ou desfazer) uma aumentada para o bot apostar nas contas daquele site. */
+  pick(userId: number, body: unknown) {
+    const b = (body ?? {}) as { listingId?: unknown; on?: unknown };
+    if (typeof b.listingId !== 'string' || b.listingId.length > 200) return { error: 'aumentada inválida' };
+    const on = b.on !== false;
+    const l = this.listings().find((x) => x.id === b.listingId);
+    if (on) {
+      if (!l || !this.site(l.book)) return { error: 'essa aumentada não está mais aberta' };
+      if (isBuilder(l)) return { error: '"Criar aposta" com várias seleções: o bot ainda não monta' };
+      const s = this.store.settings(userId);
+      if (!s.termsAt) return { error: 'aceite os termos do bot antes' };
+      if (!this.store.accounts(userId).some((a) => a.site === l.book && a.enabled)) return { error: `cadastre uma conta ativa da ${this.site(l.book)!.name} para o bot apostar` };
+      this.store.setPick(userId, l.id, true);
+      if (s.enabled) this.kick();
+      return { ok: true, picked: true, botOff: !s.enabled };
+    }
+    this.store.setPick(userId, b.listingId, false);
+    return { ok: true, picked: false };
+  }
+
   saveSettings(userId: number, body: unknown) {
-    const b = (body ?? {}) as { enabled?: unknown; minOdds?: unknown; acceptTerms?: unknown };
+    const b = (body ?? {}) as { enabled?: unknown; minOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown };
     const s = this.store.settings(userId);
+    if (b.mode === 'auto' || b.mode === 'manual') s.mode = b.mode;
+    if (typeof b.modelFilter === 'boolean') s.modelFilter = b.modelFilter;
     if (b.acceptTerms === true && !s.termsAt) s.termsAt = Date.now();
     if (b.minOdds !== undefined) {
       const v = Number(b.minOdds);

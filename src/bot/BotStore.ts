@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
+import type { Pick, Verdict } from './boostModel.js';
 
 /**
  * Senhas das casas cifradas com AES-256-GCM (`v1.iv.tag.dados`, base64url). A chave vem de
@@ -35,7 +36,126 @@ export interface BotSettings {
   minOdds: number;
   /** Aceitou os termos (ms) */
   termsAt: number | null;
+  /** auto = pega todas as aumentadas; manual = só as que o usuário escolheu (o bot aposta) */
+  mode: BotMode;
+  /** No automático, só aposta quando o modelo diz que a aumentada é boa */
+  modelFilter: boolean;
 }
+
+export type BotMode = 'auto' | 'manual';
+
+interface SettingsRow {
+  user_id: number;
+  enabled: number;
+  min_odds: number;
+  terms_at: number | null;
+  mode?: string;
+  model_filter?: number;
+}
+
+const toSettings = (r: SettingsRow): BotSettings => ({
+  userId: r.user_id,
+  enabled: !!r.enabled,
+  minOdds: r.min_odds,
+  termsAt: r.terms_at,
+  mode: r.mode === 'manual' ? 'manual' : 'auto',
+  modelFilter: !!r.model_filter,
+});
+
+/** Análise do modelo guardada (também é o backtest: o resultado entra depois do jogo). */
+export interface ModelRow {
+  listingId: string;
+  eventId: number;
+  site: string;
+  eventName: string;
+  market: string;
+  selection: string;
+  sport: string | null;
+  pick: Pick | null;
+  odds: number;
+  baseOdds: number | null;
+  pMarket: number | null;
+  pHist: number | null;
+  histGames: number;
+  p: number | null;
+  ev: number | null;
+  verdict: Verdict | null;
+  notes: string[];
+  form: { home: string; away: string } | null;
+  lrId: number | null;
+  startTime: number | null;
+  at: number;
+  /** 1 bateu, 0 perdeu, null = ainda sem resultado */
+  result: number | null;
+  score: string | null;
+  settleTries: number;
+  settledAt: number | null;
+}
+
+interface ModelDbRow {
+  listing_id: string;
+  event_id: number;
+  site: string;
+  event_name: string;
+  market: string;
+  selection: string;
+  sport: string | null;
+  pick: string | null;
+  odds: number;
+  base_odds: number | null;
+  p_market: number | null;
+  p_hist: number | null;
+  hist_games: number;
+  p: number | null;
+  ev: number | null;
+  verdict: string | null;
+  notes: string | null;
+  form: string | null;
+  lr_id: number | null;
+  start_time: number | null;
+  at: number;
+  result: number | null;
+  score: string | null;
+  settle_tries: number;
+  settled_at: number | null;
+}
+
+const parseJson = <T>(s: string | null): T | null => {
+  if (!s) return null;
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return null;
+  }
+};
+
+const toModel = (r: ModelDbRow): ModelRow => ({
+  listingId: r.listing_id,
+  eventId: r.event_id,
+  site: r.site,
+  eventName: r.event_name,
+  market: r.market,
+  selection: r.selection,
+  sport: r.sport,
+  pick: parseJson<Pick>(r.pick),
+  odds: r.odds,
+  baseOdds: r.base_odds,
+  pMarket: r.p_market,
+  pHist: r.p_hist,
+  histGames: r.hist_games,
+  p: r.p,
+  ev: r.ev,
+  verdict: (r.verdict as Verdict | null) ?? null,
+  notes: parseJson<string[]>(r.notes) ?? [],
+  form: parseJson<{ home: string; away: string }>(r.form),
+  lrId: r.lr_id,
+  startTime: r.start_time,
+  at: r.at,
+  result: r.result,
+  score: r.score,
+  settleTries: r.settle_tries,
+  settledAt: r.settled_at,
+});
 
 export interface BotAccount {
   id: number;
@@ -193,7 +313,48 @@ export class BotStore {
         UNIQUE (account_id, listing_id)
       );
       CREATE INDEX IF NOT EXISTS bot_bets_user_at ON bot_bets(user_id, at);
+      CREATE TABLE IF NOT EXISTS bot_picks (
+        user_id INTEGER NOT NULL,
+        listing_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, listing_id)
+      );
+      CREATE TABLE IF NOT EXISTS boost_model (
+        listing_id TEXT PRIMARY KEY,
+        event_id INTEGER NOT NULL,
+        site TEXT NOT NULL,
+        event_name TEXT NOT NULL,
+        market TEXT NOT NULL,
+        selection TEXT NOT NULL,
+        sport TEXT,
+        pick TEXT,
+        odds REAL NOT NULL,
+        base_odds REAL,
+        p_market REAL,
+        p_hist REAL,
+        hist_games INTEGER NOT NULL DEFAULT 0,
+        p REAL,
+        ev REAL,
+        verdict TEXT,
+        notes TEXT,
+        form TEXT,
+        lr_id INTEGER,
+        start_time INTEGER,
+        at INTEGER NOT NULL,
+        result INTEGER,
+        score TEXT,
+        settle_tries INTEGER NOT NULL DEFAULT 0,
+        settled_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS boost_model_start ON boost_model(start_time);
     `);
+    // Colunas novas em bancos antigos
+    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0'])
+      try {
+        db.exec(sql);
+      } catch {
+        /* já existe */
+      }
   }
 
   static async open(file: string, secret: string): Promise<BotStore> {
@@ -207,26 +368,23 @@ export class BotStore {
   }
 
   settings(userId: number): BotSettings {
-    const r = this.db.prepare('SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as
-      | { user_id: number; enabled: number; min_odds: number; terms_at: number | null }
-      | undefined;
-    return r ? { userId, enabled: !!r.enabled, minOdds: r.min_odds, termsAt: r.terms_at } : { userId, enabled: false, minOdds: DEFAULT_MIN_ODDS, termsAt: null };
+    const r = this.db.prepare('SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
+    return r ? toSettings(r) : { userId, enabled: false, minOdds: DEFAULT_MIN_ODDS, termsAt: null, mode: 'auto', modelFilter: false };
   }
 
   saveSettings(s: BotSettings): void {
     this.db
       .prepare(
-        `INSERT INTO bot_settings (user_id, enabled, min_odds, terms_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, terms_at = excluded.terms_at`,
+        `INSERT INTO bot_settings (user_id, enabled, min_odds, terms_at, mode, model_filter) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, terms_at = excluded.terms_at,
+           mode = excluded.mode, model_filter = excluded.model_filter`,
       )
-      .run(s.userId, s.enabled ? 1 : 0, s.minOdds, s.termsAt);
+      .run(s.userId, s.enabled ? 1 : 0, s.minOdds, s.termsAt, s.mode, s.modelFilter ? 1 : 0);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */
   activeUsers(): BotSettings[] {
-    return (this.db.prepare('SELECT * FROM bot_settings WHERE enabled = 1 AND terms_at IS NOT NULL').all() as Array<{ user_id: number; enabled: number; min_odds: number; terms_at: number }>).map(
-      (r) => ({ userId: r.user_id, enabled: true, minOdds: r.min_odds, termsAt: r.terms_at }),
-    );
+    return (this.db.prepare('SELECT * FROM bot_settings WHERE enabled = 1 AND terms_at IS NOT NULL').all() as unknown as SettingsRow[]).map(toSettings);
   }
 
   accounts(userId: number): BotAccount[] {
@@ -286,5 +444,93 @@ export class BotStore {
 
   bets(userId: number, sinceMs: number, limit = 500): BotBet[] {
     return (this.db.prepare('SELECT * FROM bot_bets WHERE user_id = ? AND at >= ? ORDER BY at DESC LIMIT ?').all(userId, sinceMs, limit) as unknown as BetRow[]).map(toBet);
+  }
+
+  // ---------------------------------------------------------------- escolhas manuais
+
+  picks(userId: number): Set<string> {
+    return new Set((this.db.prepare('SELECT listing_id FROM bot_picks WHERE user_id = ?').all(userId) as Array<{ listing_id: string }>).map((r) => r.listing_id));
+  }
+
+  setPick(userId: number, listingId: string, on: boolean): void {
+    if (on) this.db.prepare('INSERT OR IGNORE INTO bot_picks (user_id, listing_id, at) VALUES (?, ?, ?)').run(userId, listingId, Date.now());
+    else this.db.prepare('DELETE FROM bot_picks WHERE user_id = ? AND listing_id = ?').run(userId, listingId);
+  }
+
+  /** Escolhas antigas (aumentadas que já sumiram da lista) */
+  prunePicks(beforeMs: number): void {
+    this.db.prepare('DELETE FROM bot_picks WHERE at < ?').run(beforeMs);
+  }
+
+  // ---------------------------------------------------------------- modelo
+
+  /** Grava a análise (atualiza enquanto o jogo não começou; o resultado fica). */
+  saveModel(m: Omit<ModelRow, 'result' | 'score' | 'settleTries' | 'settledAt'>): void {
+    this.db
+      .prepare(
+        `INSERT INTO boost_model (listing_id, event_id, site, event_name, market, selection, sport, pick, odds, base_odds, p_market, p_hist, hist_games, p, ev, verdict, notes, form, lr_id, start_time, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(listing_id) DO UPDATE SET sport = excluded.sport, pick = excluded.pick, odds = excluded.odds, base_odds = excluded.base_odds,
+           p_market = excluded.p_market, p_hist = excluded.p_hist, hist_games = excluded.hist_games, p = excluded.p, ev = excluded.ev,
+           verdict = excluded.verdict, notes = excluded.notes, form = excluded.form, lr_id = COALESCE(excluded.lr_id, boost_model.lr_id),
+           start_time = excluded.start_time, at = excluded.at
+         WHERE boost_model.result IS NULL`,
+      )
+      .run(
+        m.listingId,
+        m.eventId,
+        m.site,
+        m.eventName,
+        m.market,
+        m.selection,
+        m.sport,
+        m.pick ? JSON.stringify(m.pick) : null,
+        m.odds,
+        m.baseOdds,
+        m.pMarket,
+        m.pHist,
+        m.histGames,
+        m.p,
+        m.ev,
+        m.verdict,
+        JSON.stringify(m.notes),
+        m.form ? JSON.stringify(m.form) : null,
+        m.lrId,
+        m.startTime,
+        m.at,
+      );
+  }
+
+  model(listingId: string): ModelRow | undefined {
+    const r = this.db.prepare('SELECT * FROM boost_model WHERE listing_id = ?').get(listingId) as ModelDbRow | undefined;
+    return r ? toModel(r) : undefined;
+  }
+
+  models(listingIds: string[]): Map<string, ModelRow> {
+    const out = new Map<string, ModelRow>();
+    for (const id of listingIds) {
+      const m = this.model(id);
+      if (m) out.set(id, m);
+    }
+    return out;
+  }
+
+  /** Jogos já terminados (começaram há mais de `afterMs`) com aposta que dá para conferir. */
+  toSettle(now: number, afterMs: number, maxTries: number, limit = 50): ModelRow[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM boost_model WHERE result IS NULL AND pick IS NOT NULL AND lr_id IS NOT NULL AND start_time < ? AND settle_tries < ? ORDER BY start_time LIMIT ?')
+        .all(now - afterMs, maxTries, limit) as unknown as ModelDbRow[]
+    ).map(toModel);
+  }
+
+  settleModel(listingId: string, result: boolean | null, score: string | null): void {
+    if (result === null) this.db.prepare('UPDATE boost_model SET settle_tries = settle_tries + 1, score = COALESCE(?, score) WHERE listing_id = ?').run(score, listingId);
+    else this.db.prepare('UPDATE boost_model SET result = ?, score = ?, settled_at = ? WHERE listing_id = ?').run(result ? 1 : 0, score, Date.now(), listingId);
+  }
+
+  /** Aumentadas com resultado (backtest) */
+  settled(sinceMs = 0): ModelRow[] {
+    return (this.db.prepare('SELECT * FROM boost_model WHERE result IS NOT NULL AND start_time >= ? ORDER BY start_time DESC').all(sinceMs) as unknown as ModelDbRow[]).map(toModel);
   }
 }

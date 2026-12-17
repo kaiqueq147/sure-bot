@@ -12,7 +12,7 @@
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
     "sim": "tsx src/index.ts --simulator",
-    "test": "tsx --test test/altenar.test.ts test/discord.test.ts test/engine.test.ts test/matching.test.ts test/thunderpick.test.ts test/betby.test.ts test/value.test.ts test/markets.test.ts test/persistence.test.ts test/cloudbet.test.ts test/stake.test.ts test/netStats.test.ts test/selfArb.test.ts test/hotEvents.test.ts test/sports.test.ts test/polymarketSports.test.ts test/result3.test.ts test/boosts.test.ts test/golazo.test.ts test/play99.test.ts test/fut365.test.ts test/auth.test.ts test/chute.test.ts test/oddsturbo.test.ts test/http.test.ts test/betbyBoosts.test.ts test/spartans.test.ts test/apexium.test.ts test/kalshi.test.ts test/panel.test.ts test/billing.test.ts test/bot.test.ts",
+    "test": "tsx --test test/altenar.test.ts test/discord.test.ts test/engine.test.ts test/matching.test.ts test/thunderpick.test.ts test/betby.test.ts test/value.test.ts test/markets.test.ts test/persistence.test.ts test/cloudbet.test.ts test/stake.test.ts test/netStats.test.ts test/selfArb.test.ts test/hotEvents.test.ts test/sports.test.ts test/polymarketSports.test.ts test/result3.test.ts test/boosts.test.ts test/golazo.test.ts test/play99.test.ts test/fut365.test.ts test/auth.test.ts test/chute.test.ts test/oddsturbo.test.ts test/http.test.ts test/betbyBoosts.test.ts test/spartans.test.ts test/apexium.test.ts test/kalshi.test.ts test/panel.test.ts test/billing.test.ts test/bot.test.ts test/boostModel.test.ts",
     "typecheck": "tsc --noEmit",
     "smoke": "tsx scripts/smoke.ts",
     "betako:ui": "node betako/server.mjs"

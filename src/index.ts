@@ -44,6 +44,7 @@ import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './type
 import { BOOK_NAMES, bookName } from './core/books.js';
 import { BillingService } from './billing/BillingService.js';
 import { BoostBot } from './bot/BoostBot.js';
+import { BoostAnalyzer } from './bot/boostModel.js';
 import { BotStore } from './bot/BotStore.js';
 import type { BotSite } from './bot/altenarBet.js';
 
@@ -618,6 +619,12 @@ if (config.bot.enabled) {
       () => promos(),
       () => new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.proxyUrl, minGapMs: config.bot.gapMs }, 'bot'),
       config.bot,
+      config.bot.modelIntervalMs > 0
+        ? new BoostAnalyzer(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 300 }, 'modelo'), (book) => {
+            const s = botSites.find((x) => x.book === book);
+            return s && { base: s.widgetBase, integration: s.integration, siteUrl: s.siteUrl };
+          })
+        : undefined,
     );
     bot.start();
   } catch (err) {
@@ -734,6 +741,7 @@ const server = startServer({
     'bot-deposit': (body, _p, v) => bot?.deposit(v.userId, body) ?? botOff,
     'bot-deposit-status': (body, _p, v) => bot?.depositStatus(v.userId, body) ?? botOff,
     'bot-withdraw': (body, _p, v) => bot?.withdraw(v.userId, body) ?? botOff,
+    'bot-pick': (body, _p, v) => bot?.pick(v.userId, body) ?? botOff,
     taken: (body) => {
       if (!db) return { error: 'persistência desativada (DB_ENABLED=false ou Node sem node:sqlite)' };
       const result = db.take(body);

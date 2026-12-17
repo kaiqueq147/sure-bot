@@ -40,6 +40,19 @@
         <button type="button" class="btn" id="bot-save-odds">Salvar</button>
       </div>
       <p class="hint">Só pega aumentadas com odd igual ou acima desse valor, no máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
+      <div class="mode">
+        <span class="mode-label" id="bot-mode-label">Como o bot escolhe</span>
+        <div class="seg" role="radiogroup" aria-labelledby="bot-mode-label">
+          <button type="button" role="radio" data-mode="auto" aria-checked="true">Automático</button>
+          <button type="button" role="radio" data-mode="manual" aria-checked="false">Manual</button>
+        </div>
+      </div>
+      <p class="hint" id="bot-mode-hint"></p>
+      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que o modelo marca como boas</label>
+    </section>
+    <section class="box" id="bot-model-box" hidden>
+      <h3>Desempenho do modelo</h3>
+      <div id="bot-backtest"></div>
     </section>
     <section class="box">
       <div class="box-head">
@@ -57,7 +70,23 @@
     </section>
   </div>
   <aside class="bot-side">
-    <section class="box">
+    <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
+      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas abertas <span class="n" id="bot-n-open">0</span></button>
+      <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas do bot</button>
+    </div>
+    <section class="box" id="bot-open-box" hidden>
+      <div class="box-head">
+        <h3>Aumentadas abertas</h3>
+        <div class="seg" role="tablist" aria-label="Filtrar aumentadas abertas">
+          <button type="button" role="tab" data-of="good" aria-selected="true">Boas <span class="n" id="bot-n-good">0</span></button>
+          <button type="button" role="tab" data-of="picked" aria-selected="false">Escolhidas <span class="n" id="bot-n-picked">0</span></button>
+          <button type="button" role="tab" data-of="all" aria-selected="false">Todas</button>
+        </div>
+      </div>
+      <ul class="bets" id="bot-open"></ul>
+      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e abaixo da odd mínima. Chance = probabilidade estimada pelo modelo; valor = quanto a odd aumentada paga acima do justo.</p>
+    </section>
+    <section class="box" id="bot-bets-box">
       <div class="box-head">
         <h3>Apostas</h3>
         <div class="seg" role="tablist" aria-label="Filtrar apostas">
@@ -76,6 +105,8 @@
 
   let state = null;
   let filter = 'placed';
+  let view = null;
+  let openFilter = 'good';
   /** Depósito/saque aberto num cartão: { id, kind: 'deposit'|'withdraw', pix, txId, expiresAt, status, needsDocument } */
   let money = null;
   /** Contas com "Configurar" aberto (sobrevive à atualização periódica) */
@@ -126,6 +157,14 @@
       <div><small>Status</small><strong class="${s.enabled ? 'on' : ''}">${s.enabled ? 'Apostando' : 'Parado'}</strong></div>
       <div><small>Contas ativas</small><strong>${live} de ${accs.length}</strong></div>
       <div><small>Saldo somado</small><strong>${brl(total)}</strong></div>`;
+    for (const b of document.querySelectorAll('#tab-bot [data-mode]')) b.setAttribute('aria-checked', String(b.dataset.mode === s.mode));
+    $('tab-bot').classList.toggle('manual', s.mode === 'manual');
+    $('bot-mode-hint').textContent =
+      s.mode === 'manual'
+        ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Aumentadas abertas", sozinho e no máximo da promoção.'
+        : 'Automático: o bot aposta em todas as aumentadas acima da odd mínima. Você também pode escolher outras à mão.';
+    $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
+    $('bot-model-filter').checked = s.modelFilter;
     const sel = $('bot-add-site');
     if (!sel.options.length) sel.innerHTML = state.sites.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
   }
@@ -278,10 +317,84 @@
       : `<li class="bot-empty">${filter === 'placed' ? 'Nenhuma aposta feita ainda.' : 'Nada por aqui.'}</li>`;
   }
 
+  const pct = (v, digits = 0) => (v == null ? '—' : `${(v * 100).toFixed(digits).replace('.', ',')}%`);
+  const VERDICT = { boa: 'Boa', neutra: 'Neutra', fraca: 'Fraca' };
+
+  function analysisHtml(a) {
+    if (!a) return '<div class="an pending">Modelo analisando…</div>';
+    const form = a.form && (a.form.home || a.form.away) ? `<span class="an-form" title="Últimos 5 jogos, mais recente à esquerda">forma ${esc(a.form.home || '—')} x ${esc(a.form.away || '—')}</span>` : '';
+    return `<div class="an ${esc(a.verdict ?? '')}">
+  <span class="tag v-${esc(a.verdict ?? 'none')}">${VERDICT[a.verdict] ?? 'Sem análise'}</span>
+  <span>chance ${pct(a.p)}</span>
+  <span>valor ${a.ev == null ? '—' : `${a.ev >= 0 ? '+' : ''}${pct(a.ev, 1)}`}</span>
+  ${form}
+</div>${a.notes?.length ? `<p class="an-notes">${a.notes.slice(0, 3).map(esc).join(' · ')}</p>` : ''}`;
+  }
+
+  function openItems() {
+    const all = state.open ?? [];
+    return { all, good: all.filter((o) => o.analysis?.verdict === 'boa'), picked: all.filter((o) => o.picked) };
+  }
+
+  function renderOpen() {
+    const g = openItems();
+    $('bot-n-open').textContent = g.all.length;
+    $('bot-n-good').textContent = g.good.length;
+    $('bot-n-picked').textContent = g.picked.length;
+    const items = g[openFilter];
+    const hasAcc = (site) => state.accounts.some((a) => a.site === site && a.enabled);
+    $('bot-open').innerHTML = items.length
+      ? items
+          .slice(0, 200)
+          .map((o) => {
+            const btn = o.placed
+              ? `<span class="tag placed">Apostada em ${o.placed} de ${o.accounts} conta${o.accounts > 1 ? 's' : ''}</span>`
+              : !hasAcc(o.site)
+                ? `<span class="muted">Sem conta ativa da ${esc(siteName(o.site))}</span>`
+                : o.picked
+                  ? '<button type="button" class="btn small ghost" data-pick="off">Escolhida · desfazer</button>'
+                  : '<button type="button" class="btn small" data-pick="on">Apostar</button>';
+            return `<li class="bet open ${o.picked ? 'picked' : ''}" data-listing="${esc(o.listingId)}">
+  <div class="bet-ev">${icon(o.site, 18)}<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.eventName)}</a></div>
+  <div class="bet-odds">${o.baseOdds ? `<small class="was">${odd(o.baseOdds)}</small>` : ''}<strong>${odd(o.odds)}</strong></div>
+  <div class="bet-sel">${esc(o.market)} · ${esc(o.selection)}</div>
+  <div class="bet-an">${analysisHtml(o.analysis)}</div>
+  <div class="bet-foot">${o.startTime ? `<span>jogo ${when(o.startTime)}</span>` : ''}<span>${esc(siteName(o.site))}</span><span class="bet-act">${btn}</span></div>
+</li>`;
+          })
+          .join('')
+      : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma aumentada aberta com análise boa agora.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
+  }
+
+  function renderBacktest() {
+    const bt = state.backtest;
+    $('bot-model-box').hidden = !state.model;
+    if (!bt) return;
+    const row = (label, g) =>
+      g.n
+        ? `<tr><th scope="row">${label}</th><td>${g.n}</td><td>${pct(g.hits / g.n)}</td><td>${pct(g.expected / g.n)}</td><td class="${g.roi >= 0 ? 'pos' : 'neg'}">${g.roi >= 0 ? '+' : ''}${pct(g.roi, 1)}</td></tr>`
+        : '';
+    $('bot-backtest').innerHTML = bt.all.n
+      ? `<table class="bt"><thead><tr><th scope="col">Análise</th><th scope="col">Jogos</th><th scope="col">Bateu</th><th scope="col">Previsto</th><th scope="col">Lucro por aposta</th></tr></thead>
+<tbody>${row('Boas', bt.boa)}${row('Neutras', bt.neutra)}${row('Fracas', bt.fraca)}${row('Todas', bt.all)}</tbody></table>
+<p class="hint">Cada aumentada analisada é conferida 3 h depois do jogo (vencedor, total e ambas marcam). Erro médio do modelo ${bt.brierModel == null ? '—' : bt.brierModel.toFixed(3).replace('.', ',')} contra ${bt.brierMarket == null ? '—' : bt.brierMarket.toFixed(3).replace('.', ',')} só com a odd da casa (menor é melhor).</p>`
+      : '<p class="hint">Ainda sem jogos conferidos. Cada aumentada analisada é conferida 3 h depois do jogo, e aqui aparece quantas bateram em cada faixa (boas, neutras, fracas) e o lucro por aposta.</p>';
+  }
+
+  function setView(v) {
+    view = v;
+    for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.setAttribute('aria-selected', String(b.dataset.view === v));
+    $('bot-open-box').hidden = v !== 'open';
+    $('bot-bets-box').hidden = v !== 'bets';
+  }
+
   function render() {
     renderSettings();
     renderAccounts();
     renderBets();
+    renderOpen();
+    renderBacktest();
+    if (!view) setView(state.settings.mode === 'manual' ? 'open' : 'bets');
   }
 
   async function load() {
@@ -506,7 +619,37 @@
       act(() => api('bot-account-update', { id, enabled: e.target.checked }), e.target.checked ? 'Conta ativada.' : 'Conta pausada.');
     });
 
-    const segs = document.querySelectorAll('#tab-bot .seg button');
+    for (const b of document.querySelectorAll('#tab-bot [data-mode]'))
+      b.addEventListener('click', async () => {
+        if (b.dataset.mode === state.settings.mode) return;
+        await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas abertas".' : 'Modo automático.');
+        if (b.dataset.mode === 'manual') setView('open');
+      });
+    $('bot-model-filter').addEventListener('change', (e) =>
+      act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas boas pelo modelo.' : 'Filtro do modelo desligado.'),
+    );
+    for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+    const openSegs = document.querySelectorAll('#tab-bot [data-of]');
+    for (const b of openSegs)
+      b.addEventListener('click', () => {
+        openFilter = b.dataset.of;
+        for (const x of openSegs) x.setAttribute('aria-selected', String(x === b));
+        if (state) renderOpen();
+      });
+    $('bot-open').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-pick]');
+      if (!btn) return;
+      const listingId = btn.closest('[data-listing]').dataset.listing;
+      const on = btn.dataset.pick === 'on';
+      btn.disabled = true;
+      await act(
+        () => api('bot-pick', { listingId, on }),
+        (r) => (!on ? 'Escolha desfeita.' : r.botOff ? 'Escolhida. Ligue o bot para ele apostar.' : 'Escolhida. O bot aposta em instantes.'),
+      );
+      btn.disabled = false;
+    });
+
+    const segs = document.querySelectorAll('#tab-bot [data-f]');
     for (const b of segs) {
       b.addEventListener('click', () => {
         filter = b.dataset.f;
