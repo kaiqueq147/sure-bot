@@ -179,3 +179,56 @@ test('senha errada pausa a conta em vez de insistir', async () => {
   assert.equal(store.bets(1, 0).length, 0);
   store.close();
 });
+
+test('depósito gera PIX, consulta status e saque vai só para o CPF do titular', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const sent: Array<{ url: string; body: string }> = [];
+  const jwt = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.y`;
+  const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body) });
+  let needDoc = true;
+  const http = {
+    async get(url: string) {
+      if (url.includes('/bonus/balance')) return ok({ data: { balance: 80 } });
+      if (url.includes('/balance/deposit/tx-1')) return ok({ data: 'Approved' });
+      return { status: 404, text: '' };
+    },
+    async post(url: string, body: string) {
+      sent.push({ url, body });
+      if (url.endsWith('/auth/login')) return ok({ data: { accessToken: 'site-jwt' } });
+      if (url.endsWith('/sportsbook/altenar/session')) return ok({ data: { token: 'alt' } });
+      if (url.endsWith('WidgetAuth/SignIn')) return ok({ accessToken: jwt });
+      if (url.endsWith('/balance/deposit')) {
+        const b = JSON.parse(body) as { document?: string };
+        if (needDoc && !b.document) return { status: 400, text: JSON.stringify({ status: 400, error: 'document_required' }) };
+        return ok({ data: { key: '00020126PIXCOPIAECOLA', tx_id: 'tx-1' } });
+      }
+      if (url.endsWith('/withdraw/request')) return ok({ status: 200, user_message: 'Saque em processamento' });
+      return { status: 404, text: '' };
+    },
+  } as unknown as HttpClient;
+  const bot = new BoostBot(store, [SITE], () => [], () => http, OPTS);
+  const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
+  assert.ok('account' in add && add.account);
+  const id = add.account.id;
+
+  const first = await bot.deposit(1, { id, value: '50' });
+  assert.equal(first.ok, false);
+  assert.equal('needsDocument' in first && first.needsDocument, true);
+  const dep = await bot.deposit(1, { id, value: '50', document: '123.456.789-09' });
+  assert.ok(dep.ok && 'pix' in dep && dep.pix === '00020126PIXCOPIAECOLA');
+  assert.match(('qr' in dep && dep.qr) || '', /^<svg[\s\S]*<\/svg>\s*$/, 'QR code do PIX em SVG');
+  assert.equal(JSON.parse(sent.filter((x) => x.url.endsWith('/balance/deposit')).pop()!.body).document, '12345678909');
+  assert.deepEqual(await bot.depositStatus(1, { id, txId: 'tx-1' }), { ok: true, status: 'Approved' });
+  assert.equal(store.account(id)!.balance, 80);
+
+  const w = await bot.withdraw(1, { id, value: '30,50' });
+  assert.equal(w.ok, true);
+  const wb = JSON.parse(sent.find((x) => x.url.endsWith('/withdraw/request'))!.body);
+  assert.deepEqual(wb, { gateway_id: 1, money_type_id: 1, value: 30.5 }, 'sem chave PIX: vai para o CPF do titular');
+
+  // Conta de outro usuário: nada.
+  assert.equal((await bot.withdraw(2, { id, value: 10 })).error, 'conta não encontrada');
+  assert.equal((await bot.deposit(1, { id, value: '0' })).error, 'valor inválido (mínimo R$ 1)');
+  store.close();
+  needDoc = false;
+});

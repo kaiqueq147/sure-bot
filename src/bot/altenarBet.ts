@@ -229,6 +229,14 @@ const jwtExp = (token: string): number | undefined => {
   }
 };
 
+export type DepositResult = { ok: true; pix: string; txId: string; expiresAt: number } | { ok: false; message: string; needsDocument: boolean };
+
+/** Mensagem de erro do site (evoxgames responde `user_message` em português). */
+function siteMessage(r: { status: number; json: Record<string, unknown> }): string {
+  const body = (r.json.body ?? {}) as { message?: string };
+  return String(r.json.user_message ?? body.message ?? r.json.message ?? `o site respondeu HTTP ${r.status}`);
+}
+
 interface Session {
   siteToken: string;
   widgetToken: string;
@@ -294,6 +302,42 @@ export class AltenarAccount {
     if (r.status !== 200 || !widgetToken) throw new BetError(`a Altenar recusou o login (HTTP ${r.status})`, true, 'signin');
     this.session = { siteToken: data.accessToken, widgetToken, expiresAt: jwtExp(widgetToken) ?? Date.now() + 30 * 60_000 };
     return this.session;
+  }
+
+  /**
+   * Depósito por PIX (`POST /balance/deposit {value, document?}`): devolve o copia-e-cola e o id
+   * para consultar. Alguns sites pedem o CPF no primeiro depósito (`document_required`).
+   */
+  async deposit(value: number, document?: string): Promise<DepositResult> {
+    const s = await this.ensureSession();
+    const r = await this.sitePost('/balance/deposit', { value, ...(document ? { document: document.replace(/\D/g, '') } : {}) }, s.siteToken);
+    const d = (r.json.data ?? {}) as { key?: string; tx_id?: string; qr_code?: string };
+    if (r.status === 200 && d.key && d.tx_id) return { ok: true, pix: d.key, txId: String(d.tx_id), expiresAt: Date.now() + 10 * 60_000 };
+    const body = (r.json.body ?? {}) as { error?: string };
+    const code = String(r.json.error ?? body.error ?? '');
+    const needsDocument = /document/.test(code);
+    const msg = code === 'document_required' ? 'o site pede o CPF para gerar o PIX' : code === 'document_invalid' ? 'CPF inválido' : siteMessage(r);
+    return { ok: false, message: msg, needsDocument };
+  }
+
+  /** Situação do depósito: Pending, Approved, Expired, Refused, Removed. */
+  async depositStatus(txId: string): Promise<string> {
+    const s = await this.ensureSession();
+    const r = await this.http.get(`${this.site.apiBase}/balance/deposit/${encodeURIComponent(txId)}`, this.siteHeaders(s.siteToken));
+    if (r.status !== 200) throw new BetError(`consulta do depósito falhou (HTTP ${r.status})`, true);
+    const j = JSON.parse(r.text) as { data?: unknown };
+    return String(typeof j.data === 'object' && j.data ? ((j.data as { status?: string }).status ?? '') : (j.data ?? ''));
+  }
+
+  /**
+   * Saque por PIX para o CPF do titular da conta (o padrão do site: sem chave informada). O bot
+   * nunca manda para outra chave, então quem acessa o painel não consegue desviar o dinheiro.
+   */
+  async withdraw(value: number): Promise<{ ok: boolean; message: string }> {
+    const s = await this.ensureSession();
+    const r = await this.sitePost('/withdraw/request', { gateway_id: 1, money_type_id: 1, value }, s.siteToken);
+    if (r.status === 200 || r.status === 201) return { ok: true, message: String(r.json.user_message ?? 'saque solicitado') };
+    return { ok: false, message: siteMessage(r) };
   }
 
   /** Saldo da conta em reais (undefined se o site não informar). */

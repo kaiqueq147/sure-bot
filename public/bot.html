@@ -2,110 +2,13 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/favicon-180.png" />
-    <meta name="theme-color" content="#070f20" />
     <title>Bot das aumentadas · Hero Sures</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
-    <link rel="stylesheet" href="/bot.css" />
+    <!-- O bot é uma aba do painel: este endereço só abre o painel nela. -->
+    <script>
+      try { localStorage.setItem('tab', 'bot'); } catch (e) {}
+      location.replace('/');
+    </script>
   </head>
-  <body>
-    <header class="top">
-      <a class="brand" href="/" aria-label="Hero Sures, voltar ao painel">
-        <img src="/hero-sures-112.png" width="36" height="36" alt="" />
-        <strong>Hero <span>Sures</span></strong>
-      </a>
-      <a class="back" href="/">← Painel</a>
-    </header>
-
-    <main class="wrap">
-      <div class="head">
-        <div>
-          <h1>Bot das aumentadas</h1>
-          <p class="sub">Entra nas suas contas e aposta sozinho nas aumentadas da 99play, BR365, Trunfo, Velvet Spin, Betarobet e Betou.</p>
-        </div>
-        <label class="switch big" title="Ligar ou desligar o bot">
-          <input type="checkbox" id="bot-on" />
-          <span class="track"><span class="thumb"></span></span>
-          <span class="switch-label" id="bot-on-label">Desligado</span>
-        </label>
-      </div>
-
-      <p class="alert" id="err" role="alert" hidden></p>
-
-      <section class="box" id="terms" hidden>
-        <h2>Antes de ligar</h2>
-        <ul class="terms">
-          <li>O bot aposta dinheiro de verdade, com as suas contas, sem pedir confirmação a cada aposta.</li>
-          <li>Apostar por automação pode ir contra os termos da casa e levar a limitação ou bloqueio da conta.</li>
-          <li>A senha fica guardada cifrada no servidor, só para o bot entrar. Use uma senha que você não usa em outro lugar.</li>
-          <li>Você pode desligar o bot ou apagar a conta a qualquer momento.</li>
-        </ul>
-        <label class="check"><input type="checkbox" id="terms-ok" /> Entendi e quero usar o bot por minha conta e risco</label>
-      </section>
-
-      <section class="box">
-        <h2>Ajustes</h2>
-        <div class="row">
-          <label class="field">
-            <span>Odd aumentada mínima</span>
-            <input type="number" id="min-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
-          </label>
-          <button type="button" class="btn" id="save-odds">Salvar</button>
-        </div>
-        <p class="hint">O bot só pega aumentadas com odd igual ou acima desse valor. Em cada uma, aposta o máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
-      </section>
-
-      <section class="box">
-        <div class="box-head">
-          <h2>Contas <span class="count" id="acc-count">0</span></h2>
-        </div>
-        <ul class="accounts" id="accounts"></ul>
-
-        <details class="add" id="add-box">
-          <summary class="btn ghost">+ Adicionar conta</summary>
-          <form id="add-form" autocomplete="off">
-            <label class="field">
-              <span>Site</span>
-              <select id="add-site" required></select>
-            </label>
-            <label class="field">
-              <span>E-mail ou usuário do site</span>
-              <input type="text" id="add-login" required maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" />
-            </label>
-            <label class="field">
-              <span>Senha do site</span>
-              <input type="password" id="add-pass" required maxlength="200" autocomplete="new-password" />
-            </label>
-            <label class="field">
-              <span>Teto por aposta em R$ <em>(opcional)</em></span>
-              <input type="number" id="add-max" inputmode="decimal" step="0.01" min="1" placeholder="Sem teto: o máximo da promoção" />
-            </label>
-            <button type="submit" class="btn" id="add-submit">Conectar conta</button>
-          </form>
-        </details>
-      </section>
-
-      <section class="box">
-        <div class="box-head">
-          <h2>Apostas</h2>
-          <div class="seg" role="tablist" aria-label="Filtrar apostas">
-            <button type="button" role="tab" data-f="placed" aria-selected="true">Pegas <span class="count" id="n-placed">0</span></button>
-            <button type="button" role="tab" data-f="missed" aria-selected="false">Não pegas <span class="count" id="n-missed">0</span></button>
-            <button type="button" role="tab" data-f="all" aria-selected="false">Todas</button>
-          </div>
-        </div>
-        <p class="totals" id="totals"></p>
-        <ul class="bets" id="bets"></ul>
-        <p class="hint">Últimos 7 dias. "Não pegas" mostra as recusadas pela casa, as que ainda vão ser tentadas de novo e as aumentadas abertas agora que ficaram de fora pelo seu ajuste.</p>
-      </section>
-    </main>
-
-    <script src="/bot.js" defer></script>
-  </body>
+  <body><a href="/">Abrir o painel</a></body>
 </html>

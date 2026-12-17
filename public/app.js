@@ -209,7 +209,7 @@ const state = {
 /** O que a tela mostra agora: arb | ev | hist. */
 const view = () => (state.tab === 'boost' || state.tab === 'live' ? 'arb' : state.tab);
 /** Abas fora do fluxo de cards de arbitragem/EV (sem ordenação, limite de página e filtros do topo). */
-const isPanelTab = (v) => v === 'hist' || v === 'promo' || v === 'calc';
+const isPanelTab = (v) => v === 'hist' || v === 'promo' || v === 'calc' || v === 'bot';
 /** Sure com odd aumentada (vai para a aba "Aumentadas", não para "Arbitragem"). */
 const isBoostOpp = (opp) => !!opp.boost;
 /** Jogo já começou (mesmo critério do motor de EV: horário de início no passado). */
@@ -242,7 +242,7 @@ function savedUniverse() {
 function savedTab() {
   const t = localStorage.getItem('tab');
   if (t === 'sports') return localStorage.getItem('sportsView') === 'ev' ? 'ev' : 'arb';
-  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' || t === 'live' || t === 'calc' ? t : 'arb';
+  return t === 'ev' || t === 'hist' || t === 'boost' || t === 'promo' || t === 'live' || t === 'calc' || t === 'bot' ? t : 'arb';
 }
 /** Cards por "página" de cada lista. */
 const PAGE = 60;
@@ -2055,13 +2055,14 @@ function setTab(tab) {
   document.body.dataset.tab = v;
   document.body.dataset.subtab = tab;
   document.body.dataset.universe = state.universe;
-  $('#panel-title').textContent = { arb: 'Arbitragens', live: 'Arbitragens ao vivo', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico', calc: 'Calculadora' }[tab];
+  $('#panel-title').textContent = { arb: 'Arbitragens', live: 'Arbitragens ao vivo', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico', calc: 'Calculadora', bot: 'Bot das aumentadas' }[tab];
   for (const b of document.querySelectorAll('#universe .uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
   $('#tab-arb').hidden = v !== 'arb';
   $('#tab-ev').hidden = v !== 'ev';
   $('#tab-hist').hidden = v !== 'hist';
   $('#tab-promo').hidden = v !== 'promo';
   $('#tab-calc').hidden = v !== 'calc';
+  $('#tab-bot').hidden = v !== 'bot';
   syncBoostScope();
   clearTabAlert(tab);
   for (const b of document.querySelectorAll('.tab[data-tab]')) {
@@ -2069,7 +2070,7 @@ function setTab(tab) {
     b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   }
   // "Mais" (barra do celular) fica ativo quando a aba está dentro dele.
-  $('#tab-more').classList.toggle('active', ['ev', 'hist', 'calc'].includes(tab));
+  $('#tab-more').classList.toggle('active', ['ev', 'hist', 'calc', 'bot'].includes(tab));
   // Chip de modalidade da outra categoria não existe aqui.
   if (state.game !== 'all' && !inArbCategory(state.game)) state.game = 'all';
   // Primeira vez na aba EV: pede a lista ao servidor (fica assinada até fechar a página).
@@ -2079,6 +2080,7 @@ function setTab(tab) {
   chipsSig = '';
   if (tab === 'hist') return void loadReport();
   if (tab === 'promo') return void renderPromos();
+  if (tab === 'bot') return void window.HeroBot?.show();
   if (tab === 'calc') {
     if (!calc.ownRate && calc.legs.some((l) => legCur(l) !== calc.cur)) rebalanceCalc();
     return void renderCalcTab();

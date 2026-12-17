@@ -16,6 +16,7 @@
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" /></noscript>
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/hero.css" />
+    <link rel="stylesheet" href="/bot.css" />
   </head>
   <body>
     <a class="skip-link" href="#panel-title">Ir para os resultados</a>
@@ -53,9 +54,9 @@
           <button type="button" class="tab" data-tab="calc">
             <i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i>Calculadora
           </button>
-          <a class="tab" href="/bot">
+          <button type="button" class="tab" data-tab="bot">
             <i class="ui" style="--icon: url(/icons/ui/bot.svg)"></i>Bot das aumentadas
-          </a>
+          </button>
         </div>
       </nav>
         <div class="connection">
@@ -110,9 +111,9 @@
       <button type="button" class="tab" data-tab="calc">
         <i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i><span class="tab-label">Calculadora</span>
       </button>
-      <a class="tab" href="/bot">
+      <button type="button" class="tab" data-tab="bot">
         <i class="ui" style="--icon: url(/icons/ui/bot.svg)"></i><span class="tab-label">Bot</span>
-      </a>
+      </button>
       <section class="sources" aria-label="Fontes de odds">
         <span><i class="ui" style="--icon: url(/icons/ui/activity.svg)"></i> Fontes de odds</span>
         <div class="status" id="status"></div>
@@ -323,6 +324,7 @@
         <button type="button" class="more" id="ev-more" data-kind="ev" hidden></button>
       </section>
       <section id="tab-calc" class="calc" hidden></section>
+      <section id="tab-bot" class="bot-tab" hidden></section>
       <section id="tab-hist" hidden>
         <div class="hist-box blocked-box" id="blocked-box" hidden>
           <h3>Pares bloqueados <small class="muted">(marcados como "par errado"; o bot não pareia esses eventos)</small></h3>
@@ -486,6 +488,7 @@
       </article>
     </template>
 
+    <script src="/bot.js" defer></script>
     <script src="/app.js" type="module"></script>
     <div class="toasts" id="toasts" aria-live="polite"></div>
   </body>

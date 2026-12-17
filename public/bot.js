@@ -1,5 +1,6 @@
 'use strict';
-// Bot das aumentadas: contas, ajustes e lista de apostas pegas / não pegas.
+// Aba "Bot das aumentadas" do painel: contas, ajustes e apostas pegas / não pegas.
+// O app.js chama window.HeroBot.show() quando a aba abre.
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -7,25 +8,90 @@
   const odd = (v) => Number(v).toFixed(2).replace('.', ',');
   const when = (ms) => (ms ? new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
+  const MARKUP = `
+<div class="bot-head">
+  <p class="bot-sub">Entra nas suas contas e aposta sozinho nas aumentadas da 99play, BR365, Trunfo, Velvet Spin, Betarobet e Betou.</p>
+  <label class="switch" title="Ligar ou desligar o bot">
+    <input type="checkbox" id="bot-on" />
+    <span class="track"><span class="thumb"></span></span>
+    <span class="switch-label" id="bot-on-label">Desligado</span>
+  </label>
+</div>
+<p class="alert" id="bot-err" role="alert" hidden></p>
+<section class="box" id="bot-terms" hidden>
+  <h3>Antes de ligar</h3>
+  <ul class="terms">
+    <li>O bot aposta dinheiro de verdade, com as suas contas, sem pedir confirmação a cada aposta.</li>
+    <li>Apostar por automação pode ir contra os termos da casa e levar a limitação ou bloqueio da conta.</li>
+    <li>A senha fica guardada cifrada no servidor, só para o bot entrar. Use uma senha que você não usa em outro lugar.</li>
+    <li>Você pode desligar o bot ou apagar a conta a qualquer momento.</li>
+  </ul>
+  <label class="check"><input type="checkbox" id="bot-terms-ok" /> Entendi e quero usar o bot por minha conta e risco</label>
+</section>
+<section class="box">
+  <h3>Ajustes</h3>
+  <div class="row">
+    <label class="field">
+      <span>Odd aumentada mínima</span>
+      <input type="number" id="bot-min-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
+    </label>
+    <button type="button" class="btn" id="bot-save-odds">Salvar</button>
+  </div>
+  <p class="hint">O bot só pega aumentadas com odd igual ou acima desse valor. Em cada uma, aposta o máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
+</section>
+<section class="box">
+  <div class="box-head"><h3>Contas <span class="n" id="bot-acc-count">0</span></h3></div>
+  <ul class="accounts" id="bot-accounts"></ul>
+  <details class="add" id="bot-add-box">
+    <summary class="btn ghost">+ Adicionar conta</summary>
+    <form id="bot-add-form" autocomplete="off">
+      <label class="field"><span>Site</span><select id="bot-add-site" required></select></label>
+      <label class="field"><span>E-mail ou usuário do site</span><input type="text" id="bot-add-login" required maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+      <label class="field"><span>Senha do site</span><input type="password" id="bot-add-pass" required maxlength="200" autocomplete="new-password" /></label>
+      <label class="field"><span>Teto por aposta em R$ <em>(opcional)</em></span><input type="number" id="bot-add-max" inputmode="decimal" step="0.01" min="1" placeholder="Sem teto: o máximo da promoção" /></label>
+      <button type="submit" class="btn" id="bot-add-submit">Conectar conta</button>
+    </form>
+  </details>
+</section>
+<section class="box">
+  <div class="box-head">
+    <h3>Apostas</h3>
+    <div class="seg" role="tablist" aria-label="Filtrar apostas">
+      <button type="button" role="tab" data-f="placed" aria-selected="true">Pegas <span class="n" id="bot-n-placed">0</span></button>
+      <button type="button" role="tab" data-f="missed" aria-selected="false">Não pegas <span class="n" id="bot-n-missed">0</span></button>
+      <button type="button" role="tab" data-f="all" aria-selected="false">Todas</button>
+    </div>
+  </div>
+  <p class="totals" id="bot-totals"></p>
+  <ul class="bets" id="bot-bets"></ul>
+  <p class="hint">Últimos 7 dias. "Não pegas" mostra as recusadas pela casa, as que ainda vão ser tentadas de novo e as aumentadas abertas agora que ficaram de fora pelo seu ajuste.</p>
+</section>`;
+
   let state = null;
   let filter = 'placed';
+  /** Depósito/saque aberto num cartão: { id, kind: 'deposit'|'withdraw', pix, txId, expiresAt, status, needsDocument } */
+  let money = null;
+  let moneyTimer;
+  let mounted = false;
+  let timer;
 
   function showMsg(text, ok = false) {
-    const el = $('err');
+    const el = $('bot-err');
     el.textContent = text;
     el.classList.toggle('ok', ok);
     el.hidden = !text;
-    if (text) clearTimeout(showMsg.t), (showMsg.t = setTimeout(() => (el.hidden = true), ok ? 4000 : 10000));
+    clearTimeout(showMsg.t);
+    if (text) showMsg.t = setTimeout(() => (el.hidden = true), ok ? 4000 : 10000);
   }
 
   async function api(name, body) {
-    const res = await fetch(`/api/${name}`, body === undefined ? { credentials: 'same-origin' } : {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (res.status === 401) return void (location.href = '/login?next=/bot');
+    const res = await fetch(
+      `/api/${name}`,
+      body === undefined
+        ? { credentials: 'same-origin' }
+        : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    );
+    if (res.status === 401) return void (location.href = '/login');
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) throw new Error(data.error || `erro ${res.status}`);
     return data;
@@ -37,23 +103,70 @@
     const s = state.settings;
     $('bot-on').checked = s.enabled;
     $('bot-on-label').textContent = s.enabled ? 'Ligado' : 'Desligado';
-    $('terms').hidden = !!s.termsAt;
-    if (document.activeElement !== $('min-odds')) $('min-odds').value = s.minOdds.toFixed(2);
-    $('min-odds').min = state.floorOdds;
-    const sel = $('add-site');
+    $('bot-terms').hidden = !!s.termsAt;
+    if (document.activeElement !== $('bot-min-odds')) $('bot-min-odds').value = s.minOdds.toFixed(2);
+    $('bot-min-odds').min = state.floorOdds;
+    const sel = $('bot-add-site');
     if (!sel.options.length) sel.innerHTML = state.sites.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
   }
 
   function statusOf(a) {
     if (!a.status) return '<span class="acc-status">ainda não testada</span>';
-    if (a.status === 'ok') return `<span class="acc-status ok">conectada</span>`;
+    if (a.status === 'ok') return '<span class="acc-status ok">conectada</span>';
     return `<span class="acc-status bad">${esc(a.status)}</span>`;
   }
 
-  function renderAccounts() {
+  const DEP_STATUS = { Pending: 'Aguardando o pagamento…', Approved: 'Depósito aprovado. O saldo já foi atualizado.', Expired: 'O PIX expirou. Gere outro.', Refused: 'Depósito recusado pelo site.', Removed: 'Depósito cancelado.' };
+
+  /** SVG do QR gerado pelo servidor (só aceita um <svg> simples, sem script nem eventos). */
+  const safeSvg = (svg) => typeof svg === 'string' && /^\s*<svg[\s>]/.test(svg) && !/<script|\son\w+=|javascript:/i.test(svg);
+
+  /** Painel de depósito ou saque dentro do cartão da conta. */
+  function moneyPanel(a) {
+    if (!money || money.id !== a.id) return '';
+    if (money.kind === 'withdraw') {
+      return `<div class="bot-money" data-money>
+  <p class="bot-money-title">Sacar</p>
+  <div class="row">
+    <label class="field"><span>Valor (R$)</span><input type="number" step="0.01" min="1" inputmode="decimal" data-w-value value="${a.balance != null && a.balance >= 1 ? Math.floor(a.balance * 100) / 100 : ''}" /></label>
+    <button type="button" class="btn" data-act="w-send">Sacar</button>
+    <button type="button" class="btn ghost" data-act="money-close">Cancelar</button>
+  </div>
+  <p class="hint">O PIX vai para o CPF do titular da conta no ${esc(siteName(a.site))}. O bot não aceita outra chave, por segurança.</p>
+</div>`;
+    }
+    if (money.pix) {
+      const st = money.status ?? 'Pending';
+      const left = Math.max(0, Math.round((money.expiresAt - Date.now()) / 60000));
+      return `<div class="bot-money" data-money>
+  <p class="bot-money-title">Depósito de ${brl(money.value)}</p>
+  ${safeSvg(money.qr) ? `<div class="pix-qr" role="img" aria-label="QR code do PIX de ${brl(money.value)}">${money.qr}</div><p class="hint pix-or">Escaneie no app do banco ou use o copia e cola:</p>` : ''}
+  <textarea class="pix" readonly rows="3" aria-label="Código PIX copia e cola">${esc(money.pix)}</textarea>
+  <div class="row">
+    <button type="button" class="btn" data-act="pix-copy">Copiar código</button>
+    <button type="button" class="btn ghost" data-act="money-close">${st === 'Pending' ? 'Fechar' : 'Concluir'}</button>
+  </div>
+  <p class="hint money-status ${st === 'Approved' ? 'ok' : st === 'Pending' ? '' : 'bad'}" data-dep-status role="status">${DEP_STATUS[st] ?? esc(st)}${st === 'Pending' ? ` Vale por cerca de ${left} min.` : ''}</p>
+</div>`;
+    }
+    return `<div class="bot-money" data-money>
+  <p class="bot-money-title">Depositar por PIX</p>
+  <div class="row">
+    <label class="field"><span>Valor (R$)</span><input type="number" step="0.01" min="1" inputmode="decimal" data-d-value value="${money.value ?? ''}" /></label>
+    ${money.needsDocument ? '<label class="field"><span>CPF do titular</span><input type="text" inputmode="numeric" maxlength="14" data-d-doc autocomplete="off" /></label>' : ''}
+    <button type="button" class="btn" data-act="d-send">Gerar PIX</button>
+    <button type="button" class="btn ghost" data-act="money-close">Cancelar</button>
+  </div>
+  ${money.needsDocument ? '<p class="hint">O site pede o CPF do titular da conta para o primeiro depósito.</p>' : ''}
+</div>`;
+  }
+
+  function renderAccounts(force = false) {
     const list = state.accounts;
-    $('acc-count').textContent = list.length;
-    $('accounts').innerHTML = list.length
+    $('bot-acc-count').textContent = list.length;
+    // Não redesenha com um campo em edição ou um depósito/saque aberto (a atualização periódica apagaria o que foi digitado).
+    if (!force && ($('bot-accounts').contains(document.activeElement) || money)) return;
+    $('bot-accounts').innerHTML = list.length
       ? list
           .map(
             (a) => `<li class="acc" data-id="${a.id}">
@@ -62,6 +175,11 @@
     <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
   </div>
   <div class="acc-meta"><span>${statusOf(a)}</span><span>Saldo <b>${brl(a.balance)}</b></span><span>Teto <b>${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</b></span></div>
+  <div class="acc-money-btns">
+    <button type="button" class="btn small" data-act="deposit" aria-expanded="${money?.id === a.id && money.kind === 'deposit'}">Depositar</button>
+    <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${money?.id === a.id && money.kind === 'withdraw'}">Sacar</button>
+  </div>
+  ${moneyPanel(a)}
   <div class="acc-actions">
     <label class="field"><span class="sr">Teto por aposta (R$)</span><input type="number" step="0.01" min="1" inputmode="decimal" data-max placeholder="Teto R$ (vazio = sem)" value="${a.maxStake ?? ''}" aria-label="Teto por aposta da conta ${esc(a.login)}" /></label>
     <button type="button" class="btn small ghost" data-act="max">Salvar teto</button>
@@ -72,33 +190,31 @@
 </li>`,
           )
           .join('')
-      : '<li class="empty">Nenhuma conta ainda. Adicione uma conta de um dos sites abaixo.</li>';
+      : '<li class="bot-empty">Nenhuma conta ainda. Adicione uma conta de um dos sites abaixo.</li>';
   }
 
   function betItems() {
     const placed = state.bets.filter((b) => b.status === 'placed');
-    const missed = [
-      ...state.bets.filter((b) => b.status !== 'placed'),
-      ...state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null })),
-    ];
-    return { placed, missed, all: [...state.bets, ...missed.filter((b) => b.status === 'ignored')] };
+    const ignored = state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null }));
+    const missed = [...state.bets.filter((b) => b.status !== 'placed'), ...ignored];
+    return { placed, missed, all: [...state.bets, ...ignored] };
   }
 
   const LABEL = { placed: 'Pega', failed: 'Não pega', pending: 'Vai tentar de novo', skipped: 'Não pega', ignored: 'Fora do ajuste' };
 
   function renderBets() {
     const groups = betItems();
-    $('n-placed').textContent = groups.placed.length;
-    $('n-missed').textContent = groups.missed.length;
+    $('bot-n-placed').textContent = groups.placed.length;
+    $('bot-n-missed').textContent = groups.missed.length;
     const total = groups.placed.reduce((s, b) => s + (b.stake || 0), 0);
     const ret = groups.placed.reduce((s, b) => s + (b.stake || 0) * b.odds, 0);
-    $('totals').innerHTML = groups.placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
+    $('bot-totals').innerHTML = groups.placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
     const items = groups[filter];
     const accName = (id) => {
       const a = state.accounts.find((x) => x.id === id);
       return a ? `${a.login} · ${siteName(a.site)}` : '';
     };
-    $('bets').innerHTML = items.length
+    $('bot-bets').innerHTML = items.length
       ? items
           .map(
             (b) => `<li class="bet">
@@ -109,7 +225,7 @@
 </li>`,
           )
           .join('')
-      : `<li class="empty">${filter === 'placed' ? 'Nenhuma aposta feita ainda.' : 'Nada por aqui.'}</li>`;
+      : `<li class="bot-empty">${filter === 'placed' ? 'Nenhuma aposta feita ainda.' : 'Nada por aqui.'}</li>`;
   }
 
   function render() {
@@ -121,7 +237,7 @@
   async function load() {
     try {
       state = await api('bot');
-      render();
+      if (state) render();
     } catch (err) {
       showMsg(err.message);
     }
@@ -131,7 +247,10 @@
     try {
       const r = await fn();
       if (r?.test && !r.test.ok) showMsg(`Login falhou: ${r.test.message}`);
-      else if (okText) showMsg(typeof okText === 'function' ? okText(r) : okText, true);
+      else if (okText) {
+        const text = typeof okText === 'function' ? okText(r) : okText;
+        if (text) showMsg(text, true);
+      }
       await load();
       return r;
     } catch (err) {
@@ -139,73 +258,210 @@
     }
   }
 
-  $('bot-on').addEventListener('change', async (e) => {
-    const on = e.target.checked;
-    if (on && !state.settings.termsAt && !$('terms-ok').checked) {
-      e.target.checked = false;
-      $('terms').hidden = false;
-      $('terms-ok').focus();
-      return showMsg('Leia e aceite os termos para ligar o bot.');
-    }
-    await act(() => api('bot-settings', { enabled: on, ...(on ? { acceptTerms: true } : {}) }), on ? 'Bot ligado.' : 'Bot desligado.');
-  });
+  // ---------------------------------------------------------------- depósito e saque
 
-  $('save-odds').addEventListener('click', () => act(() => api('bot-settings', { minOdds: Number(String($('min-odds').value).replace(',', '.')) }), 'Odd mínima salva.'));
-
-  $('add-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = $('add-submit');
-    btn.disabled = true;
-    btn.textContent = 'Conectando…';
-    const r = await act(
-      () => api('bot-account-add', { site: $('add-site').value, login: $('add-login').value, password: $('add-pass').value, maxStake: $('add-max').value || null }),
-      (r) => (r.test?.ok ? `Conta conectada${r.test.balance != null ? `, saldo ${brl(r.test.balance)}` : ''}.` : ''),
-    );
-    btn.disabled = false;
-    btn.textContent = 'Conectar conta';
-    if (r?.ok) {
-      $('add-form').reset();
-      $('add-box').open = false;
-    }
-  });
-
-  $('accounts').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button[data-act]');
-    if (!btn) return;
-    const li = btn.closest('.acc');
-    const id = Number(li.dataset.id);
-    const a = state.accounts.find((x) => x.id === id);
-    const kind = btn.dataset.act;
-    if (kind === 'remove') {
-      if (!confirm(`Remover a conta ${a.login}? O histórico de apostas fica.`)) return;
-      return act(() => api('bot-account-remove', { id }), 'Conta removida.');
-    }
-    btn.disabled = true;
-    if (kind === 'test') await act(() => api('bot-account-test', { id }), (r) => (r.test?.ok ? `Login ok${r.test.balance != null ? `, saldo ${brl(r.test.balance)}` : ''}.` : ''));
-    if (kind === 'max') await act(() => api('bot-account-update', { id, maxStake: li.querySelector('[data-max]').value || null }), 'Teto salvo.');
-    if (kind === 'pass') {
-      const pass = prompt(`Nova senha de ${a.login}:`);
-      if (pass) await act(() => api('bot-account-update', { id, password: pass }), (r) => (r.test?.ok ? 'Senha trocada, login ok.' : ''));
-    }
-    btn.disabled = false;
-  });
-
-  $('accounts').addEventListener('change', (e) => {
-    if (e.target.dataset.act !== 'toggle') return;
-    const id = Number(e.target.closest('.acc').dataset.id);
-    act(() => api('bot-account-update', { id, enabled: e.target.checked }), e.target.checked ? 'Conta ativada.' : 'Conta pausada.');
-  });
-
-  for (const b of document.querySelectorAll('.seg button')) {
-    b.addEventListener('click', () => {
-      filter = b.dataset.f;
-      for (const x of document.querySelectorAll('.seg button')) x.setAttribute('aria-selected', String(x === b));
-      if (state) renderBets();
-    });
+  function stopPoll() {
+    clearInterval(moneyTimer);
+    moneyTimer = undefined;
   }
 
-  load();
-  setInterval(() => {
-    if (!document.hidden) load();
-  }, 30_000);
+  function openMoney(id, kind) {
+    stopPoll();
+    money = money && money.id === id && money.kind === kind ? null : { id, kind };
+    renderAccounts(true);
+    $('bot-accounts').querySelector('[data-money] input')?.focus();
+  }
+
+  function closeMoney() {
+    stopPoll();
+    money = null;
+    renderAccounts(true);
+    load();
+  }
+
+  function updateDepStatus() {
+    const el = $('bot-accounts').querySelector('[data-dep-status]');
+    if (!el || !money) return;
+    renderAccounts(true);
+  }
+
+  function pollDeposit() {
+    stopPoll();
+    moneyTimer = setInterval(async () => {
+      if (!money?.txId) return stopPoll();
+      if (document.hidden) return;
+      try {
+        const r = await api('bot-deposit-status', { id: money.id, txId: money.txId });
+        if (!money || !r.ok || !r.status) return;
+        money.status = r.status;
+        if (r.status !== 'Pending') {
+          stopPoll();
+          if (r.status === 'Approved') {
+            state = (await api('bot')) ?? state;
+            showMsg('Depósito aprovado.', true);
+          }
+        }
+        updateDepStatus();
+      } catch {
+        /* tenta de novo no próximo ciclo */
+      }
+    }, 10_000);
+  }
+
+  async function sendDeposit(li, btn) {
+    const value = Number(String(li.querySelector('[data-d-value]')?.value ?? '').replace(',', '.'));
+    if (!(value >= 1)) return showMsg('Informe um valor de pelo menos R$ 1.');
+    const doc = li.querySelector('[data-d-doc]')?.value || undefined;
+    btn.disabled = true;
+    btn.textContent = 'Gerando…';
+    try {
+      const r = await api('bot-deposit', { id: money.id, value, document: doc });
+      if (r.ok) {
+        Object.assign(money, { pix: r.pix, qr: r.qr, txId: r.txId, expiresAt: r.expiresAt, value: r.value, status: 'Pending' });
+        renderAccounts(true);
+        pollDeposit();
+      } else {
+        money.value = value;
+        if (r.needsDocument) money.needsDocument = true;
+        renderAccounts(true);
+        showMsg(`Depósito não gerado: ${r.message}`);
+        $('bot-accounts').querySelector(r.needsDocument ? '[data-d-doc]' : '[data-d-value]')?.focus();
+      }
+    } catch (err) {
+      showMsg(err.message);
+      btn.disabled = false;
+      btn.textContent = 'Gerar PIX';
+    }
+  }
+
+  async function copyPix(li) {
+    const ta = li.querySelector('.pix');
+    try {
+      await navigator.clipboard.writeText(ta.value);
+    } catch {
+      ta.select();
+      document.execCommand('copy');
+    }
+    showMsg('Código PIX copiado. Cole no app do seu banco.', true);
+  }
+
+  async function sendWithdraw(li, btn, a) {
+    const value = Number(String(li.querySelector('[data-w-value]')?.value ?? '').replace(',', '.'));
+    if (!(value >= 1)) return showMsg('Informe um valor de pelo menos R$ 1.');
+    if (!confirm(`Sacar ${brl(value)} da conta ${a.login} (${siteName(a.site)}) para o CPF do titular?`)) return;
+    btn.disabled = true;
+    btn.textContent = 'Sacando…';
+    try {
+      const r = await api('bot-withdraw', { id: a.id, value });
+      if (r.ok) {
+        showMsg(`Saque de ${brl(value)} solicitado. ${r.message && r.message !== 'saque solicitado' ? r.message : ''}`.trim(), true);
+        closeMoney();
+        return;
+      }
+      showMsg(`Saque não feito: ${r.message}`);
+    } catch (err) {
+      showMsg(err.message);
+    }
+    btn.disabled = false;
+    btn.textContent = 'Sacar';
+  }
+
+  function bind() {
+    $('bot-on').addEventListener('change', async (e) => {
+      const on = e.target.checked;
+      if (on && !state.settings.termsAt && !$('bot-terms-ok').checked) {
+        e.target.checked = false;
+        $('bot-terms').hidden = false;
+        $('bot-terms-ok').focus();
+        return showMsg('Leia e aceite os termos para ligar o bot.');
+      }
+      await act(() => api('bot-settings', { enabled: on, ...(on ? { acceptTerms: true } : {}) }), on ? 'Bot ligado.' : 'Bot desligado.');
+    });
+
+    $('bot-save-odds').addEventListener('click', () =>
+      act(() => api('bot-settings', { minOdds: Number(String($('bot-min-odds').value).replace(',', '.')) }), 'Odd mínima salva.'),
+    );
+
+    $('bot-add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('bot-add-submit');
+      btn.disabled = true;
+      btn.textContent = 'Conectando…';
+      const r = await act(
+        () => api('bot-account-add', { site: $('bot-add-site').value, login: $('bot-add-login').value, password: $('bot-add-pass').value, maxStake: $('bot-add-max').value || null }),
+        (r) => (r.test?.ok ? `Conta conectada${r.test.balance != null ? `, saldo ${brl(r.test.balance)}` : ''}.` : ''),
+      );
+      btn.disabled = false;
+      btn.textContent = 'Conectar conta';
+      if (r?.ok) {
+        $('bot-add-form').reset();
+        $('bot-add-box').open = false;
+      }
+    });
+
+    $('bot-accounts').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const li = btn.closest('.acc');
+      const id = Number(li.dataset.id);
+      const a = state.accounts.find((x) => x.id === id);
+      const kind = btn.dataset.act;
+      if (kind === 'deposit' || kind === 'withdraw') return openMoney(id, kind);
+      if (kind === 'money-close') return closeMoney();
+      if (kind === 'pix-copy') return copyPix(li);
+      if (kind === 'd-send') return sendDeposit(li, btn);
+      if (kind === 'w-send') return sendWithdraw(li, btn, a);
+      if (kind === 'remove') {
+        if (!confirm(`Remover a conta ${a.login}? O histórico de apostas fica.`)) return;
+        return act(() => api('bot-account-remove', { id }), 'Conta removida.');
+      }
+      btn.disabled = true;
+      if (kind === 'test') await act(() => api('bot-account-test', { id }), (r) => (r.test?.ok ? `Login ok${r.test.balance != null ? `, saldo ${brl(r.test.balance)}` : ''}.` : ''));
+      if (kind === 'max') {
+        const value = li.querySelector('[data-max]').value || null;
+        btn.blur();
+        await act(() => api('bot-account-update', { id, maxStake: value }), 'Teto salvo.');
+      }
+      if (kind === 'pass') {
+        const pass = prompt(`Nova senha de ${a.login}:`);
+        if (pass) await act(() => api('bot-account-update', { id, password: pass }), (r) => (r.test?.ok ? 'Senha trocada, login ok.' : ''));
+      }
+      btn.disabled = false;
+    });
+
+    $('bot-accounts').addEventListener('change', (e) => {
+      if (e.target.dataset.act !== 'toggle') return;
+      const id = Number(e.target.closest('.acc').dataset.id);
+      e.target.blur();
+      act(() => api('bot-account-update', { id, enabled: e.target.checked }), e.target.checked ? 'Conta ativada.' : 'Conta pausada.');
+    });
+
+    const segs = document.querySelectorAll('#tab-bot .seg button');
+    for (const b of segs) {
+      b.addEventListener('click', () => {
+        filter = b.dataset.f;
+        for (const x of segs) x.setAttribute('aria-selected', String(x === b));
+        if (state) renderBets();
+      });
+    }
+  }
+
+  /** Aba aberta: monta na primeira vez, carrega e atualiza a cada 30 s enquanto ela estiver na tela. */
+  function show() {
+    const root = $('tab-bot');
+    if (!root) return;
+    if (!mounted) {
+      root.innerHTML = MARKUP;
+      bind();
+      mounted = true;
+    }
+    load();
+    clearInterval(timer);
+    timer = setInterval(() => {
+      if (root.hidden) return void clearInterval(timer);
+      if (!document.hidden) load();
+    }, 30_000);
+  }
+
+  window.HeroBot = { show };
 })();

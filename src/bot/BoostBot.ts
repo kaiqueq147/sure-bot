@@ -31,6 +31,17 @@ export interface IgnoredBoost {
   reason: string;
 }
 
+/** QR code do PIX copia e cola em SVG (preto no branco, com margem, para qualquer app de banco ler). */
+async function pixQr(pix: string): Promise<string | undefined> {
+  try {
+    const QRCode = (await import('qrcode')).default;
+    return await QRCode.toString(pix, { type: 'svg', margin: 2, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } });
+  } catch (err) {
+    log.warn('QR code do PIX falhou', err);
+    return undefined;
+  }
+}
+
 const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.selection.includes(' + ');
 
 /**
@@ -314,6 +325,69 @@ export class BoostBot {
     const a = this.owned(userId, (body as { id?: unknown } | null)?.id);
     if (!a) return { error: 'conta não encontrada' };
     return { ok: true, test: await this.test(a), account: this.store.account(a.id) };
+  }
+
+  private parseValue(v: unknown): number | undefined {
+    const n = Number(String(v ?? '').replace(',', '.'));
+    return Number.isFinite(n) && n >= 1 && n <= 100_000 ? floorCents(n) : undefined;
+  }
+
+  /** Gera um PIX de depósito na conta (o usuário paga no app do banco). */
+  async deposit(userId: number, body: unknown) {
+    const b = (body ?? {}) as { id?: unknown; value?: unknown; document?: unknown };
+    const a = this.owned(userId, b.id);
+    if (!a) return { error: 'conta não encontrada' };
+    const value = this.parseValue(b.value);
+    if (!value) return { error: 'valor inválido (mínimo R$ 1)' };
+    const doc = typeof b.document === 'string' ? b.document.replace(/\D/g, '') : '';
+    if (doc && doc.length !== 11) return { error: 'CPF precisa ter 11 números' };
+    try {
+      const r = await this.account(a).deposit(value, doc || undefined);
+      if (!r.ok) return { ok: false, message: r.message, needsDocument: r.needsDocument };
+      log.info(`bot: PIX de depósito gerado conta ${a.id} (${a.site}) R$ ${value}`);
+      return { ok: true, pix: r.pix, qr: await pixQr(r.pix), txId: r.txId, expiresAt: r.expiresAt, value };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err), needsDocument: false };
+    }
+  }
+
+  /** Situação do depósito; aprovado: atualiza o saldo e volta a varrer (pode ter aumentada esperando). */
+  async depositStatus(userId: number, body: unknown) {
+    const b = (body ?? {}) as { id?: unknown; txId?: unknown };
+    const a = this.owned(userId, b.id);
+    if (!a) return { error: 'conta não encontrada' };
+    if (typeof b.txId !== 'string' || !/^[\w-]{1,100}$/.test(b.txId)) return { error: 'depósito inválido' };
+    try {
+      const acc = this.account(a);
+      const status = await acc.depositStatus(b.txId);
+      if (status === 'Approved') {
+        const balance = await acc.balance().catch(() => undefined);
+        this.store.setAccountStatus(a.id, 'ok', balance);
+        this.kick();
+      }
+      return { ok: true, status };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** Saque por PIX para o CPF do titular da conta. */
+  async withdraw(userId: number, body: unknown) {
+    const b = (body ?? {}) as { id?: unknown; value?: unknown };
+    const a = this.owned(userId, b.id);
+    if (!a) return { error: 'conta não encontrada' };
+    const value = this.parseValue(b.value);
+    if (!value) return { error: 'valor inválido (mínimo R$ 1)' };
+    try {
+      const acc = this.account(a);
+      const r = await acc.withdraw(value);
+      const balance = await acc.balance().catch(() => undefined);
+      if (balance !== undefined) this.store.setAccountStatus(a.id, 'ok', balance);
+      log.info(`bot: saque conta ${a.id} (${a.site}) R$ ${value}: ${r.ok ? 'solicitado' : r.message}`);
+      return { ok: r.ok, message: r.message, balance };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   removeAccount(userId: number, body: unknown) {
