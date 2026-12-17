@@ -250,5 +250,12 @@
 .bot-tab .bt .pos { color: var(--b-green); }
 .bot-tab .bt .neg { color: var(--b-red); }
 @media (min-width: 1180px) { .bot-tab .bot-side #bot-open { max-height: calc(100dvh - 300px); overflow-y: auto; padding-right: 4px; } }
-/* Manual no celular: a lista para escolher vem antes das contas */
-@media (max-width: 1179px) { .bot-tab.manual .bot-side { order: -1; } }
+/* Desempenho do modelo: recolhido, abre ao tocar */
+.bot-tab .model-box { padding: 0 16px; }
+.bot-tab .model-box[hidden] { display: none; }
+.bot-tab .model-box > summary { cursor: pointer; list-style: none; min-height: 44px; display: flex; align-items: center; color: var(--b-muted); font-size: 14px; }
+.bot-tab .model-box > summary::-webkit-details-marker { display: none; }
+.bot-tab .model-box > summary::after { content: "▾"; margin-left: 6px; transition: transform .15s; }
+.bot-tab .model-box[open] > summary::after { transform: rotate(180deg); }
+.bot-tab .model-box[open] { padding-bottom: 16px; }
+@media (prefers-reduced-motion: reduce) { .bot-tab .model-box > summary::after { transition: none; } }

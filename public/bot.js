@@ -50,10 +50,6 @@
       <p class="hint" id="bot-mode-hint"></p>
       <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que o modelo marca como boas</label>
     </section>
-    <section class="box" id="bot-model-box" hidden>
-      <h3>Desempenho do modelo</h3>
-      <div id="bot-backtest"></div>
-    </section>
     <section class="box">
       <div class="box-head">
         <h3>Contas <span class="n" id="bot-acc-count">0</span></h3>
@@ -68,11 +64,15 @@
       </form>
       <div id="bot-accounts"></div>
     </section>
+    <details class="box model-box" id="bot-model-box" hidden>
+      <summary>Ver desempenho do modelo</summary>
+      <div id="bot-backtest"></div>
+    </details>
   </div>
   <aside class="bot-side">
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
-      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas abertas <span class="n" id="bot-n-open">0</span></button>
       <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas do bot</button>
+      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas abertas <span class="n" id="bot-n-open">0</span></button>
     </div>
     <section class="box" id="bot-open-box" hidden>
       <div class="box-head">
@@ -394,7 +394,7 @@
     renderBets();
     renderOpen();
     renderBacktest();
-    if (!view) setView(state.settings.mode === 'manual' ? 'open' : 'bets');
+    if (!view) setView('bets');
   }
 
   async function load() {
@@ -623,7 +623,6 @@
       b.addEventListener('click', async () => {
         if (b.dataset.mode === state.settings.mode) return;
         await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas abertas".' : 'Modo automático.');
-        if (b.dataset.mode === 'manual') setView('open');
       });
     $('bot-model-filter').addEventListener('change', (e) =>
       act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas boas pelo modelo.' : 'Filtro do modelo desligado.'),
