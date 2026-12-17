@@ -173,6 +173,18 @@ test('servidor: acesso vencido vai para /assinar; páginas e rotas de pagamento 
     assert.equal((await post(`/api/admin/users/${id}/access`, { days: 30 }, admin)).status, 200);
     assert.equal((await fetch(`${base}/api/ping`, { headers: { cookie: cli } })).status, 200);
     assert.equal((await post(`/api/admin/users/${id}/access`, { days: 30 }, cli)).status, 403);
+
+    // todos sem prazo -> 30 dias (o admin fica sem prazo; quem já tem prazo não muda)
+    const old = auth.store.create({ email: 'antigo@x.com', name: 'Antigo', role: 'user', passwordHash: 'x' });
+    const cliUntil = auth.store.byId(id)!.paidUntil;
+    assert.equal((await post('/api/admin/users/access-all', { days: 30 }, cli)).status, 403);
+    const all = await post('/api/admin/users/access-all', { days: 30 }, admin);
+    assert.equal(all.status, 200);
+    assert.equal((await all.json()).changed, 1);
+    const until = auth.store.byId(old.id)!.paidUntil!;
+    assert.ok(Math.abs(until - (Date.now() + 30 * 86_400_000)) < 60_000);
+    assert.equal(auth.store.byId(id)!.paidUntil, cliUntil);
+    assert.equal(auth.store.list().find((u) => u.role === 'admin')!.paidUntil, null);
   } finally {
     await server.close();
     auth.close();

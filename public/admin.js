@@ -98,8 +98,10 @@ function openSection(sec) {
 }
 
 // ---------- usuários ----------
+let lastUsers = [];
 async function loadUsers() {
   const users = await api('/api/admin/users');
+  lastUsers = users;
   const tbody = $('#users-table tbody');
   tbody.replaceChildren();
   if (!users.length) tbody.append(el('tr', {}, el('td', { class: 'empty', colspan: 7, text: 'Nenhum usuário.' })));
@@ -276,6 +278,18 @@ async function deleteUser(u) {
 
 // Novo usuário
 const userDialog = $('#user-dialog');
+$('#all-30').addEventListener('click', async () => {
+  const n = lastUsers.filter((u) => u.role !== 'admin' && u.paidUntil == null).length;
+  if (!n) return toast('Nenhum usuário sem prazo.');
+  if (!(await confirmBox(`Mudar ${n} usuário${n > 1 ? 's' : ''} sem prazo para 30 dias de acesso a partir de hoje? Depois disso, quem não renovar perde o acesso.`, 'Mudar para 30 dias'))) return;
+  try {
+    const r = await api('/api/admin/users/access-all', { method: 'POST', body: { days: 30 } });
+    toast(`${r.changed} usuário${r.changed === 1 ? '' : 's'} agora com 30 dias.`);
+    loadUsers();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
 $('#new-user').addEventListener('click', () => {
   $('#user-form').reset();
   $('#u-password').value = genPassword();

@@ -50,7 +50,10 @@
             <h1>Usuários</h1>
             <p class="muted">Quem pode entrar no painel. Administradores também gerenciam usuários.</p>
           </div>
-          <button type="button" class="btn-primary btn-inline" id="new-user"><i class="ui" style="--icon: url(/icons/ui/plus.svg)"></i>Novo usuário</button>
+          <div class="sec-actions">
+            <button type="button" class="btn-ghost" id="all-30" title="Quem está sem prazo passa a vencer em 30 dias (administradores ficam de fora)">Sem prazo → 30 dias</button>
+            <button type="button" class="btn-primary btn-inline" id="new-user"><i class="ui" style="--icon: url(/icons/ui/plus.svg)"></i>Novo usuário</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="admin-table" id="users-table">

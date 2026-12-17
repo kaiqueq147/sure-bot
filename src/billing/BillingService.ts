@@ -450,12 +450,12 @@ export class BillingService {
   }
 
   /**
-   * `/pay/*` (público) e `/api/admin/payments*`, `/api/admin/users/:id/access` (admin).
+   * `/pay/*` (público) e `/api/admin/payments*`, `/api/admin/users/:id/access` e `/api/admin/users/access-all` (admin).
    * `true` = já respondeu.
    */
   async handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     const p = url.pathname;
-    const adminRoute = p === '/api/admin/payments' || /^\/api\/admin\/payments\/\d+\/confirm$/.test(p) || /^\/api\/admin\/users\/\d+\/access$/.test(p);
+    const adminRoute = p === '/api/admin/payments' || /^\/api\/admin\/payments\/\d+\/confirm$/.test(p) || /^\/api\/admin\/users\/\d+\/access$/.test(p) || p === '/api/admin/users/access-all';
     if (!p.startsWith('/pay/') && !adminRoute) return false;
     const method = req.method ?? 'GET';
     try {
@@ -519,6 +519,17 @@ export class BillingService {
       if (!pay) throw new HttpError(404, 'Pagamento não encontrado.');
       const out = pay.status === 'paid' ? pay : this.markPaid(pay, null, `confirmado manualmente por ${me.email}`, null);
       return json(res, 200, { ok: true, status: out.status });
+    }
+    // Todos os usuários sem prazo (menos administradores) passam a vencer em `days` dias.
+    if (p === '/api/admin/users/access-all' && method === 'POST') {
+      const body = await readBody(req);
+      const days = Number(body.days);
+      if (!Number.isFinite(days) || days < 1 || days > 3650) throw new HttpError(400, 'Informe days entre 1 e 3650.');
+      const until = Date.now() + days * 86_400_000;
+      const targets = this.auth.store.list().filter((u) => u.role !== 'admin' && u.paidUntil == null);
+      for (const u of targets) this.auth.store.setPaidUntil(u.id, until);
+      log.info(`${targets.length} usuários sem prazo mudados para ${days} dias por ${me.email}`);
+      return json(res, 200, { ok: true, changed: targets.length, until });
     }
     const access = p.match(/^\/api\/admin\/users\/(\d+)\/access$/);
     if (access && method === 'POST') {
