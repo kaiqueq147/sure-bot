@@ -44,6 +44,16 @@ const httpBrowser = env("HTTP_BROWSER", "chrome131");
 const httpProxy = env("HTTP_PROXY_URL");
 const httpGap = num("HTTP_GAP_MS", 500);
 
+/**
+ * Listas de promoções das casas da Altenar usadas como fonte comum: o site da Betou e o da BR365 só
+ * mostram 20 aumentadas, então as outras da mesma odd (o id da odd é o mesmo em toda a Altenar) são
+ * procuradas nas listas das outras casas e confirmadas no widget com a integração de cada casa.
+ */
+const altenarPool = list(
+  "ALTENAR_POOL_URLS",
+  "https://99play.io/sports-native-api/api/v2/promotions?integration=24games1,https://br365.io/sports-native-api/api/v2/promotions?integration=24games2,https://betou.fun/sports-native-api/api/v2/promotions?integration=apuesterapido5",
+);
+
 /** Pasta dos dados persistentes (no Railway, o volume) */
 const dataDir = volume || "data";
 
@@ -64,6 +74,7 @@ function altenarBoostSite(prefix: string, siteUrl: string, integration: string, 
     intervalMs: num(`${prefix}_INTERVAL_MS`, 3 * 60_000),
     maxDetails: num(`${prefix}_MAX_DETAILS`, 10),
     commissionPct: num(`${prefix}_COMMISSION_PCT`, 0),
+    poolUrls: altenarPool,
   };
 }
 
@@ -377,6 +388,7 @@ export const config = {
     commissionPct: num("PLAY99_COMMISSION_PCT", 0),
     /** Lista de promoções do site: o widget da Altenar parou de marcar as aumentadas da 99play. */
     promotionsPath: env("PLAY99_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games1"),
+    poolUrls: altenarPool,
   },
 
   /** br365.io: a mesma plataforma (Altenar) do 99play, integração 24games2, mais a lista de promoções do site */
@@ -392,6 +404,7 @@ export const config = {
     intervalMs: num("BR365_INTERVAL_MS", 3 * 60_000),
     maxDetails: num("BR365_MAX_DETAILS", 10),
     commissionPct: num("BR365_COMMISSION_PCT", 0),
+    poolUrls: altenarPool,
   },
 
   /**

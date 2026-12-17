@@ -94,3 +94,22 @@ test('aumentada da lista do site só fica na casa se o widget dela confirma o au
   };
   assert.equal((await src.ownBoosts([listing(1, 1.5), listing(3, 1.5)])).length, 2);
 });
+
+test('aumentada cortada da lista do site é achada na lista de outra casa e entra com o id daqui', async () => {
+  const { Play99BoostSource } = await import('../src/sources/play99Boosts.js');
+  const promo = (promoId: string, oddId: number, name: string) => ({
+    id: promoId, price: 1.5, basePrice: 1.2,
+    action: { selections: [{ odd: { id: oddId, name, price: 1.2, preBoostedPrice: 1.2, boostInfo: { id: Number(promoId), price: 1.5 } }, market: { id: 1, name: 'Chutes' }, event: { id: 10, name: 'Pafos FC vs. Hearts', sportId: 66, catId: 1, champId: 2, startDate: new Date(Date.now() + 3_600_000).toISOString() } }] },
+  });
+  const src = new Play99BoostSource({ book: 'betou', siteUrl: 'https://betou.fun', apiBase: 'https://w/', integration: 'apuesterapido5', countsUrl: '', sports: [], intervalMs: 1, maxDetails: 0, poolUrls: ['https://99play.io/lista'], http: {} as never } as never) as unknown as {
+    get: (m: string, p: Record<string, string>) => Promise<unknown>;
+    request: (url: string) => Promise<{ status: number; text: string }>;
+    poolBoosts: (have: Set<string>) => Promise<Array<{ id: string; odds: number; betsLimit?: number; url: string }>>;
+  };
+  // Lista da 99play: 3 odds. A 100 já está na lista da Betou; a 200 é aumentada aqui; a 300 não.
+  src.request = async () => ({ status: 200, text: JSON.stringify({ data: [promo('1', 100, 'A'), promo('2', 200, 'Mais de 1,5'), promo('3', 300, 'C')] }) });
+  src.get = async () => ({ odds: [{ id: 200, price: 1.2, boostInfo: { id: 777, price: 1.5, betsLimit: 500 } }, { id: 300, price: 1.25 }] });
+  const out = await src.poolBoosts(new Set(['100']));
+  assert.deepEqual(out.map((l) => [l.id, l.odds, l.betsLimit]), [['betou:777:200', 1.5, 500]], 'só a 200, com o id e o limite da Betou');
+  assert.match(out[0].url, /^https:\/\/betou\.fun\//, 'link da própria casa');
+});

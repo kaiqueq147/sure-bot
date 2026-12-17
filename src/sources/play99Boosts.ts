@@ -396,6 +396,39 @@ export function parseNativePromos(list: NativePromo[], siteUrl: string, sports: 
   return out;
 }
 
+/** `boostInfo` de uma odd no widget */
+interface AltenarBoostInfo {
+  id?: number;
+  price?: number;
+  endDate?: string;
+  betsLimit?: number | null;
+  isWelcome?: boolean;
+}
+
+interface WidgetBoost {
+  id?: number;
+  price: number;
+  base?: number;
+  betsLimit?: number;
+  endDate?: string;
+  welcome: boolean;
+}
+
+/** Listas de promoções das casas, divididas entre as fontes (cada lista é lida uma vez por minuto). */
+const POOL_TTL_MS = 60_000;
+const poolCache = new Map<string, { at: number; data: Promise<NativePromo[]> }>();
+function poolList(url: string, fetch: () => Promise<{ status: number; text: string }>): Promise<NativePromo[]> {
+  const hit = poolCache.get(url);
+  if (hit && Date.now() - hit.at < POOL_TTL_MS) return hit.data;
+  const data = fetch().then((r) => {
+    if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+    return (JSON.parse(r.text) as { data?: NativePromo[] }).data ?? [];
+  });
+  data.catch(() => poolCache.delete(url));
+  poolCache.set(url, { at: Date.now(), data });
+  return data;
+}
+
 /** Id da promoção num item da lista (`play99:<promoId>:<odd>`) */
 const promoIdOf = (id: string) => id.split(':')[1];
 
@@ -420,6 +453,12 @@ export interface Play99Options {
   siteUrl: string;
   /** Lista de promoções própria do site (br365), relativa ao site; vazio desliga */
   promotionsPath?: string;
+  /**
+   * Listas de promoções de outras casas da Altenar (URLs completas). A lista de cada site vem
+   * cortada (20 itens na Betou e na BR365): as odds dessas listas são conferidas no widget com a
+   * integração desta casa, e as aumentadas que existem aqui entram com o id e o limite daqui.
+   */
+  poolUrls?: string[];
   /** Base dos métodos do widget (…/api/widget/) */
   apiBase: string;
   /** Contador de apostas das aumentadas (POST {"integration", "itemIds": [...]}) */
@@ -551,24 +590,80 @@ export class Play99BoostSource extends EventEmitter implements Source {
    * se aqui ela é outra). "Criar aposta" não dá para conferir: fica só se as seleções únicas da lista
    * confirmarem que a lista é desta casa. Se o widget não responder, a lista passa como veio.
    */
+  /**
+   * Aumentos desta casa nas odds pedidas: o widget com a integração daqui só traz `boostInfo` onde o
+   * aumento existe aqui. `seen` são as odds que o widget devolveu (as outras são de jogo fechado).
+   */
+  private async widgetBoosts(oddIds: number[]): Promise<{ boosted: Map<number, WidgetBoost>; seen: Set<number> }> {
+    const boosted = new Map<number, WidgetBoost>();
+    const seen = new Set<number>();
+    const ids = [...new Set(oddIds)];
+    for (let i = 0; i < ids.length; i += 40) {
+      if (i) await sleep(300);
+      const r = await this.get<{ odds?: Array<{ id: number; price?: number; boostInfo?: AltenarBoostInfo | null }> }>('GetEventsByOdds', { oddIds: ids.slice(i, i + 40).join(',') });
+      for (const o of r.odds ?? []) {
+        seen.add(o.id);
+        const bi = o.boostInfo;
+        if (bi?.price && bi.price > 1) boosted.set(o.id, { id: bi.id, price: bi.price, base: o.price, betsLimit: bi.betsLimit ?? undefined, endDate: bi.endDate, welcome: !!bi.isWelcome });
+      }
+    }
+    return { boosted, seen };
+  }
+
+  /**
+   * Aumentadas desta casa que a lista do próprio site cortou: as odds das listas das outras casas
+   * (`poolUrls`) que, no widget daqui, estão aumentadas. Entram com o id da promoção daqui, a odd e o
+   * limite daqui. Só seleção única ("Criar aposta" não dá para conferir).
+   */
+  private async poolBoosts(have: Set<string>): Promise<PromoListing[]> {
+    const urls = (this.opts.poolUrls ?? []).filter((u) => !this.opts.promotionsPath || new URL(u).href !== new URL(this.opts.promotionsPath, this.opts.siteUrl).href);
+    if (!urls.length) return [];
+    const now = Date.now();
+    const byOdd = new Map<string, PromoListing>();
+    for (const url of urls) {
+      const data = await poolList(url, () => this.request(url)).catch((err) => {
+        this.log.warn(`lista de promoções ${new URL(url).host} falhou`, err);
+        return [] as NativePromo[];
+      });
+      for (const l of parseNativePromos(data, this.opts.siteUrl, SPORT_NAMES, now, this.book)) {
+        const odd = l.id.split(':').pop()!;
+        if (have.has(odd) || byOdd.has(odd) || /^Criar aposta/i.test(l.market) || l.selection.includes(' + ')) continue;
+        byOdd.set(odd, l);
+      }
+    }
+    if (!byOdd.size) return [];
+    const { boosted } = await this.widgetBoosts([...byOdd.keys()].map(Number));
+    const out: PromoListing[] = [];
+    for (const [odd, l] of byOdd) {
+      const b = boosted.get(Number(odd));
+      if (!b) continue;
+      const base = b.base && b.base > 1 ? b.base : l.baseOdds;
+      const endsAt = earliest(parseTime(b.endDate), l.startTime);
+      if (endsAt && endsAt <= now) continue;
+      out.push({
+        ...l,
+        id: `${this.book}:${b.id ?? l.id.split(':')[1]}:${odd}`,
+        odds: b.price,
+        ...(base && base > 1 ? { baseOdds: base, boostPct: pct(base, b.price) } : {}),
+        betsLimit: b.betsLimit || undefined,
+        welcome: b.welcome,
+        endsAt,
+      });
+    }
+    if (out.length) this.log.info(`${out.length} aumentadas desta casa fora da lista do site (achadas nas listas das outras casas)`);
+    return out;
+  }
+
   private async ownBoosts(list: PromoListing[]): Promise<PromoListing[]> {
     const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.selection.includes(' + ');
     const oddOf = (l: PromoListing) => Number(l.id.split(':').pop());
     const singles = list.filter((l) => !isBuilder(l) && oddOf(l) > 0);
     if (!singles.length) return list;
-    const boosted = new Map<number, { price: number; base?: number }>();
+    let boosted: Map<number, WidgetBoost>;
     // Odds que o widget devolveu (as que não voltam são de jogo encerrado ou começado: desconhecidas).
-    const seenOdds = new Set<number>();
+    let seenOdds: Set<number>;
     try {
-      const ids = [...new Set(singles.map(oddOf))];
-      for (let i = 0; i < ids.length; i += 40) {
-        if (i) await sleep(300);
-        const r = await this.get<{ odds?: Array<{ id: number; price?: number; boostInfo?: { price?: number } }> }>('GetEventsByOdds', { oddIds: ids.slice(i, i + 40).join(',') });
-        for (const o of r.odds ?? []) {
-          seenOdds.add(o.id);
-          if (o.boostInfo?.price && o.boostInfo.price > 1) boosted.set(o.id, { price: o.boostInfo.price, base: o.price });
-        }
-      }
+      ({ boosted, seen: seenOdds } = await this.widgetBoosts(singles.map(oddOf)));
     } catch (err) {
       // Widget bloqueado ou fora do ar: sem como conferir, a lista do site passa como veio.
       this.log.warn('não deu para conferir as aumentadas no widget; a lista do site passa como veio', err);
@@ -665,6 +760,16 @@ export class Play99BoostSource extends EventEmitter implements Source {
         // A lista do site pode ser de outra casa (a Velvet Spin devolve a da 99play): só fica o que
         // o widget desta casa confirma.
         for (const l of widgetBlocked ? fresh : await this.ownBoosts(fresh)) listings.set(l.id, l);
+      } catch (err) {
+        if (err instanceof BlockedError) throw err;
+        this.log.warn('lista de promoções do site falhou', err);
+      }
+    }
+    // A lista do site vem cortada: as aumentadas daqui que só aparecem na lista de outra casa.
+    if (!widgetBlocked && this.opts.poolUrls?.length) {
+      try {
+        const have = new Set([...listings.values()].map((l) => l.id.split(':').pop()!));
+        for (const l of await this.poolBoosts(have)) listings.set(l.id, l);
       } catch (err) {
         if (err instanceof BlockedError) throw err;
         this.log.warn('lista de promoções do site falhou', err);
