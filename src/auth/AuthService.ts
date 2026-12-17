@@ -34,6 +34,22 @@ const PUBLIC = [
   // Assinatura (visitante paga e cria a conta): páginas, estilos, imagens do app e a API /pay/*.
   /^\/(assinar|pagamento|cadastro)(\.html)?$/, /^\/assinar\.(css|js)$/, /^\/landing\//, /^\/pay\//,
 ];
+/** Robôs que montam a prévia de links (cartão com imagem) */
+export const PREVIEW_BOT = /discordbot|whatsapp|facebookexternalhit|facebot|telegrambot|twitterbot|slackbot|linkedinbot|skypeuripreview|redditbot|embedly|pinterest|vkshare|skype|iframely|mastodon|bluesky|cardyb/i;
+/** Prévia de `herosures.app/` para esses robôs (a mesma do /assinar). */
+const PREVIEW_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8" />
+<title>Hero Sures · Sures, odds aumentadas e um bot que aposta por você</title>
+<meta name="description" content="19 casas num só painel, em tempo real: arbitragens, aumentadas, promoções e o bot das aumentadas com análise de cada aposta. US$ 60 por 30 dias, em cripto." />
+<meta name="theme-color" content="#070f20" />
+<meta property="og:type" content="website" /><meta property="og:site_name" content="Hero Sures" /><meta property="og:locale" content="pt_BR" />
+<meta property="og:url" content="https://herosures.app/" />
+<meta property="og:title" content="Hero Sures · Sures, odds aumentadas e um bot que aposta por você" />
+<meta property="og:description" content="19 casas num só painel, em tempo real: arbitragens, aumentadas, promoções e o bot das aumentadas com análise de cada aposta. US$ 60 por 30 dias, em cripto." />
+<meta property="og:image" content="https://herosures.app/landing/og-assinar.jpg" /><meta property="og:image:type" content="image/jpeg" />
+<meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" /><meta name="twitter:image" content="https://herosures.app/landing/og-assinar.jpg" />
+<meta http-equiv="refresh" content="0; url=/login" />
+</head><body><a href="/assinar">Hero Sures</a></body></html>`;
 /** Com o acesso vencido, só a conta e a renovação ficam abertas. */
 const EXPIRED_OK = [/^\/api\/me(\/|$)/, /^\/auth\//];
 /** Só administradores */
@@ -190,7 +206,10 @@ export class AuthService {
     const api = url.pathname.startsWith('/api/');
     if (!user) {
       if (api) json(res, 401, { error: 'faça login' });
-      else {
+      else if (url.pathname === '/' && PREVIEW_BOT.test(String(req.headers['user-agent'] ?? ''))) {
+        // Leitor de prévia de link (Discord, WhatsApp...): a prévia direto, sem redirecionar.
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' }).end(PREVIEW_HTML);
+      } else {
         const next = url.pathname === '/' ? '' : `?next=${encodeURIComponent(url.pathname + url.search)}`;
         res.writeHead(302, { location: `/login${next}`, 'cache-control': 'no-store' }).end();
       }

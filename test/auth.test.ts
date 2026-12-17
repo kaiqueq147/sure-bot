@@ -137,6 +137,14 @@ test('servidor: sem login, página vai para /login e API dá 401', async () => {
     assert.equal(page.headers.get('location'), '/login');
     const admin = await fetch(`${base}/admin`, { redirect: 'manual' });
     assert.equal(admin.headers.get('location'), '/login?next=%2Fadmin');
+    // Leitor de prévia de link: a página principal responde a prévia direto, sem redirecionar.
+    const bot = await fetch(`${base}/`, { redirect: 'manual', headers: { 'user-agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)' } });
+    assert.equal(bot.status, 200);
+    assert.match(await bot.text(), /og:image" content="https:\/\/herosures\.app\/landing\/og-assinar\.jpg"/);
+    const wa = await fetch(`${base}/`, { redirect: 'manual', headers: { 'user-agent': 'WhatsApp/2.23.20.0' } });
+    assert.equal(wa.status, 200);
+    // Painel continua fechado para o robô em outras páginas.
+    assert.equal((await fetch(`${base}/admin`, { redirect: 'manual', headers: { 'user-agent': 'Discordbot/2.0' } })).status, 302);
     assert.equal((await fetch(`${base}/api/ping`)).status, 401);
     assert.equal((await fetch(`${base}/login`)).status, 200);
     assert.equal((await fetch(`${base}/health`)).status, 200);
