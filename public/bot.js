@@ -99,7 +99,7 @@
         </div>
       </div>
       <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
-      <p class="totals" id="bot-totals"></p>
+      <div class="totals-row"><p class="totals" id="bot-totals"></p><button type="button" class="btn small ghost" id="bot-export" title="Todas as apostas pegas pelo bot, com green ou red quando o jogo já acabou">Baixar planilha</button></div>
       <div class="reasons" id="bot-bet-sites" role="group" aria-label="Filtrar apostas por casa"></div>
       <div class="reasons" id="bot-reasons"></div>
       <ul class="bets" id="bot-bets"></ul>
@@ -511,6 +511,56 @@
     }
   }
 
+  // ---------------------------------------------------------------- planilha
+
+  /**
+   * Baixa as apostas como CSV no formato do Excel em português: separador ";", vírgula decimal e BOM
+   * (sem ele o Excel lê os acentos errado). Última linha: os totais.
+   */
+  function downloadSheet(rows) {
+    const num = (v) => (v == null ? '' : v.toFixed(2).replace('.', ','));
+    const date = (ms) => (ms ? new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).replace(',', '') : '');
+    const cell = (v) => {
+      let t = String(v ?? '');
+      if (/^[=+@]/.test(t)) t = `'${t}`; // não vira fórmula no Excel
+      return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const RESULT = { green: 'Green', red: 'Red' };
+    const head = ['Data da aposta', 'Casa', 'Conta', 'Jogo', 'Início do jogo', 'Mercado', 'Seleção', 'Odd', 'Valor (R$)', 'Retorno possível (R$)', 'Resultado', 'Placar', 'Lucro (R$)', 'Nota do histórico', 'Bateu no histórico', 'ID da aposta', 'Link'];
+    const lines = rows.map((r) => [
+      date(r.at),
+      siteName(r.site),
+      r.account,
+      r.eventName,
+      date(r.startTime),
+      r.market,
+      r.selection,
+      num(r.odds),
+      num(r.stake),
+      num(r.stake == null ? null : r.stake * r.odds),
+      RESULT[r.result] ?? 'Sem resultado',
+      r.score?.replace(':', ' x ') ?? '', // "2:1" o Excel lê como hora
+      num(r.profit),
+      VERDICT[r.verdict] ?? '',
+      r.pHist == null ? '' : `${pct(r.pHist)} em ${r.histGames} jogos`,
+      r.betId ?? '',
+      r.url,
+    ]);
+    const sum = (f) => rows.reduce((s, r) => s + (f(r) ?? 0), 0);
+    const greens = rows.filter((r) => r.result === 'green').length;
+    const reds = rows.filter((r) => r.result === 'red').length;
+    lines.push(['Total', '', '', `${rows.length} apostas`, '', '', '', '', num(sum((r) => r.stake)), num(sum((r) => (r.stake ?? 0) * r.odds)), `${greens} green, ${reds} red`, '', num(sum((r) => r.profit)), '', '', '', '']);
+    const csv = '\ufeff' + [head, ...lines].map((l) => l.map(cell).join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const today = new Date().toLocaleDateString('sv-SE');
+    a.download = `apostas-bot${betSite ? `-${betSite}` : ''}-${today}.csv`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   // ---------------------------------------------------------------- depósito e saque
 
   function stopPoll() {
@@ -694,6 +744,26 @@
       }
     });
 
+    $('bot-export').addEventListener('click', async () => {
+      const btn = $('bot-export');
+      btn.disabled = true;
+      btn.textContent = 'Gerando…';
+      try {
+        const { rows } = await api('bot-export', {});
+        const list = betSite ? rows.filter((r) => r.site === betSite) : rows;
+        if (!list.length) showMsg(betSite ? `Nenhuma aposta pega na ${siteName(betSite)}.` : 'Nenhuma aposta pega ainda.');
+        else {
+          downloadSheet(list);
+          const done = list.filter((r) => r.result);
+          const profit = done.reduce((s, r) => s + r.profit, 0);
+          showMsg(`Planilha com ${list.length} aposta${list.length > 1 ? 's' : ''}: ${done.length} com resultado, lucro ${brl(profit)}.`, true);
+        }
+      } catch (err) {
+        showMsg(err.message);
+      }
+      btn.disabled = false;
+      btn.textContent = 'Baixar planilha';
+    });
     $('bot-refresh-all').addEventListener('click', async () => {
       const btn = $('bot-refresh-all');
       if (!state?.accounts.some((a) => a.enabled)) return showMsg('Nenhuma conta ativa para atualizar.');

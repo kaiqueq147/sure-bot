@@ -298,3 +298,31 @@ test('atualizar todas: entra em cada conta ativa, lê o saldo e pula as pausadas
   assert.equal(store.account(a1.account!.id)!.status, 'ok');
   store.close();
 });
+
+test('planilha: só as pegas, confere o placar do jogo que acabou e calcula o lucro', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const now = Date.now();
+  const analyzer = { match: async () => ({ id: 5, code_state: 'ended', score: { home_team: 2, away_team: 1 } }) };
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp([]), OPTS, analyzer as never);
+  const base = { userId: 1, accountId: 1, site: 'br365', market: 'Vencedor', odds: 1.5, betId: 'B1', url: '#', startTime: now - 5 * 3_600_000, reason: null };
+  store.recordBet({ ...base, listingId: 'br365:1:1', eventName: 'A vs B', selection: 'A', stake: 100, status: 'placed' });
+  store.recordBet({ ...base, listingId: 'br365:2:2', eventName: 'C vs D', selection: 'D', stake: 50, status: 'placed' });
+  store.recordBet({ ...base, listingId: 'br365:3:3', eventName: 'E vs F', selection: 'E', stake: null, status: 'failed' });
+  const model = (listingId: string, side: 'home' | 'away') => ({
+    listingId, eventId: 1, site: 'br365', eventName: 'x', market: 'Vencedor', selection: 'x', sport: 'futebol', pick: { kind: 'winner' as const, side },
+    odds: 1.5, baseOdds: 1.3, pMarket: null, pHist: 0.8, histGames: 10, p: null, ev: null, verdict: 'boa' as const, notes: [], form: null, lrId: 5, startTime: base.startTime, at: now,
+  });
+  store.saveModel(model('br365:1:1', 'home'));
+  store.saveModel(model('br365:2:2', 'away'));
+  const { rows } = await bot.exportBets(1);
+  assert.equal(rows.length, 2, 'a não pega fica de fora');
+  const a = rows.find((r) => r.eventName === 'A vs B')!;
+  const c = rows.find((r) => r.eventName === 'C vs D')!;
+  assert.equal(a.result, 'green');
+  assert.equal(a.profit, 50);
+  assert.equal(a.score, '2:1');
+  assert.equal(c.result, 'red');
+  assert.equal(c.profit, -50);
+  assert.equal(store.model('br365:1:1')!.result, 1, 'o resultado fica gravado');
+  store.close();
+});

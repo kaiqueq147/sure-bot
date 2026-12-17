@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import type { BoostAnalyzer } from './boostModel.js';
+import { lrResult, settlePick, type BoostAnalyzer } from './boostModel.js';
 
 const log = createLogger('bot');
 
@@ -15,6 +15,8 @@ const brl = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
 /** Sem saldo: confere o saldo de novo só depois deste tempo (um depósito pelo painel libera na hora) */
 const NO_BALANCE_RECHECK_MS = 5 * 60_000;
 const NO_BALANCE = 'saldo insuficiente';
+/** Resultado de um jogo só é conferido depois deste tempo do início */
+const SETTLE_AFTER = 3 * 3_600_000;
 export interface BoostBotOptions {
   /** Intervalo da varredura das aumentadas */
   intervalMs: number;
@@ -530,6 +532,55 @@ export class BoostBot {
     const results = await Promise.all(list.map(async (a) => ({ id: a.id, site: a.site, login: a.login, ...(await this.test(a)) })));
     if (results.some((r) => r.ok && (r.balance ?? 0) >= MIN_BALANCE) && this.store.settings(userId).enabled) this.kick();
     return { ok: true, results, skipped: this.store.accounts(userId).length - list.length };
+  }
+
+  /**
+   * Botão "Baixar planilha": todas as apostas pegas pelo bot, com o resultado de cada uma. Antes de
+   * responder, confere o placar dos jogos que já acabaram e ainda estão sem resultado (até `maxSettle`
+   * jogos, para a resposta não demorar). Sem placar no LiveResults (jogador, parcial, jogo sem
+   * pareamento) o resultado fica em branco.
+   */
+  async exportBets(userId: number, now = Date.now(), maxSettle = 40) {
+    const bets = this.store.bets(userId, 0, 10_000).filter((b) => b.status === 'placed');
+    const ids = [...new Set(bets.map((b) => b.listingId))];
+    let models = this.store.models(ids);
+    if (this.analyzer) {
+      const due = [...models.values()].filter((m) => m.result === null && m.pick && m.lrId && m.startTime && m.startTime < now - SETTLE_AFTER).slice(0, maxSettle);
+      const deadline = Date.now() + 20_000;
+      for (const m of due) {
+        if (Date.now() > deadline) break;
+        const match = await this.analyzer.match(m.lrId!, 10 * 60_000).catch(() => null);
+        const res = match ? lrResult(match) : null;
+        if (res) this.store.settleModel(m.listingId, settlePick(m.pick!, res.home, res.away), `${res.home}:${res.away}`);
+      }
+      if (due.length) models = this.store.models(ids);
+    }
+    const logins = new Map(this.store.accounts(userId).map((a) => [a.id, a.login]));
+    const rows = bets.map((b) => {
+      const m = models.get(b.listingId);
+      const result = m?.result === 1 ? 'green' : m?.result === 0 ? 'red' : null;
+      const stake = b.stake ?? 0;
+      return {
+        at: b.at,
+        site: b.site,
+        account: logins.get(b.accountId) ?? '',
+        eventName: b.eventName,
+        startTime: b.startTime,
+        market: b.market,
+        selection: b.selection,
+        odds: b.odds,
+        stake: b.stake,
+        result,
+        score: m?.score ?? null,
+        profit: result === 'green' ? floorCents(stake * (b.odds - 1)) : result === 'red' ? -stake : null,
+        verdict: m?.verdict ?? null,
+        pHist: m?.pHist ?? null,
+        histGames: m?.histGames ?? 0,
+        betId: b.betId,
+        url: b.url,
+      };
+    });
+    return { ok: true, rows };
   }
 
   private parseValue(v: unknown): number | undefined {
