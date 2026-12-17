@@ -134,6 +134,7 @@ const PAGES: Record<string, string> = {
   '/assinar': '/assinar.html',
   '/pagamento': '/pagamento.html',
   '/cadastro': '/cadastro.html',
+  '/bot': '/bot.html',
 };
 
 /** Estado de cada cliente do WebSocket. */
@@ -164,6 +165,8 @@ export interface ClientState {
 export interface Viewer {
   admin: boolean;
   hidden: Set<string>;
+  /** Usuário logado (0 = login desligado, uso local) */
+  userId: number;
 }
 
 /** Teto de preferências por cliente (chaves curtas e poucas). */
@@ -265,13 +268,13 @@ export function startServer(opts: ServerOptions) {
     }
 
     const auth = opts.auth;
-    let viewer: Viewer = { admin: true, hidden: new Set() };
+    let viewer: Viewer = { admin: true, hidden: new Set(), userId: 0 };
     if (auth) {
       if (opts.billing && (await opts.billing.handle(req, res, url))) return;
       if (await auth.handle(req, res, url)) return;
       const who = auth.check(req, res, url);
       if (!who) return;
-      if (who !== 'public') viewer = { admin: who.role === 'admin', hidden: auth.hiddenBooks(who) };
+      if (who !== 'public') viewer = { admin: who.role === 'admin', hidden: auth.hiddenBooks(who), userId: who.id };
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -287,11 +290,11 @@ export function startServer(opts: ServerOptions) {
             return void json(403, { error: 'requisição recusada' });
           const handler = opts.post?.[name];
           if (!handler) return void json(404, { error: `rota POST /api/${name} não existe` });
-          return void json(200, handler(await readJson(req), url.searchParams, viewer));
+          return void json(200, await handler(await readJson(req), url.searchParams, viewer));
         }
         const handler = opts.api[name];
         if (!handler) return void json(404, { error: `rota /api/${name} não existe` });
-        return void json(200, handler(url.searchParams, viewer));
+        return void json(200, await handler(url.searchParams, viewer));
       } catch (err) {
         log.error(`falha em ${url.pathname}`, err);
         return void json(500, { error: (err as Error).message });

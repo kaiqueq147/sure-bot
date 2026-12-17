@@ -208,7 +208,7 @@ export class AuthService {
       return null;
     }
     // Sessão deslizante: ao abrir uma página com menos da metade do prazo, renova o cookie.
-    if (!api && /\.html$|^\/$|^\/admin$/.test(url.pathname)) this.renew(req, res, user);
+    if (!api && /\.html$|^\/$|^\/admin$|^\/bot$/.test(url.pathname)) this.renew(req, res, user);
     return user;
   }
 

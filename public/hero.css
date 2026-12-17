@@ -1876,3 +1876,6 @@ body[data-tab='calc'] .dashboard { grid-template-columns: minmax(0,1fr); }
   .calc-total-row .c-stake { justify-self: stretch; }
   .calc-pct strong { font-size: 26px; }
 }
+
+/* Link para outra página (Bot) com o mesmo visual das abas */
+a.tab { display: flex; align-items: center; color: var(--muted); text-decoration: none; }

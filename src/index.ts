@@ -43,6 +43,9 @@ import { ThunderpickSource } from './sources/thunderpick.js';
 import type { BookId, Opportunity, PromoListing, Source, ValueBet } from './types.js';
 import { BOOK_NAMES, bookName } from './core/books.js';
 import { BillingService } from './billing/BillingService.js';
+import { BoostBot } from './bot/BoostBot.js';
+import { BotStore } from './bot/BotStore.js';
+import type { BotSite } from './bot/altenarBet.js';
 
 const log = createLogger('main');
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -592,6 +595,36 @@ if (auth) {
 // Assinatura em cripto: precisa do login (as contas pagas vivem no mesmo banco).
 const billing = auth ? new BillingService(auth, config.billing) : undefined;
 billing?.start();
+
+/** Bot das aumentadas (opcional, cada usuário liga o dele): contas dos sites da Altenar. */
+const botSites: BotSite[] = (['play99', 'br365', 'trunfo', 'velvetspin', 'betarobet', 'betou'] as const).map((book) => ({
+  book,
+  name: bookName(book),
+  siteUrl: config[book].siteUrl.replace(/\/+$/, ''),
+  apiBase: book === 'velvetspin' ? config.bot.velvetspinApi : config.bot.siteApi,
+  integration: config[book].integration,
+  widgetBase: config[book].apiBase,
+}));
+let bot: BoostBot | undefined;
+if (config.bot.enabled) {
+  try {
+    const secret = config.bot.secret || config.auth.secret || auth?.store.storedSecret() || (config.production ? '' : 'dev-local');
+    if (!secret) throw new Error('sem BOT_SECRET nem segredo de sessão');
+    if (!config.bot.secret && config.production) log.warn('BOT_SECRET não definido: as senhas do bot são cifradas com o segredo das sessões');
+    const botStore = await BotStore.open(config.bot.dbPath, secret);
+    bot = new BoostBot(
+      botStore,
+      botSites,
+      () => promos(),
+      () => new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.proxyUrl, minGapMs: config.bot.gapMs }, 'bot'),
+      config.bot,
+    );
+    bot.start();
+  } catch (err) {
+    log.error('bot das aumentadas desligado', err);
+  }
+}
+const botOff = { error: 'bot desligado neste servidor' };
 if (!auth) log.warn('login DESLIGADO (AUTH_ENABLED=false): painel e API abertos para quem alcançar a porta');
 else if (!config.auth.secret && config.production) log.warn('AUTH_SECRET não definido: usando o segredo guardado no banco de usuários (defina um no Railway)');
 
@@ -685,6 +718,7 @@ const server = startServer({
     health: () => health.list(),
     taken: () => db?.takenIds() ?? [],
     blocked: () => [...blocked.values()].sort((x, y) => y.blockedAt - x.blockedAt),
+    bot: (_p, v) => bot?.view(v.userId, v.hidden) ?? botOff,
     report: (params, v) => {
       if (!db) return { error: 'persistência desativada (DB_ENABLED=false ou Node sem node:sqlite)' };
       const hours = Math.min(24 * 90, Math.max(1, Number(params.get('hours')) || 24));
@@ -692,6 +726,11 @@ const server = startServer({
     },
   },
   post: {
+    'bot-settings': (body, _p, v) => bot?.saveSettings(v.userId, body) ?? botOff,
+    'bot-account-add': (body, _p, v) => bot?.addAccount(v.userId, body, v.hidden) ?? botOff,
+    'bot-account-update': (body, _p, v) => bot?.updateAccount(v.userId, body) ?? botOff,
+    'bot-account-test': (body, _p, v) => bot?.testAccount(v.userId, body) ?? botOff,
+    'bot-account-remove': (body, _p, v) => bot?.removeAccount(v.userId, body) ?? botOff,
     taken: (body) => {
       if (!db) return { error: 'persistência desativada (DB_ENABLED=false ou Node sem node:sqlite)' };
       const result = db.take(body);
@@ -991,6 +1030,7 @@ onPromos = () => {
   const sig = JSON.stringify(list, (k, v) => (k === 'updatedAt' ? undefined : v));
   if (sig === promosSig) return;
   promosSig = sig;
+  bot?.kick();
   const msg = { type: 'promos', promos: list };
   // Quem tem casa exclusiva escondida recebe a lista sem as promoções dela.
   server.broadcast(msg, 'promos', (c) => (c.hidden.size ? { type: 'promos', promos: promosFor(c.hidden, list) } : msg));
@@ -1059,6 +1099,7 @@ const shutdown = async () => {
   health.stop();
   db?.close();
   billing?.stop();
+  bot?.stop();
   auth?.close();
   await Promise.allSettled(listSources().map((s) => s.stop()));
   await server.close();

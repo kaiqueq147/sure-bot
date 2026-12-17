@@ -451,6 +451,28 @@ export const config = {
    */
   disabledBooks: list("DISABLED_BOOKS", ""),
 
+  /**
+   * Bot das aumentadas (opcional, por usuário): loga nas contas da Altenar que o usuário
+   * cadastrar e aposta nas aumentadas com odd >= mínima. As senhas ficam cifradas com BOT_SECRET
+   * (sem ele, com o segredo das sessões). A Altenar pode recusar aposta de IP fora do Brasil:
+   * BOT_PROXY_URL (proxy residencial BR) cobre isso.
+   */
+  bot: {
+    enabled: bool("BOT_ENABLED", true),
+    dbPath: env("BOT_DB_PATH", `${dataDir}/bot.db`),
+    secret: env("BOT_SECRET"),
+    proxyUrl: env("BOT_PROXY_URL", httpProxy),
+    intervalMs: num("BOT_INTERVAL_MS", 60_000),
+    retryMs: num("BOT_RETRY_MS", 5 * 60_000),
+    maxAttempts: num("BOT_MAX_ATTEMPTS", 4),
+    probeStake: num("BOT_PROBE_STAKE", 1000),
+    floorOdds: num("BOT_FLOOR_ODDS", 1.01),
+    gapMs: num("BOT_GAP_MS", 400),
+    /** API da plataforma (evoxgames) de cada site; a Velvet Spin tem a própria */
+    siteApi: env("BOT_SITE_API", "https://api.koraigaming.com"),
+    velvetspinApi: env("BOT_VELVETSPIN_API", "https://api.velvetspin.live"),
+  },
+
   /** Login do painel e painel de admin */
   auth: {
     /** Desligar só em uso local: sem login, o painel e a API ficam abertos para quem alcançar a porta */
