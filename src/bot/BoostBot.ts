@@ -9,6 +9,12 @@ const log = createLogger('bot');
 
 /** Quantas odds alvo o usuário pode ter ao mesmo tempo */
 const MAX_TARGETS = 10;
+/** Saldo mínimo para o bot tentar apostar (abaixo disso nem tenta) */
+export const MIN_BALANCE = 1;
+const brl = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
+/** Sem saldo: confere o saldo de novo só depois deste tempo (um depósito pelo painel libera na hora) */
+const NO_BALANCE_RECHECK_MS = 5 * 60_000;
+const NO_BALANCE = 'saldo insuficiente';
 export interface BoostBotOptions {
   /** Intervalo da varredura das aumentadas */
   intervalMs: number;
@@ -255,6 +261,8 @@ export class BoostBot {
       const picks = this.store.picks(s.userId);
       for (const a of this.store.accounts(s.userId)) {
         if (!a.enabled) continue;
+        // Sem saldo na última conferência: nem entra na conta até a próxima conferência.
+        if (a.status?.startsWith(NO_BALANCE) && a.statusAt && now - a.statusAt < NO_BALANCE_RECHECK_MS) continue;
         const todo = this.boostsOf(a.site, now).filter((l) => this.wanted(l, s, picks) && !this.skipReason(l, s, this.store.bet(a.id, l.id), now, picks.has(l.id)));
         if (!todo.length) continue;
         await this.runAccount(a, s, todo);
@@ -269,6 +277,11 @@ export class BoostBot {
       acc = this.account(a);
       await acc.ensureSession();
       balance = await acc.balance().catch(() => undefined);
+      // Confere o saldo antes de tentar qualquer aposta: sem saldo, não tenta nenhuma.
+      if (balance !== undefined && balance < MIN_BALANCE) {
+        this.store.setAccountStatus(a.id, `${NO_BALANCE} (${brl(balance)})`, balance);
+        return;
+      }
       this.store.setAccountStatus(a.id, 'ok', balance);
     } catch (err) {
       const e = err instanceof BetError ? err : new BetError(String((err as Error)?.message ?? err), true);
@@ -288,9 +301,10 @@ export class BoostBot {
         this.record(a, l, { status: 'skipped', reason: 'aumentada sem jogo/seleção identificável' });
         continue;
       }
-      if (balance !== undefined && balance < 1) {
-        this.record(a, l, { status: 'pending', reason: 'saldo insuficiente' });
-        continue;
+      // O saldo acabou no meio da rodada: para aqui (as que faltam ficam para quando tiver saldo).
+      if (balance !== undefined && balance < MIN_BALANCE) {
+        this.store.setAccountStatus(a.id, `${NO_BALANCE} (${brl(balance)})`, balance);
+        return;
       }
       const cap = Math.min(a.maxStake ?? Infinity, balance ?? Infinity, l.maxStake ?? Infinity);
       const stake = floorCents(Number.isFinite(cap) ? cap : this.opts.probeStake);
@@ -308,15 +322,20 @@ export class BoostBot {
           this.record(a, l, { status: 'placed', stake: res.stake, betId: res.betId, reason: res.status === 'aceita' ? null : `aposta ${res.status}` });
           log.info(`bot: aposta feita conta ${a.id} ${a.site} ${l.eventName} · ${l.selection} @ ${l.odds} R$ ${res.stake}`);
         } else {
-          const retryable = res.retry || res.reason === 'saldo insuficiente';
+          const retryable = res.retry || res.reason === NO_BALANCE;
           this.record(a, l, { status: retryable ? 'pending' : 'failed', reason: res.reason, stake });
+          // A casa diz que não tem saldo: não tenta as outras agora.
+          if (res.reason === NO_BALANCE) {
+            this.store.setAccountStatus(a.id, NO_BALANCE, balance);
+            return;
+          }
         }
       } catch (err) {
         const e = err instanceof BetError ? err : new BetError(String((err as Error)?.message ?? err), true);
         this.record(a, l, { status: e.retry ? 'pending' : 'failed', reason: e.message });
       }
     }
-    if (balance !== undefined) this.store.setAccountStatus(a.id, 'ok', balance);
+    if (balance !== undefined) this.store.setAccountStatus(a.id, balance < MIN_BALANCE ? `${NO_BALANCE} (${brl(balance)})` : 'ok', balance);
   }
 
   private record(a: BotAccount, l: PromoListing, r: { status: BotBet['status']; reason?: string | null; stake?: number; betId?: string }): void {

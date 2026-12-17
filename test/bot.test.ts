@@ -100,13 +100,13 @@ test('saldo, alvo da aumentada e cofre das senhas', () => {
 });
 
 /** HTTP falso: responde login, sessão, SignIn, saldo, jogo e aposta; o bilhete com mais de R$ 5 cai no limite. */
-function fakeHttp(calls: string[], opts: { badLogin?: boolean } = {}) {
+function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number } = {}) {
   const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body) });
   const jwt = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.y`;
   const http = {
     async get(url: string) {
       calls.push(`GET ${new URL(url).pathname}`);
-      if (url.includes('/bonus/balance')) return ok({ data: { balance: 50 } });
+      if (url.includes('/bonus/balance')) return ok({ data: { balance: opts.balance ?? 50 } });
       if (url.includes('GetEventDetails')) return ok(DETAILS);
       return { status: 404, text: '' };
     },
@@ -260,5 +260,24 @@ test('verificador de atividade: pendente com a aumentada fora da casa vem como e
   const bets = bot.view(1).bets;
   assert.equal(bets.find((b) => b.listingId === 'br365:77:4986475525')?.active, true, 'ainda aberta na casa');
   assert.equal(bets.find((b) => b.listingId === 'br365:99:1')?.active, false, 'saiu da casa');
+  store.close();
+});
+
+test('sem saldo: confere antes e não tenta apostar nem entra de novo até a próxima conferência', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const calls: string[] = [];
+  const bot = new BoostBot(store, [SITE], () => [listing({ odds: 1.5 })], () => fakeHttp(calls, { balance: 0.4 }), OPTS);
+  const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
+  assert.ok('ok' in add);
+  bot.saveSettings(1, { enabled: true, acceptTerms: true, modelFilter: false });
+  await waitIdle(bot);
+  assert.equal(calls.filter((c) => c.endsWith('placeWidget') || c.includes('GetEventDetails')).length, 0, 'não abre o jogo nem tenta apostar');
+  assert.equal(store.bets(1, 0).length, 0, 'não registra tentativa');
+  assert.match(store.account(add.account!.id)!.status ?? '', /^saldo insuficiente \(R\$ 0,40\)/);
+  // Próxima varredura: nem entra na conta.
+  calls.length = 0;
+  bot.kick();
+  await waitIdle(bot);
+  assert.equal(calls.length, 0, 'não loga nem consulta saldo antes da próxima conferência');
   store.close();
 });
