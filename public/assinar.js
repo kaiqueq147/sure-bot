@@ -57,7 +57,7 @@
   async function initAssinar() {
     const BOOKS = [
       ['stake', 'Stake', 'US$'], ['polymarket', 'Polymarket', 'US$'], ['cloudbet', 'Cloudbet', 'US$'], ['thunderpick', 'Thunderpick', 'US$'],
-      ['duel', 'Duel', 'US$'], ['golazo', 'Golazo', 'US$'], ['play99', '99play', 'R$'], ['br365', 'BR365', 'R$'], ['fut365', 'fut365', 'R$'],
+      ['duel', 'Duel', 'US$'], ['golazo', 'Golazo', 'US$'], ['kalshi', 'Kalshi', 'US$'], ['apexium', 'Apexium', 'US$'], ['play99', '99play', 'R$'], ['br365', 'BR365', 'R$'], ['fut365', 'fut365', 'R$'],
       ['chute', 'Chute da Sorte', 'R$'], ['oddsturbo', 'OddsTurbo', 'R$'], ['bingoemcasa', 'Bingo em Casa', 'R$'], ['trunfo', 'Trunfo', 'R$'],
       ['velvetspin', 'Velvet Spin', 'R$'], ['betarobet', 'Betarobet', 'R$'], ['betou', 'Betou', 'R$'], ['spartans', 'Spartans', 'R$'],
     ];
