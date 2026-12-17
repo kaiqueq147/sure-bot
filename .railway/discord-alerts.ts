@@ -10,7 +10,7 @@
  * Na primeira vez, sem memória salva, só registra o que já existe, sem avisar.
  *
  * Quando o site diz que a aumentada ainda está sendo analisada (`analyzing`), espera até
- * `ANALYSIS_WAIT_MS` pela análise do modelo (chance, valor e últimos jogos dos times) e avisa
+ * `ANALYSIS_WAIT_MS` pela análise do histórico (quantas vezes a aposta bateu e os últimos jogos) e avisa
  * sem ela se não chegar.
  *
  * Arquivo único, sem dependências: o `fn()` embute este código no comando de início (Bun).
@@ -34,7 +34,7 @@ export interface Promo {
   startTime?: number;
   endsAt?: number;
   url: string;
-  /** Análise do modelo do site (null = sem análise) */
+  /** Análise pelo histórico, do site (null = sem análise) */
   analysis?: Analysis | null;
   /** O site ainda vai analisar esta aumentada */
   analyzing?: boolean;
@@ -105,19 +105,18 @@ const VERDICT = { boa: '✅ Boa', neutra: '➖ Neutra', fraca: '❌ Fraca' } as 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const day = (at: number) => new Date(at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' });
 
-/** Campos da análise: veredito, chance e valor, e os últimos jogos de cada time. */
+/** Campos da análise: nota pelo histórico (quantas vezes bateu) e os últimos jogos. */
 export function analysisFields(a: Analysis | null | undefined) {
   if (!a) return [];
-  // Sem nota (jogador, parcial, jogo fora da fonte de estatísticas): mostra a chance pelo mercado e a forma dos times.
+  // Sem nota (parcial, handicap, jogo fora da fonte de estatísticas): mostra só a forma dos times.
   const noHist = /^(mercado sem histórico|sem histórico do jogo)/;
   const lines = [
     a.verdict
       ? `**${VERDICT[a.verdict]}** · bateu **${a.pHist != null ? pct(a.pHist) : '—'}** em ${a.histGames} jogos`
       : `**Sem nota** · ${a.notes.some((n) => n.startsWith('sem histórico do jogo')) ? 'jogo sem histórico na fonte de estatísticas' : 'sem histórico desse tipo de aposta (jogador, parcial ou handicap)'}`,
-    !a.verdict && a.pMarket != null ? `Chance pelo mercado: **${pct(a.pMarket)}** (odd justa ${fmtOdd(1 / a.pMarket)})` : '',
     ...a.notes.filter((n) => !noHist.test(n)).map((n) => `• ${n}`),
   ].filter(Boolean);
-  const out = [{ name: 'Análise do modelo', value: lines.join('\n').slice(0, 1024), inline: false }];
+  const out = [{ name: 'Análise pelo histórico', value: lines.join('\n').slice(0, 1024), inline: false }];
   const team = (name: string | undefined, form: string, games: PastGame[] | undefined) => {
     if (!games?.length) return;
     const rows = games.map((g) => {

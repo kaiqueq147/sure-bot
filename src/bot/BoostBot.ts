@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import { lrResult, settlePick, type BoostAnalyzer } from './boostModel.js';
+import type { BoostAnalyzer } from './boostModel.js';
 
 const log = createLogger('bot');
 
@@ -31,38 +31,6 @@ export interface BoostBotOptions {
 
 /** Uma análise é refeita depois disso (a odd e a forma mudam) */
 const MODEL_TTL = 20 * 60_000;
-/** Conferir o resultado a partir de (depois do início do jogo) */
-const SETTLE_AFTER = 3 * 3_600_000;
-
-/** Resumo do backtest: aumentadas com resultado, por veredito do modelo. */
-export interface BacktestGroup {
-  n: number;
-  hits: number;
-  /** Acertos esperados pelo modelo (soma de p) */
-  expected: number;
-  /** Lucro por R$ 1 apostado em cada uma */
-  roi: number;
-}
-
-export function backtest(rows: ModelRow[]): { all: BacktestGroup; boa: BacktestGroup; neutra: BacktestGroup; fraca: BacktestGroup; brierModel: number | null; brierMarket: number | null } {
-  const group = (list: ModelRow[]): BacktestGroup => {
-    const n = list.length;
-    const hits = list.filter((r) => r.result === 1).length;
-    const profit = list.reduce((a, r) => a + (r.result === 1 ? r.odds - 1 : -1), 0);
-    return { n, hits, expected: list.reduce((a, r) => a + (r.p ?? 0), 0), roi: n ? profit / n : 0 };
-  };
-  const withP = rows.filter((r) => r.p !== null && r.pMarket !== null);
-  const brier = (f: (r: ModelRow) => number) => (withP.length ? withP.reduce((a, r) => a + (f(r) - (r.result ?? 0)) ** 2, 0) / withP.length : null);
-  return {
-    all: group(rows),
-    boa: group(rows.filter((r) => r.verdict === 'boa')),
-    neutra: group(rows.filter((r) => r.verdict === 'neutra')),
-    fraca: group(rows.filter((r) => r.verdict === 'fraca')),
-    brierModel: brier((r) => r.p!),
-    brierMarket: brier((r) => r.pMarket!),
-  };
-}
-
 /** Aumentada que o bot ignorou agora (sem registro no banco: muda quando o ajuste muda). */
 export interface IgnoredBoost {
   listingId: string;
@@ -154,26 +122,10 @@ export class BoostBot {
         this.store.saveModel({ ...a, form: a.form ?? null, site: l.book, eventName: l.eventName, market: l.market, selection: l.selection, startTime: l.startTime ?? null });
         changed = true;
       }
-      await this.settleTick(now);
       // Filtro do modelo ligado: as aumentadas que ficaram boas entram agora.
       if (changed) this.kick();
     } finally {
       this.modelRunning = false;
-    }
-  }
-
-  /** Confere o resultado das aumentadas cujo jogo já acabou (backtest contínuo). */
-  async settleTick(now = Date.now()): Promise<void> {
-    if (!this.analyzer) return;
-    for (const r of this.store.toSettle(now, SETTLE_AFTER, 8)) {
-      const m = await this.analyzer.match(r.lrId!, 10 * 60_000).catch(() => null);
-      const res = m ? lrResult(m) : null;
-      if (!res) {
-        // ainda rolando (ou adiado): só conta tentativa depois de 1 dia
-        if (!m || now - (r.startTime ?? now) > 86_400_000) this.store.settleModel(r.listingId, null, null);
-        continue;
-      }
-      this.store.settleModel(r.listingId, settlePick(r.pick!, res.home, res.away), `${res.home}:${res.away}`);
     }
   }
 
@@ -418,7 +370,6 @@ export class BoostBot {
       bets: this.withActivity(this.store.bets(userId, Date.now() - days * 86_400_000)),
       ignored: this.ignored(userId),
       open: this.openBoosts(userId, hidden),
-      backtest: this.analyzer ? backtest(this.store.settled(Date.now() - 60 * 86_400_000)) : null,
       model: !!this.analyzer,
     };
   }

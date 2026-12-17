@@ -51,7 +51,7 @@
         </div>
       </div>
       <p class="hint" id="bot-mode-hint"></p>
-      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que o modelo marca como boas</label>
+      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas boas pelo histórico (bateram em 70% ou mais dos jogos)</label>
     </section>
     <section class="box">
       <div class="box-head">
@@ -70,10 +70,6 @@
       </form>
       <div id="bot-accounts"></div>
     </section>
-    <details class="box model-box" id="bot-model-box" hidden>
-      <summary>Ver desempenho do modelo</summary>
-      <div id="bot-backtest"></div>
-    </details>
   </div>
   <aside class="bot-side">
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
@@ -392,7 +388,7 @@
   const VERDICT = { boa: 'Boa', neutra: 'Neutra', fraca: 'Fraca' };
 
   function analysisHtml(a) {
-    if (!a) return '<div class="an pending">Modelo analisando…</div>';
+    if (!a) return '<div class="an pending">Analisando o histórico…</div>';
     const form = a.form && (a.form.home || a.form.away) ? `<span class="an-form" title="Últimos 5 jogos, mais recente à esquerda">forma ${esc(a.form.home || '—')} x ${esc(a.form.away || '—')}</span>` : '';
     return `<div class="an ${esc(a.verdict ?? '')}">
   <span class="tag v-${esc(a.verdict ?? 'none')}">${VERDICT[a.verdict] ?? 'Sem análise'}</span>
@@ -476,21 +472,6 @@
         : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma aumentada aberta com análise boa agora.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
   }
 
-  function renderBacktest() {
-    const bt = state.backtest;
-    $('bot-model-box').hidden = !state.model;
-    if (!bt) return;
-    const row = (label, g) =>
-      g.n
-        ? `<tr><th scope="row">${label}</th><td>${g.n}</td><td>${pct(g.hits / g.n)}</td><td>${pct(g.expected / g.n)}</td><td class="${g.roi >= 0 ? 'pos' : 'neg'}">${g.roi >= 0 ? '+' : ''}${pct(g.roi, 1)}</td></tr>`
-        : '';
-    $('bot-backtest').innerHTML = bt.all.n
-      ? `<table class="bt"><thead><tr><th scope="col">Análise</th><th scope="col">Jogos</th><th scope="col">Bateu</th><th scope="col">Previsto</th><th scope="col">Lucro por aposta</th></tr></thead>
-<tbody>${row('Boas', bt.boa)}${row('Neutras', bt.neutra)}${row('Fracas', bt.fraca)}${row('Todas', bt.all)}</tbody></table>
-<p class="hint">Cada aumentada analisada é conferida 3 h depois do jogo (vencedor, total e ambas marcam). Erro médio do modelo ${bt.brierModel == null ? '—' : bt.brierModel.toFixed(3).replace('.', ',')} contra ${bt.brierMarket == null ? '—' : bt.brierMarket.toFixed(3).replace('.', ',')} só com a odd da casa (menor é melhor).</p>`
-      : '<p class="hint">Ainda sem jogos conferidos. Cada aumentada analisada é conferida 3 h depois do jogo, e aqui aparece quantas bateram em cada faixa (boas, neutras, fracas) e o lucro por aposta.</p>';
-  }
-
   function setView(v) {
     view = v;
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.setAttribute('aria-selected', String(b.dataset.view === v));
@@ -503,7 +484,6 @@
     renderAccounts();
     renderBets();
     renderOpen();
-    renderBacktest();
     if (!view) setView('bets');
   }
 
@@ -777,7 +757,7 @@
         await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas abertas".' : 'Modo automático.');
       });
     $('bot-model-filter').addEventListener('change', (e) =>
-      act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas boas pelo modelo.' : 'Filtro do modelo desligado.'),
+      act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas boas pelo histórico.' : 'Filtro do histórico desligado.'),
     );
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
     const openSegs = document.querySelectorAll('#tab-bot [data-of]');

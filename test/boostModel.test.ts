@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BoostBot, backtest } from '../src/bot/BoostBot.js';
+import { BoostBot } from '../src/bot/BoostBot.js';
 import { BotStore } from '../src/bot/BotStore.js';
 import type { BotSite, EventDetails } from '../src/bot/altenarBet.js';
 import {
@@ -222,7 +222,7 @@ async function idle(bot: BoostBot) {
   for (let i = 0; i < 200 && (bot as unknown as { running: boolean }).running; i++) await new Promise((r) => setTimeout(r, 5));
 }
 
-test('modo manual só aposta o que foi escolhido; o modelo analisa, filtra e confere o resultado', async () => {
+test('modo manual só aposta o que foi escolhido; a análise pelo histórico filtra', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
   const state = { ended: false };
   const http = fakeSources(state);
@@ -256,19 +256,5 @@ test('modo manual só aposta o que foi escolhido; o modelo analisa, filtra e con
   const total = store.model('br365:78:203')!;
   assert.equal(http.placed.includes('203'), total.verdict === 'boa');
 
-  // Jogo acabou 2 x 1: o backtest confere.
-  state.ended = true;
-  for (const id of ['br365:77:101', 'br365:78:203']) {
-    const m = store.model(id)!;
-    store.saveModel({ ...m, startTime: Date.now() - 4 * 3_600_000 });
-  }
-  (analyzer as unknown as { cache: Map<string, unknown> }).cache.clear();
-  await bot.settleTick();
-  assert.equal(store.model('br365:77:101')!.result, 1);
-  assert.equal(store.model('br365:78:203')!.result, 1, '3 gols > 2,5');
-  const bt = backtest(store.settled());
-  assert.equal(bt.all.n, 2);
-  assert.equal(bt.all.hits, 2);
-  assert.ok(bt.all.roi > 1);
   store.close();
 });

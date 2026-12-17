@@ -51,7 +51,7 @@ test('alerta espera a análise do modelo e mostra o histórico e os últimos jog
   const got = fresh([promo('1', 1.5, { analysis })], seen, cfg, t0 + 30_000, waiting);
   assert.equal(got.length, 1);
   const f = promoMessage(got[0]!, cfg).embeds[0].fields;
-  const an = f.find((x) => x.name === 'Análise do modelo')!;
+  const an = f.find((x) => x.name === 'Análise pelo histórico')!;
   assert.match(an.value, /Boa\*\* · bateu \*\*80%\*\* em 10 jogos/);
   assert.doesNotMatch(an.value, /valor|Chance/);
   const home = f.find((x) => x.name === 'A · VVDVE')!;
@@ -69,9 +69,9 @@ test('aposta sem histórico ainda mostra a análise: chance pelo mercado e forma
     form: { home: 'DV', away: 'V', homeName: 'Hawks', awayName: 'Nuggets', last: { home: [{ for: 106, against: 124, home: true, at: Date.UTC(2026, 11, 15, 15), opp: 'Suns' }], away: [{ for: 120, against: 111, home: true, at: Date.UTC(2026, 11, 16, 15), opp: 'Blazers' }] } },
   };
   const f = promoMessage(promo('1', 1.5, { analysis }), cfg).embeds[0].fields;
-  const an = f.find((x) => x.name === 'Análise do modelo')!;
+  const an = f.find((x) => x.name === 'Análise pelo histórico')!;
   assert.match(an.value, /\*\*Sem nota\*\* · sem histórico desse tipo de aposta/);
-  assert.match(an.value, /Chance pelo mercado: \*\*75%\*\*/);
+  assert.doesNotMatch(an.value, /Chance pelo mercado/, 'sem chance pelo mercado: a nota é só pelo histórico');
   assert.doesNotMatch(an.value, /mercado sem histórico/);
   assert.ok(f.some((x) => x.name === 'Hawks · DV'));
   assert.ok(f.some((x) => x.name === 'Nuggets · V'));
