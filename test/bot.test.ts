@@ -58,7 +58,7 @@ test('bilhete do placeWidget usa a odd aumentada e o formato do widget', () => {
   assert.equal(m.champName, 'Higher League');
   assert.deepEqual(
     { id: m.odds[0].id, price: m.odds[0].price, priceType: m.odds[0].priceType, marketId: m.odds[0].marketId, selectionTypeId: m.odds[0].selectionTypeId },
-    { id: 4986475525, price: 1.8, priceType: 0, marketId: 1890783856, selectionTypeId: 1 },
+    { id: 4986475525, price: 1.8, priceType: 3, marketId: 1890783856, selectionTypeId: 1 },
   );
 });
 

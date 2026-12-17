@@ -11,7 +11,8 @@ import type { HttpClient } from '../sources/impit.js';
  *  3. `POST sb2auth-altenar2/api/WidgetAuth/SignIn` {culture, integration..., token} ->
  *     `accessToken` da Altenar (JWT, ~1 h);
  *  4. `POST sb2betgateway-altenar2/api/widget/placeWidget` (Bearer do passo 3) com o bilhete no
- *     mesmo formato do widget (`betMarkets`). A odd aumentada vai com `priceType: 0` (Boosted).
+ *     mesmo formato do widget (`betMarkets`). A odd aumentada vai com `priceType: 3` (Boosted;
+ *     0 é Prelive, e a casa recusa com `odds_changed` porque o preço não bate com a odd normal).
  *
  * O bilhete é montado a partir do `GetEventDetails` lido na hora: confere que a odd ainda está
  * aberta e ainda aumentada (sem aumento, não aposta).
@@ -93,6 +94,8 @@ export class BetError extends Error {
 /** Status da aposta na Altenar */
 const BET_STATUS: Record<number, string> = { 0: 'aceita', 3: 'pendente', 5: 'recusada', 6: 'recusada', 7: 'recusada', 9: 'pendente', 10: 'pendente', 17: 'pendente' };
 const ACCEPTED = new Set([0, 3, 9, 10, 17]);
+/** `priceType` do widget: Prelive 0, Live 1, SP 2, Boosted 3 */
+export const PRICE_TYPE_BOOSTED = 3;
 
 /**
  * Bilhete simples da odd `oddId` no formato do `placeWidget`. Recusa odd fechada, odd sem aumento
@@ -130,7 +133,7 @@ export function buildPlaceBody(d: EventDetails, oddId: number, stake: number, in
         odds: [
           {
             id: odd.id,
-            priceType: 0,
+            priceType: PRICE_TYPE_BOOSTED,
             sPOV: odd.sv || market.sv,
             marketId: market.id,
             price: boosted,
