@@ -17,6 +17,11 @@ test('lê a aposta de jogador do mercado e da seleção da casa', () => {
   assert.equal(parsePlayerPick('Jogador marcar ou dar assistência Petar Sucic · Odds Turbinadas', 'Mais de 0,5', 'Futebol')?.stat, 'ga');
   assert.equal(parsePlayerPick('Chutes a Gol - Anouar El Azzouzi (FRO)', 'Mais de 0,5', 'Futebol')?.stat, 'sog');
   assert.equal(parsePlayerPick('Jogador - Manuel Lazzari (LAZ) Total de Chutes', 'Mais de 0,5', 'Futebol')?.stat, 'shots');
+  assert.deepEqual(parsePlayerPick('Total de Defesas do Goleiro (Temirlan Anarbekov) (incl. Prorrogação) · Golden Boost', 'Mais de 2,5', 'Futebol'), {
+    sport: 'soccer', player: 'Temirlan Anarbekov', team: undefined, stat: 'saves', line: 2.5, over: true,
+  });
+  assert.equal(parsePlayerPick('Defesas do goleiro - Alisson Becker (LIV)', 'Menos de 3,5', 'Futebol')?.player, 'Alisson Becker');
+  assert.equal(parsePlayerPick('Defesas do goleiro - Alisson Becker (LIV)', 'Menos de 3,5', 'Futebol')?.over, false);
   assert.equal(parsePlayerPick('Total de gols', 'Mais de 3,5', 'Futebol'), null);
   assert.equal(parsePlayerPick('Vencedor do encontro', 'Real Madrid', 'Futebol'), null);
 });
@@ -24,6 +29,7 @@ test('lê a aposta de jogador do mercado e da seleção da casa', () => {
 test('Sofascore: valor da estatística, quem jogou e o jogador certo', () => {
   assert.equal(sofaValue({ points: 30, rebounds: 5, assists: 6 }, 'pra'), 41);
   assert.equal(sofaValue({ minutesPlayed: 90 }, 'g'), 0, 'o Sofascore omite o que deu zero');
+  assert.equal(sofaValue({ saves: 4, minutesPlayed: 90 }, 'saves'), 4);
   assert.equal(sofaPlayed({ minutesPlayed: 0, rating: 6 }), false);
   assert.equal(sofaPlayed({ secondsPlayed: 2044 }), true);
   const hits = [

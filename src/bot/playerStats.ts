@@ -12,7 +12,7 @@
 export const ESPN_SEARCH = 'https://site.web.api.espn.com/apis/search/v2';
 export const ESPN_COMMON = 'https://site.web.api.espn.com/apis/common/v3/sports';
 
-export type PlayerStat = 'pts' | 'reb' | 'ast' | '3pm' | 'stl' | 'blk' | 'pra' | 'pr' | 'pa' | 'ra' | 'g' | 'ga' | 'shots' | 'sog';
+export type PlayerStat = 'pts' | 'reb' | 'ast' | '3pm' | 'stl' | 'blk' | 'pra' | 'pr' | 'pa' | 'ra' | 'g' | 'ga' | 'shots' | 'sog' | 'saves';
 
 export interface PlayerPick {
   sport: 'basketball' | 'soccer';
@@ -39,6 +39,7 @@ export const STAT_LABEL: Record<PlayerStat, string> = {
   ga: 'gols + assistências',
   shots: 'chutes',
   sog: 'chutes no gol',
+  saves: 'defesas',
 };
 
 const num = (s: string) => Number(s.replace(',', '.'));
@@ -101,6 +102,13 @@ export function parsePlayerPick(marketRaw: string, selection: string, sport?: st
     const ou = overUnder(selection);
     return ou ? { sport: 'soccer', player: m[2]!, team: m[3], stat: 'sog', ...ou } : null;
   }
+  // Goleiro: "Total de Defesas do Goleiro (Temirlan Anarbekov) (incl. Prorrogação)" / "Defesas do goleiro - Nome (ABR)"
+  m = /^(?:Total de )?Defesas(?: do goleiro)?\s*(?:\(([^)]+)\)|-\s*(.+?)(?:\s*\(([A-Z0-9]{2,4})\))?(?:\s*\(incl[^)]*\))?$)/i.exec(market);
+  if (m) {
+    const ou = overUnder(selection);
+    const name = (m[1] ?? m[2] ?? '').trim();
+    return ou && name && !/^incl/i.test(name) ? { sport: 'soccer', player: name, team: m[3], stat: 'saves', ...ou } : null;
+  }
   m = /^Jogador\s*-\s*(.+?)\s*(?:\(([A-Z0-9]{2,4})\))?\s+Total de Chutes( no gol| a gol)?$/i.exec(market);
   if (m) {
     const ou = overUnder(selection);
@@ -159,6 +167,7 @@ export function gamelogValues(log: EspnGamelog, stat: PlayerStat): PlayerGame[] 
     ga: ['G', 'A'],
     shots: ['SHOT'],
     sog: ['SOG'],
+    saves: ['SV'],
   };
   const out = new Map<string, PlayerGame>();
   for (const st of log.seasonTypes ?? []) {
@@ -245,6 +254,7 @@ const SOFA_KEYS: Record<PlayerStat, string[]> = {
   ga: ['goals', 'goalAssist'],
   shots: ['totalShots'],
   sog: ['onTargetScoringAttempt'],
+  saves: ['saves'],
 };
 
 /** Jogou o jogo (minutos ou segundos em quadra). */

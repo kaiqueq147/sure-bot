@@ -88,16 +88,20 @@ interface Asset {
 const VERSIONED_REF = /\b(href|src)="(\/[\w./-]+\.(?:css|js))"/g;
 /** Versão curta usada no `?v=` (prefixo do ETag). */
 const versionOf = (a: Asset) => a.etag.slice(1, 11);
+/** Imagens públicas (sem dado de usuário) */
+const PUBLIC_IMG = /^\/(landing|icons)\/|^\/(favicon|hero-sures)/;
 
 /**
  * Cache no navegador: CSS/JS com `?v=` da versão atual nunca são reconferidos (a URL muda quando
  * o arquivo muda); imagens e ícones valem 1h e depois se renovam em segundo plano; o resto (HTML)
  * é sempre conferido pelo ETag. `private`: tudo passa pelo login, nada fica em cache compartilhado.
+ * Exceção: as imagens abertas sem login (página de assinatura, ícones) são `public`, para o proxy de
+ * imagens do Discord e do WhatsApp mostrar a prévia do link.
  */
 function cacheControl(asset: Asset, url: URL): string {
   const v = url.searchParams.get('v');
   if (v && v === versionOf(asset)) return 'private, max-age=31536000, immutable';
-  if (asset.type.startsWith('image/')) return 'private, max-age=3600, stale-while-revalidate=86400';
+  if (asset.type.startsWith('image/')) return `${PUBLIC_IMG.test(url.pathname) ? 'public' : 'private'}, max-age=3600, stale-while-revalidate=86400`;
   return 'no-cache';
 }
 
