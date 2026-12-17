@@ -56,7 +56,10 @@
     <section class="box">
       <div class="box-head">
         <h3>Contas <span class="n" id="bot-acc-count">0</span></h3>
-        <button type="button" class="btn small ghost" id="bot-add-open" aria-expanded="false" aria-controls="bot-add-form">+ Adicionar conta</button>
+        <div class="box-actions">
+          <button type="button" class="btn small ghost" id="bot-refresh-all" title="Entra em todas as contas ativas e atualiza o saldo">Atualizar todas</button>
+          <button type="button" class="btn small ghost" id="bot-add-open" aria-expanded="false" aria-controls="bot-add-form">+ Adicionar conta</button>
+        </div>
       </div>
       <form id="bot-add-form" class="add-form" autocomplete="off" hidden>
         <label class="field"><span>Site</span><select id="bot-add-site" required></select></label>
@@ -711,6 +714,26 @@
       }
     });
 
+    $('bot-refresh-all').addEventListener('click', async () => {
+      const btn = $('bot-refresh-all');
+      if (!state?.accounts.some((a) => a.enabled)) return showMsg('Nenhuma conta ativa para atualizar.');
+      btn.disabled = true;
+      btn.textContent = 'Atualizando…';
+      await act(
+        () => api('bot-accounts-refresh', {}),
+        (r) => {
+          const bad = r.results.filter((x) => !x.ok);
+          const total = r.results.reduce((s, x) => s + (x.balance || 0), 0);
+          const head = `${r.results.length - bad.length} de ${r.results.length} conta${r.results.length > 1 ? 's' : ''} ok, saldo somado ${brl(total)}`;
+          if (!bad.length) return `${head}.`;
+          // Com falha: mostra como erro (fica mais tempo na tela).
+          showMsg(`${head}. Falharam: ${bad.map((x) => `${x.login} na ${siteName(x.site)} (${x.message})`).join('; ')}.`);
+          return '';
+        },
+      );
+      btn.disabled = false;
+      btn.textContent = 'Atualizar todas';
+    });
     $('bot-accounts').addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-act]');
       if (!btn) return;

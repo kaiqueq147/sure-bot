@@ -281,3 +281,20 @@ test('sem saldo: confere antes e não tenta apostar nem entra de novo até a pr�
   assert.equal(calls.length, 0, 'não loga nem consulta saldo antes da próxima conferência');
   store.close();
 });
+
+test('atualizar todas: entra em cada conta ativa, lê o saldo e pula as pausadas', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const calls: string[] = [];
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp(calls), OPTS);
+  const a1 = await bot.addAccount(1, { site: 'br365', login: 'um@x.com', password: 'pw' });
+  const a2 = await bot.addAccount(1, { site: 'br365', login: 'dois@x.com', password: 'pw' });
+  assert.ok('ok' in a1 && 'ok' in a2);
+  store.updateAccount(a2.account!.id, { enabled: false });
+  const r = await bot.refreshAccounts(1);
+  assert.equal(r.results.length, 1, 'a pausada fica de fora');
+  assert.equal(r.skipped, 1);
+  assert.ok(r.results[0].ok);
+  assert.equal(r.results[0].balance, 50);
+  assert.equal(store.account(a1.account!.id)!.status, 'ok');
+  store.close();
+});

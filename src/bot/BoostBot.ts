@@ -397,7 +397,7 @@ export class BoostBot {
       const acc = this.account(a);
       await acc.ensureSession(true);
       const balance = await acc.balance().catch(() => undefined);
-      this.store.setAccountStatus(a.id, 'ok', balance);
+      this.store.setAccountStatus(a.id, balance !== undefined && balance < MIN_BALANCE ? `${NO_BALANCE} (${brl(balance)})` : 'ok', balance);
       return { ok: true, message: 'login ok', balance };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -568,6 +568,17 @@ export class BoostBot {
     const a = this.owned(userId, (body as { id?: unknown } | null)?.id);
     if (!a) return { error: 'conta não encontrada' };
     return { ok: true, test: await this.test(a), account: this.store.account(a.id) };
+  }
+
+  /**
+   * Botão "Atualizar todas": refaz o login e lê o saldo de cada conta ativa, todas ao mesmo tempo.
+   * As pausadas ficam de fora (senha errada: tentar de novo pode travar a conta na casa).
+   */
+  async refreshAccounts(userId: number) {
+    const list = this.store.accounts(userId).filter((a) => a.enabled);
+    const results = await Promise.all(list.map(async (a) => ({ id: a.id, site: a.site, login: a.login, ...(await this.test(a)) })));
+    if (results.some((r) => r.ok && (r.balance ?? 0) >= MIN_BALANCE) && this.store.settings(userId).enabled) this.kick();
+    return { ok: true, results, skipped: this.store.accounts(userId).length - list.length };
   }
 
   private parseValue(v: unknown): number | undefined {
