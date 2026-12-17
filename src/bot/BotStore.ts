@@ -32,8 +32,8 @@ export class SecretBox {
 export interface BotSettings {
   userId: number;
   enabled: boolean;
-  /** Odd aumentada mínima para apostar */
-  minOdds: number;
+  /** Odd aumentada alvo: o bot só aposta nas aumentadas com esta odd */
+  targetOdds: number;
   /** Aceitou os termos (ms) */
   termsAt: number | null;
   /** auto = pega todas as aumentadas; manual = só as que o usuário escolheu (o bot aposta) */
@@ -56,7 +56,7 @@ interface SettingsRow {
 const toSettings = (r: SettingsRow): BotSettings => ({
   userId: r.user_id,
   enabled: !!r.enabled,
-  minOdds: r.min_odds,
+  targetOdds: r.min_odds,
   termsAt: r.terms_at,
   mode: r.mode === 'manual' ? 'manual' : 'auto',
   modelFilter: !!r.model_filter,
@@ -261,7 +261,7 @@ const toBet = (r: BetRow): BotBet => ({
   at: r.at,
 });
 
-export const DEFAULT_MIN_ODDS = 1.5;
+export const DEFAULT_TARGET_ODDS = 1.5;
 
 /** Contas, ajustes e apostas do bot, num SQLite próprio (`bot.db`, no volume). */
 export class BotStore {
@@ -275,7 +275,7 @@ export class BotStore {
       CREATE TABLE IF NOT EXISTS bot_settings (
         user_id INTEGER PRIMARY KEY,
         enabled INTEGER NOT NULL DEFAULT 0,
-        min_odds REAL NOT NULL DEFAULT ${DEFAULT_MIN_ODDS},
+        min_odds REAL NOT NULL DEFAULT ${DEFAULT_TARGET_ODDS},
         terms_at INTEGER
       );
       CREATE TABLE IF NOT EXISTS bot_accounts (
@@ -369,7 +369,7 @@ export class BotStore {
 
   settings(userId: number): BotSettings {
     const r = this.db.prepare('SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-    return r ? toSettings(r) : { userId, enabled: false, minOdds: DEFAULT_MIN_ODDS, termsAt: null, mode: 'auto', modelFilter: false };
+    return r ? toSettings(r) : { userId, enabled: false, targetOdds: DEFAULT_TARGET_ODDS, termsAt: null, mode: 'auto', modelFilter: false };
   }
 
   saveSettings(s: BotSettings): void {
@@ -379,7 +379,7 @@ export class BotStore {
          ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, terms_at = excluded.terms_at,
            mode = excluded.mode, model_filter = excluded.model_filter`,
       )
-      .run(s.userId, s.enabled ? 1 : 0, s.minOdds, s.termsAt, s.mode, s.modelFilter ? 1 : 0);
+      .run(s.userId, s.enabled ? 1 : 0, s.targetOdds, s.termsAt, s.mode, s.modelFilter ? 1 : 0);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */

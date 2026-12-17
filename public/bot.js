@@ -34,8 +34,8 @@
       <div class="bot-summary" id="bot-summary"></div>
       <div class="row">
         <label class="field">
-          <span>Odd aumentada mínima</span>
-          <input type="number" id="bot-min-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
+          <span>Odd aumentada alvo</span>
+          <input type="number" id="bot-target-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
         </label>
         <button type="button" class="btn" id="bot-save-odds">Salvar</button>
       </div>
@@ -84,7 +84,7 @@
         </div>
       </div>
       <ul class="bets" id="bot-open"></ul>
-      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e abaixo da odd mínima. Chance = probabilidade estimada pelo modelo; valor = quanto a odd aumentada paga acima do justo.</p>
+      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Chance = probabilidade estimada pelo modelo; valor = quanto a odd aumentada paga acima do justo.</p>
     </section>
     <section class="box" id="bot-bets-box">
       <div class="box-head">
@@ -148,8 +148,8 @@
     $('bot-on').checked = s.enabled;
     $('bot-on-label').textContent = s.enabled ? 'Ligado' : 'Desligado';
     $('bot-terms').hidden = !!s.termsAt;
-    if (document.activeElement !== $('bot-min-odds')) $('bot-min-odds').value = s.minOdds.toFixed(2);
-    $('bot-min-odds').min = state.floorOdds;
+    if (document.activeElement !== $('bot-target-odds')) $('bot-target-odds').value = s.targetOdds.toFixed(2);
+    $('bot-target-odds').min = state.floorOdds;
     const accs = state.accounts;
     const live = accs.filter((a) => a.enabled && a.status === 'ok').length;
     const total = accs.reduce((sum, a) => sum + (a.balance || 0), 0);
@@ -162,7 +162,7 @@
     $('bot-mode-hint').textContent =
       s.mode === 'manual'
         ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Aumentadas abertas", sozinho e no máximo da promoção.'
-        : 'Automático: o bot aposta em todas as aumentadas acima da odd mínima. Você também pode escolher outras à mão.';
+        : 'Automático: o bot aposta nas aumentadas com a odd alvo. Você também pode escolher outras à mão.';
     $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
     $('bot-model-filter').checked = s.modelFilter;
     const sel = $('bot-add-site');
@@ -279,7 +279,7 @@
   }
 
   const LABEL = { placed: 'Pega', failed: 'Não pega', pending: 'Vai tentar de novo', skipped: 'Não pega', ignored: 'Fora do ajuste' };
-  /** Motivo agrupado (sem números variáveis): "odd abaixo da mínima (1.50)" -> "odd abaixo da mínima" */
+  /** Motivo agrupado (sem números variáveis): "odd diferente do alvo (1.50)" -> "odd diferente do alvo" */
   const reasonKey = (b) => String(b.reason ?? LABEL[b.status] ?? '').replace(/\s*\(.*\)\s*$/, '').replace(/^odd [\d.,]+ /, 'odd ');
 
   function renderBets() {
@@ -561,7 +561,7 @@
     });
 
     $('bot-save-odds').addEventListener('click', () =>
-      act(() => api('bot-settings', { minOdds: Number(String($('bot-min-odds').value).replace(',', '.')) }), 'Odd mínima salva.'),
+      act(() => api('bot-settings', { targetOdds: Number(String($('bot-target-odds').value).replace(',', '.')) }), 'Odd alvo salva.'),
     );
 
     $('bot-add-form').addEventListener('submit', async (e) => {

@@ -62,10 +62,11 @@ test('bilhete do placeWidget usa a odd aumentada e o formato do widget', () => {
   );
 });
 
-test('bilhete recusa odd sem aumento, suspensa ou abaixo da mínima', () => {
+test('bilhete recusa odd sem aumento, suspensa ou fora da odd alvo', () => {
   assert.throws(() => buildPlaceBody(DETAILS, 4986475526, 10, 'x'), /aumentada acabou/);
   assert.throws(() => buildPlaceBody(DETAILS, 999, 10, 'x'), /não está mais/);
-  assert.throws(() => buildPlaceBody(DETAILS, 4986475525, 10, 'x', { minOdds: 2 }), /abaixo da mínima/);
+  assert.throws(() => buildPlaceBody(DETAILS, 4986475525, 10, 'x', { targetOdds: 2 }), /diferente do alvo/);
+  assert.equal(buildPlaceBody(DETAILS, 4986475525, 10, 'x', { targetOdds: 1.8 }).betMarkets[0]!.odds[0]!.price, 1.8, 'odd alvo igual passa');
   const susp = { ...DETAILS, odds: DETAILS.odds!.map((o) => (o.id === 4986475525 ? { ...o, oddStatus: 1 } : o)) };
   assert.throws(() => buildPlaceBody(susp, 4986475525, 10, 'x'), /suspensa/);
 });
@@ -138,11 +139,11 @@ test('bot aposta o máximo da promoção, uma vez por conta, e lista o que ficou
   const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw', maxStake: '' });
   assert.ok('ok' in add && add.test.ok);
   assert.equal(bot.saveSettings(1, { enabled: true }).error, 'aceite os termos antes de ligar o bot');
-  bot.saveSettings(1, { enabled: true, acceptTerms: true });
+  bot.saveSettings(1, { enabled: true, acceptTerms: true, targetOdds: 1.8 });
   await waitIdle(bot);
 
   const bets = store.bets(1, 0);
-  assert.equal(bets.length, 1, 'só a aumentada >= 1.50 do site da conta');
+  assert.equal(bets.length, 1, 'só a aumentada na odd alvo do site da conta');
   assert.equal(bets[0].status, 'placed');
   assert.equal(bets[0].stake, 5, 'saldo 50, limite da casa 5 -> aposta 5');
   assert.equal(bets[0].betId, '999');
@@ -157,7 +158,7 @@ test('bot aposta o máximo da promoção, uma vez por conta, e lista o que ficou
 
   const view = bot.view(1);
   assert.equal(view.ignored.length, 1);
-  assert.match(view.ignored[0].reason, /abaixo da mínima/);
+  assert.match(view.ignored[0].reason, /diferente do alvo/);
   assert.ok(!JSON.stringify(view).includes('pw'), 'a senha nunca sai na API');
   // Outro usuário não mexe na conta.
   assert.equal(bot.removeAccount(2, { id: view.accounts[0].id }).error, 'conta não encontrada');
@@ -171,7 +172,7 @@ test('senha errada pausa a conta em vez de insistir', async () => {
   const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'errada' });
   assert.ok('ok' in add && !add.test.ok);
   store.updateAccount(add.account!.id, { enabled: true });
-  bot.saveSettings(1, { enabled: true, acceptTerms: true });
+  bot.saveSettings(1, { enabled: true, acceptTerms: true, targetOdds: 1.8 });
   await waitIdle(bot);
   const acc = store.account(add.account!.id)!;
   assert.equal(acc.enabled, false);

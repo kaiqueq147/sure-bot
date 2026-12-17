@@ -1,7 +1,7 @@
 import { createLogger } from '../core/logger.js';
 import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
-import { AltenarAccount, BetError, buildPlaceBody, floorCents, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
+import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
 import { lrResult, settlePick, type BoostAnalyzer } from './boostModel.js';
 
@@ -15,7 +15,7 @@ export interface BoostBotOptions {
   maxAttempts: number;
   /** Aposta de sondagem quando não há saldo nem teto conhecidos (a casa devolve o máximo) */
   probeStake: number;
-  /** Odd mínima aceita nos ajustes (a casa não paga aumentadas abaixo disso) */
+  /** Menor odd alvo aceita nos ajustes */
   floorOdds: number;
   /** Intervalo da análise das aumentadas pelo modelo (0 = sem modelo) */
   modelIntervalMs?: number;
@@ -83,7 +83,7 @@ const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.sele
 
 /**
  * Bot opcional das aumentadas: para cada usuário com o bot ligado, aposta em todas as aumentadas
- * dos sites das contas dele (Altenar) com odd >= mínima, no máximo que a promoção aceitar (ou no
+ * dos sites das contas dele (Altenar) com a odd alvo, no máximo que a promoção aceitar (ou no
  * teto da conta). Cada aumentada é tentada uma vez por conta; falhas passageiras voltam depois.
  */
 export class BoostBot {
@@ -208,14 +208,14 @@ export class BoostBot {
   private skipReason(l: PromoListing, s: BotSettings, prev: BotBet | undefined, now: number, picked = false): string | undefined {
     if (prev?.status === 'placed' || prev?.status === 'failed' || prev?.status === 'skipped') return 'já processada';
     if (prev?.status === 'pending' && (prev.attempts >= this.opts.maxAttempts || now - prev.at < this.opts.retryMs)) return 'aguardando nova tentativa';
-    // Escolhida à mão: aposta mesmo abaixo da mínima (o usuário decidiu).
-    if (!picked && l.odds < s.minOdds) return `odd ${l.odds.toFixed(2)} abaixo da mínima (${s.minOdds.toFixed(2)})`;
+    // Escolhida à mão: aposta mesmo fora da odd alvo (o usuário decidiu).
+    if (!picked && !onTarget(l.odds, s.targetOdds)) return `odd ${l.odds.toFixed(2)} diferente do alvo (${s.targetOdds.toFixed(2)})`;
     return undefined;
   }
 
   /**
    * Aumentadas que o usuário quer: as escolhidas à mão sempre; no automático, também as outras
-   * com odd >= mínima (e, com o filtro do modelo, só as que o modelo diz que são boas).
+   * com a odd alvo (e, com o filtro do modelo, só as que o modelo diz que são boas).
    */
   private wanted(l: PromoListing, s: BotSettings, picks: Set<string>): boolean {
     if (picks.has(l.id)) return true;
@@ -272,12 +272,12 @@ export class BoostBot {
       const stake = floorCents(Number.isFinite(cap) ? cap : this.opts.probeStake);
       try {
         const details = await acc.eventDetails(target.eventId);
-        const minOdds = this.store.picks(a.userId).has(l.id) ? this.opts.floorOdds : s.minOdds;
-        let res: PlaceResult = await acc.place(buildPlaceBody(details, target.oddId, stake, acc.site.integration, { minOdds }));
+        const targetOdds = this.store.picks(a.userId).has(l.id) ? undefined : s.targetOdds;
+        let res: PlaceResult = await acc.place(buildPlaceBody(details, target.oddId, stake, acc.site.integration, { targetOdds }));
         // Acima do limite: a casa devolve o máximo aceito; aposta esse valor.
         if (!res.ok && res.maxStake && res.maxStake > 0 && res.maxStake < stake) {
           const retry = floorCents(Math.min(res.maxStake, balance ?? Infinity));
-          if (retry >= 0.01) res = await acc.place(buildPlaceBody(details, target.oddId, retry, acc.site.integration, { minOdds }));
+          if (retry >= 0.01) res = await acc.place(buildPlaceBody(details, target.oddId, retry, acc.site.integration, { targetOdds }));
         }
         if (res.ok) {
           if (balance !== undefined) balance = floorCents(balance - res.stake);
@@ -332,8 +332,8 @@ export class BoostBot {
             ? 'conta pausada'
             : picks.has(l.id)
               ? null
-              : l.odds < s.minOdds
-                ? `odd abaixo da mínima (${s.minOdds.toFixed(2)})`
+              : !onTarget(l.odds, s.targetOdds)
+                ? `odd diferente do alvo (${s.targetOdds.toFixed(2)})`
                 : s.modelFilter && verdict !== 'boa'
                   ? verdict
                     ? `modelo: aumentada ${verdict}`
@@ -436,15 +436,15 @@ export class BoostBot {
   }
 
   saveSettings(userId: number, body: unknown) {
-    const b = (body ?? {}) as { enabled?: unknown; minOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown };
+    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown };
     const s = this.store.settings(userId);
     if (b.mode === 'auto' || b.mode === 'manual') s.mode = b.mode;
     if (typeof b.modelFilter === 'boolean') s.modelFilter = b.modelFilter;
     if (b.acceptTerms === true && !s.termsAt) s.termsAt = Date.now();
-    if (b.minOdds !== undefined) {
-      const v = Number(b.minOdds);
-      if (!Number.isFinite(v) || v < this.opts.floorOdds || v > 1000) return { error: `odd mínima precisa ser um número entre ${this.opts.floorOdds} e 1000` };
-      s.minOdds = Math.round(v * 100) / 100;
+    if (b.targetOdds !== undefined) {
+      const v = Number(b.targetOdds);
+      if (!Number.isFinite(v) || v < this.opts.floorOdds || v > 1000) return { error: `odd alvo precisa ser um número entre ${this.opts.floorOdds} e 1000` };
+      s.targetOdds = Math.round(v * 100) / 100;
     }
     if (b.enabled !== undefined) {
       if (b.enabled === true && !s.termsAt) return { error: 'aceite os termos antes de ligar o bot' };
