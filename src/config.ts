@@ -375,6 +375,8 @@ export const config = {
     intervalMs: num("PLAY99_INTERVAL_MS", 3 * 60_000),
     maxDetails: num("PLAY99_MAX_DETAILS", 10),
     commissionPct: num("PLAY99_COMMISSION_PCT", 0),
+    /** Lista de promoções do site: o widget da Altenar parou de marcar as aumentadas da 99play. */
+    promotionsPath: env("PLAY99_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games1"),
   },
 
   /** br365.io: a mesma plataforma (Altenar) do 99play, integração 24games2, mais a lista de promoções do site */

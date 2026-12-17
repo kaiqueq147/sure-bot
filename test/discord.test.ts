@@ -61,3 +61,18 @@ test('alerta espera a análise do modelo e mostra o histórico e os últimos jog
   assert.equal(fresh([promo('2', 1.5, { selection: 'X', analyzing: true })], seen, cfg, t0, waiting).length, 0);
   assert.equal(fresh([promo('2', 1.5, { selection: 'X', analyzing: true })], seen, cfg, t0 + 5 * 60_000, waiting).length, 1);
 });
+
+test('aposta sem histórico ainda mostra a análise: chance pelo mercado e forma dos times', () => {
+  const analysis = {
+    verdict: null, p: 0.75, pMarket: 0.75, pHist: null, histGames: 0, ev: 0.12,
+    notes: ['mercado de uma odd só: margem da casa estimada', 'mercado sem histórico (jogador, parcial ou handicap): só o mercado'],
+    form: { home: 'DV', away: 'V', homeName: 'Hawks', awayName: 'Nuggets', last: { home: [{ for: 106, against: 124, home: true, at: Date.UTC(2026, 11, 15, 15), opp: 'Suns' }], away: [{ for: 120, against: 111, home: true, at: Date.UTC(2026, 11, 16, 15), opp: 'Blazers' }] } },
+  };
+  const f = promoMessage(promo('1', 1.5, { analysis }), cfg).embeds[0].fields;
+  const an = f.find((x) => x.name === 'Análise do modelo')!;
+  assert.match(an.value, /\*\*Sem nota\*\* · sem histórico desse tipo de aposta/);
+  assert.match(an.value, /Chance pelo mercado: \*\*75%\*\*/);
+  assert.doesNotMatch(an.value, /mercado sem histórico/);
+  assert.ok(f.some((x) => x.name === 'Hawks · DV'));
+  assert.ok(f.some((x) => x.name === 'Nuggets · V'));
+});
