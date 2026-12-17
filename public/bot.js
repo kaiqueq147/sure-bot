@@ -32,14 +32,16 @@
     </section>
     <section class="box bot-settings">
       <div class="bot-summary" id="bot-summary"></div>
-      <div class="row">
+      <span class="targets-label" id="bot-targets-label">Odds aumentadas alvo</span>
+      <ul class="targets" id="bot-targets" aria-labelledby="bot-targets-label"></ul>
+      <form class="row" id="bot-target-form">
         <label class="field">
-          <span>Odd aumentada alvo</span>
-          <input type="number" id="bot-target-odds" inputmode="decimal" step="0.01" min="1.01" value="1.50" />
+          <span>Nova odd alvo</span>
+          <input type="text" id="bot-target-odds" inputmode="decimal" placeholder="Ex.: 1,60" autocomplete="off" />
         </label>
-        <button type="button" class="btn" id="bot-save-odds">Salvar</button>
-      </div>
-      <p class="hint">Só pega aumentadas com exatamente essa odd, no máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
+        <button type="submit" class="btn" id="bot-save-odds">Adicionar</button>
+      </form>
+      <p class="hint">Pega as aumentadas com exatamente uma dessas odds, no máximo que a promoção aceitar, até o saldo e o teto da conta.</p>
       <div class="mode">
         <span class="mode-label" id="bot-mode-label">Como o bot escolhe</span>
         <div class="seg" role="radiogroup" aria-labelledby="bot-mode-label">
@@ -148,8 +150,13 @@
     $('bot-on').checked = s.enabled;
     $('bot-on-label').textContent = s.enabled ? 'Ligado' : 'Desligado';
     $('bot-terms').hidden = !!s.termsAt;
-    if (document.activeElement !== $('bot-target-odds')) $('bot-target-odds').value = s.targetOdds.toFixed(2);
-    $('bot-target-odds').min = state.floorOdds;
+    const only = s.targetOdds.length === 1;
+    $('bot-targets').innerHTML = s.targetOdds
+      .map((t) => {
+        const v = odd(t);
+        return `<li><strong>${v}</strong><button type="button" data-remove-target="${t}" aria-label="Remover odd ${v}"${only ? ' disabled title="Deixe pelo menos uma odd"' : ''}>×</button></li>`;
+      })
+      .join('');
     const accs = state.accounts;
     const live = accs.filter((a) => a.enabled && a.status === 'ok').length;
     const total = accs.reduce((sum, a) => sum + (a.balance || 0), 0);
@@ -162,7 +169,7 @@
     $('bot-mode-hint').textContent =
       s.mode === 'manual'
         ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Aumentadas abertas", sozinho e no máximo da promoção.'
-        : 'Automático: o bot aposta nas aumentadas com a odd alvo. Você também pode escolher outras à mão.';
+        : 'Automático: o bot aposta nas aumentadas com uma das odds alvo. Você também pode escolher outras à mão.';
     $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
     $('bot-model-filter').checked = s.modelFilter;
     const sel = $('bot-add-site');
@@ -559,9 +566,21 @@
       await act(() => api('bot-settings', { enabled: on, ...(on ? { acceptTerms: true } : {}) }), on ? 'Bot ligado.' : 'Bot desligado.');
     });
 
-    $('bot-save-odds').addEventListener('click', () =>
-      act(() => api('bot-settings', { targetOdds: Number(String($('bot-target-odds').value).replace(',', '.')) }), 'Odd alvo salva.'),
-    );
+    const saveTargets = (list, okText) => act(() => api('bot-settings', { targetOdds: list }), okText);
+    $('bot-target-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = Math.round(Number(String($('bot-target-odds').value).replace(',', '.')) * 100) / 100;
+      if (!Number.isFinite(v) || v < state.floorOdds) return showMsg(`Digite uma odd a partir de ${odd(state.floorOdds)}.`);
+      if (state.settings.targetOdds.some((t) => Math.abs(t - v) < 0.005)) return showMsg(`A odd ${odd(v)} já está na lista.`);
+      const r = await saveTargets([...state.settings.targetOdds, v], `Odd ${odd(v)} adicionada.`);
+      if (r?.ok) $('bot-target-odds').value = '';
+    });
+    $('bot-targets').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-remove-target]');
+      if (!b || b.disabled) return;
+      const v = Number(b.dataset.removeTarget);
+      saveTargets(state.settings.targetOdds.filter((t) => t !== v), `Odd ${odd(v)} removida.`);
+    });
 
     $('bot-add-form').addEventListener('submit', async (e) => {
       e.preventDefault();

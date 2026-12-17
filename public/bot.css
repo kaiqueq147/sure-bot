@@ -259,3 +259,13 @@
 .bot-tab .model-box[open] > summary::after { transform: rotate(180deg); }
 .bot-tab .model-box[open] { padding-bottom: 16px; }
 @media (prefers-reduced-motion: reduce) { .bot-tab .model-box > summary::after { transition: none; } }
+
+/* Odds alvo: uma etiqueta por odd, com botão de remover */
+.bot-tab .targets-label { display: block; font-size: 13px; color: var(--b-muted); margin-bottom: 8px; }
+.bot-tab .targets { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; }
+.bot-tab .targets li { display: inline-flex; align-items: center; gap: 2px; padding-left: 12px; border: 1px solid var(--b-line-strong); border-radius: 999px; background: var(--b-fill); }
+.bot-tab .targets strong { font-variant-numeric: tabular-nums; font-size: 15px; }
+.bot-tab .targets button { width: 40px; height: 40px; border: 0; border-radius: 999px; background: none; color: var(--b-muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.bot-tab .targets button:hover:not(:disabled) { color: var(--b-red); }
+.bot-tab .targets button:focus-visible { outline: 2px solid var(--b-blue); outline-offset: -4px; }
+.bot-tab .targets button:disabled { opacity: .35; cursor: not-allowed; }

@@ -32,8 +32,8 @@ export class SecretBox {
 export interface BotSettings {
   userId: number;
   enabled: boolean;
-  /** Odd aumentada alvo: o bot só aposta nas aumentadas com esta odd */
-  targetOdds: number;
+  /** Odds aumentadas alvo (em ordem): o bot só aposta nas aumentadas com uma destas odds */
+  targetOdds: number[];
   /** Aceitou os termos (ms) */
   termsAt: number | null;
   /** auto = pega todas as aumentadas; manual = só as que o usuário escolheu (o bot aposta) */
@@ -48,6 +48,8 @@ interface SettingsRow {
   user_id: number;
   enabled: number;
   min_odds: number;
+  /** JSON com a lista de odds alvo; null em linhas de antes da lista (vale `min_odds`) */
+  target_odds?: string | null;
   terms_at: number | null;
   mode?: string;
   model_filter?: number;
@@ -56,7 +58,7 @@ interface SettingsRow {
 const toSettings = (r: SettingsRow): BotSettings => ({
   userId: r.user_id,
   enabled: !!r.enabled,
-  targetOdds: r.min_odds,
+  targetOdds: parseTargets(r.target_odds) ?? (r.min_odds === DEFAULT_TARGET_ODDS ? [...DEFAULT_TARGETS] : [r.min_odds]),
   termsAt: r.terms_at,
   mode: r.mode === 'manual' ? 'manual' : 'auto',
   modelFilter: !!r.model_filter,
@@ -262,6 +264,19 @@ const toBet = (r: BetRow): BotBet => ({
 });
 
 export const DEFAULT_TARGET_ODDS = 1.5;
+/** Odds alvo de quem nunca mexeu: 1,50 e 1,55 (a BR365 às vezes paga 1,55) */
+export const DEFAULT_TARGETS: readonly number[] = [1.5, 1.55];
+
+function parseTargets(raw: string | null | undefined): number[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    const list = Array.isArray(v) ? v.map(Number).filter((n) => Number.isFinite(n) && n > 1) : [];
+    return list.length ? list : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Contas, ajustes e apostas do bot, num SQLite próprio (`bot.db`, no volume). */
 export class BotStore {
@@ -349,7 +364,7 @@ export class BotStore {
       CREATE INDEX IF NOT EXISTS boost_model_start ON boost_model(start_time);
     `);
     // Colunas novas em bancos antigos
-    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0'])
+    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT'])
       try {
         db.exec(sql);
       } catch {
@@ -369,17 +384,17 @@ export class BotStore {
 
   settings(userId: number): BotSettings {
     const r = this.db.prepare('SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-    return r ? toSettings(r) : { userId, enabled: false, targetOdds: DEFAULT_TARGET_ODDS, termsAt: null, mode: 'auto', modelFilter: true };
+    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true };
   }
 
   saveSettings(s: BotSettings): void {
     this.db
       .prepare(
-        `INSERT INTO bot_settings (user_id, enabled, min_odds, terms_at, mode, model_filter) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, terms_at = excluded.terms_at,
-           mode = excluded.mode, model_filter = excluded.model_filter`,
+        `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, target_odds = excluded.target_odds,
+           terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter`,
       )
-      .run(s.userId, s.enabled ? 1 : 0, s.targetOdds, s.termsAt, s.mode, s.modelFilter ? 1 : 0);
+      .run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */

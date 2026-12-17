@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fresh, promoMessage, Seen, type Promo } from '../.railway/discord-alerts.js';
+import { fresh, parseBookOdds, promoMessage, Seen, type Promo } from '../.railway/discord-alerts.js';
 
 const promo = (id: string, odds: number, over: Partial<Promo> = {}): Promo => ({
   id, book: 'betou', bookName: 'Betou', eventName: 'A vs B', market: 'Vencedor', selection: 'A',
@@ -75,4 +75,13 @@ test('aposta sem histórico ainda mostra a análise: chance pelo mercado e forma
   assert.doesNotMatch(an.value, /mercado sem histórico/);
   assert.ok(f.some((x) => x.name === 'Hawks · DV'));
   assert.ok(f.some((x) => x.name === 'Nuggets · V'));
+});
+
+test('odd extra por casa: 1,55 avisa só na BR365 e na fut365', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'dsc-')), 's.json');
+  const seen = new Seen(file);
+  const c = { ...cfg, bookOdds: parseBookOdds('br365:1.55, fut365:1.55') };
+  assert.deepEqual(c.bookOdds, { br365: [1.55], fut365: [1.55] });
+  const got = fresh([promo('1', 1.55, { book: 'br365' }), promo('2', 1.55, { book: 'fut365', selection: 'B' }), promo('3', 1.55, { book: 'velvetspin', selection: 'C' }), promo('4', 1.5, { book: 'br365', selection: 'D' })], seen, c);
+  assert.deepEqual(got.map((p) => p.id), ['1', '2', '4']);
 });

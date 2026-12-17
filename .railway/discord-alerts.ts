@@ -4,7 +4,8 @@
  * já avisou (volume), então o mesmo sinal não volta a tocar.
  *
  * A cada `POLL_MS` lê `GET <SURE_URL>/internal/promos` (cabeçalho `x-internal-token`) e avisa no
- * webhook as promoções com a odd aumentada exata (2 casas) de `DISCORD_PROMO_ODDS`.
+ * webhook as promoções com a odd aumentada exata (2 casas) de `DISCORD_PROMO_ODDS`, mais as odds
+ * extras de cada casa em `DISCORD_BOOK_ODDS` ("br365:1.55,fut365:1.55": essas casas às vezes pagam 1,55).
  * Chave de "já avisado": casa + jogo + seleção + odd (o id interno muda quando o site reinicia).
  * Na primeira vez, sem memória salva, só registra o que já existe, sem avisar.
  *
@@ -71,6 +72,8 @@ export interface Analysis {
 
 export interface AlertConfig {
   promoOdds: number[];
+  /** Odds a mais por casa: { br365: [1.55] } */
+  bookOdds?: Record<string, number[]>;
   mentionHere: boolean;
   publicUrl: string;
 }
@@ -84,7 +87,19 @@ const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 
 /** Mesmo sinal = mesma casa, jogo, seleção e odd. */
 export const promoKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.selection), cents(p.odds)].join('|');
-export const matches = (p: Promo, cfg: Pick<AlertConfig, 'promoOdds'>) => cfg.promoOdds.some((t) => cents(t) === cents(p.odds));
+export const matches = (p: Promo, cfg: Pick<AlertConfig, 'promoOdds' | 'bookOdds'>) =>
+  [...cfg.promoOdds, ...(cfg.bookOdds?.[p.book] ?? [])].some((t) => cents(t) === cents(p.odds));
+
+/** "br365:1.55,fut365:1.55" -> { br365: [1.55], fut365: [1.55] } */
+export function parseBookOdds(raw: string): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const part of raw.split(',')) {
+    const [book, odd] = part.split(':').map((s) => s.trim());
+    const v = Number(odd?.replace(',', '.'));
+    if (book && v > 1) (out[book] ??= []).push(v);
+  }
+  return out;
+}
 
 const VERDICT = { boa: '✅ Boa', neutra: '➖ Neutra', fraca: '❌ Fraca' } as const;
 const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -185,7 +200,7 @@ export class Seen {
  * Promoções novas que batem com o alvo (e as marca como vistas). As que o site ainda está
  * analisando ficam em `waiting` até a análise chegar ou passar `ANALYSIS_WAIT_MS`.
  */
-export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOdds'>, now = Date.now(), waiting = new Map<string, number>(), waitMs = ANALYSIS_WAIT_MS): Promo[] {
+export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOdds' | 'bookOdds'>, now = Date.now(), waiting = new Map<string, number>(), waitMs = ANALYSIS_WAIT_MS): Promo[] {
   const out: Promo[] = [];
   for (const p of list) {
     if (!matches(p, cfg)) continue;
@@ -226,6 +241,7 @@ async function main(): Promise<void> {
   const pollMs = Number(env('POLL_MS', '20000'));
   const cfg: AlertConfig = {
     promoOdds: env('DISCORD_PROMO_ODDS', '1.5').split(',').map(Number).filter((n) => n > 1),
+    bookOdds: parseBookOdds(env('DISCORD_BOOK_ODDS', 'br365:1.55,fut365:1.55')),
     mentionHere: env('DISCORD_MENTION_HERE', 'true') !== 'false',
     publicUrl: env('PUBLIC_URL', sureUrl).replace(/\/+$/, ''),
   };
@@ -233,7 +249,8 @@ async function main(): Promise<void> {
   log(`destinos configurados: ${webhooks.length}`);
   const seen = new Seen(env('SEEN_PATH', '/data/discord-seen.json'));
   let silent = !seen.existed;
-  log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
+  const extra = Object.entries(cfg.bookOdds ?? {}).map(([b, o]) => `${b} ${o.map(fmtOdd).join('/')}`).join(', ');
+  log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}${extra ? ` (e ${extra})` : ''}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
   let failing = false;
   const waiting = new Map<string, number>();
   for (;;) {

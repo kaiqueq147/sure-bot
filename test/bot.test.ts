@@ -67,6 +67,8 @@ test('bilhete recusa odd sem aumento, suspensa ou fora da odd alvo', () => {
   assert.throws(() => buildPlaceBody(DETAILS, 999, 10, 'x'), /não está mais/);
   assert.throws(() => buildPlaceBody(DETAILS, 4986475525, 10, 'x', { targetOdds: 2 }), /diferente do alvo/);
   assert.equal(buildPlaceBody(DETAILS, 4986475525, 10, 'x', { targetOdds: 1.8 }).betMarkets[0]!.odds[0]!.price, 1.8, 'odd alvo igual passa');
+  assert.equal(buildPlaceBody(DETAILS, 4986475525, 10, 'x', { targetOdds: [1.5, 1.8] }).betMarkets[0]!.odds[0]!.price, 1.8, 'qualquer uma das odds alvo da casa passa');
+  assert.throws(() => buildPlaceBody(DETAILS, 4986475525, 10, 'x', { targetOdds: [1.5, 1.55] }), /diferente do alvo/);
   const susp = { ...DETAILS, odds: DETAILS.odds!.map((o) => (o.id === 4986475525 ? { ...o, oddStatus: 1 } : o)) };
   assert.throws(() => buildPlaceBody(susp, 4986475525, 10, 'x'), /suspensa/);
 });
@@ -232,4 +234,19 @@ test('depósito gera PIX, consulta status e saque vai só para o CPF do titular'
   assert.equal((await bot.deposit(1, { id, value: '0' })).error, 'valor inválido (mínimo R$ 1)');
   store.close();
   needDoc = false;
+});
+
+test('odds alvo: lista padrão 1,50 e 1,55, adicionar, remover e validar', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp([]), OPTS);
+  assert.deepEqual(store.settings(1).targetOdds, [1.5, 1.55], 'quem nunca mexeu fica com 1,50 e 1,55');
+  const r = bot.saveSettings(1, { targetOdds: [1.55, '1,6', 1.5, 1.551] });
+  assert.ok('ok' in r);
+  assert.deepEqual(store.settings(1).targetOdds, [1.5, 1.55, 1.6], 'ordena, aceita vírgula e tira repetida');
+  bot.saveSettings(1, { targetOdds: 1.8 });
+  assert.deepEqual(store.settings(1).targetOdds, [1.8], 'uma odd só ainda funciona');
+  assert.match(bot.saveSettings(1, { targetOdds: [] }).error ?? '', /pelo menos uma/);
+  assert.match(bot.saveSettings(1, { targetOdds: [1.5, 'x'] }).error ?? '', /entre/);
+  assert.deepEqual(store.settings(1).targetOdds, [1.8], 'erro não altera');
+  store.close();
 });

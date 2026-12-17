@@ -98,15 +98,15 @@ const ACCEPTED = new Set([0, 3, 9, 10, 17]);
 export const PRICE_TYPE_BOOSTED = 3;
 
 /** A odd é a odd alvo (com folga de arredondamento: 1.495 a 1.505 contam como 1.50). */
-export function onTarget(odds: number, target: number): boolean {
-  return Math.abs(odds - target) < 0.005 + 1e-9;
+export function onTarget(odds: number, target: number | readonly number[]): boolean {
+  return (typeof target === 'number' ? [target] : target).some((t) => Math.abs(odds - t) < 0.005 + 1e-9);
 }
 
 /**
  * Bilhete simples da odd `oddId` no formato do `placeWidget`. Recusa odd fechada, odd sem aumento
  * (a promoção acabou) e, com `targetOdds`, odd aumentada diferente do alvo.
  */
-export function buildPlaceBody(d: EventDetails, oddId: number, stake: number, integration: string, opts: { targetOdds?: number; requestId?: string } = {}) {
+export function buildPlaceBody(d: EventDetails, oddId: number, stake: number, integration: string, opts: { targetOdds?: number | readonly number[]; requestId?: string } = {}) {
   const odd = d.odds?.find((o) => o.id === oddId);
   if (!odd) throw new BetError('a seleção não está mais no jogo');
   const market = [...(d.markets ?? []), ...(d.childMarkets ?? [])].find((m) => oddIdsOf(m).includes(oddId));
@@ -114,7 +114,7 @@ export function buildPlaceBody(d: EventDetails, oddId: number, stake: number, in
   if ((odd.oddStatus ?? 0) !== 0) throw new BetError('odd suspensa', true);
   const boosted = Number(odd.boostInfo?.price);
   if (!(boosted > 1)) throw new BetError('a aumentada acabou (odd sem aumento)');
-  if (opts.targetOdds && !onTarget(boosted, opts.targetOdds)) throw new BetError(`odd ${boosted.toFixed(2)} diferente do alvo`);
+  if (opts.targetOdds !== undefined && !onTarget(boosted, opts.targetOdds)) throw new BetError(`odd ${boosted.toFixed(2)} diferente do alvo`);
   return {
     ...commonParams(integration),
     betType: 0,

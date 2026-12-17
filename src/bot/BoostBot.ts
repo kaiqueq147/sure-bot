@@ -7,6 +7,8 @@ import { lrResult, settlePick, type BoostAnalyzer } from './boostModel.js';
 
 const log = createLogger('bot');
 
+/** Quantas odds alvo o usuário pode ter ao mesmo tempo */
+const MAX_TARGETS = 10;
 export interface BoostBotOptions {
   /** Intervalo da varredura das aumentadas */
   intervalMs: number;
@@ -221,12 +223,16 @@ export class BoostBot {
     return acc;
   }
 
+  private targetLabel(s: BotSettings): string {
+    return s.targetOdds.map((t) => t.toFixed(2)).join(' ou ');
+  }
+
   /** Motivo para não tentar esta aumentada agora (undefined = tentar). */
   private skipReason(l: PromoListing, s: BotSettings, prev: BotBet | undefined, now: number, picked = false): string | undefined {
     if (prev?.status === 'placed' || prev?.status === 'failed' || prev?.status === 'skipped') return 'já processada';
     if (prev?.status === 'pending' && (prev.attempts >= this.opts.maxAttempts || now - prev.at < this.opts.retryMs)) return 'aguardando nova tentativa';
     // Escolhida à mão: aposta mesmo fora da odd alvo (o usuário decidiu).
-    if (!picked && !onTarget(l.odds, s.targetOdds)) return `odd ${l.odds.toFixed(2)} diferente do alvo (${s.targetOdds.toFixed(2)})`;
+    if (!picked && !onTarget(l.odds, s.targetOdds)) return `odd ${l.odds.toFixed(2)} diferente do alvo (${this.targetLabel(s)})`;
     return undefined;
   }
 
@@ -351,7 +357,7 @@ export class BoostBot {
             : picks.has(l.id)
               ? null
               : !onTarget(l.odds, s.targetOdds)
-                ? `odd diferente do alvo (${s.targetOdds.toFixed(2)})`
+                ? `odd diferente do alvo (${this.targetLabel(s)})`
                 : s.modelFilter && this.analyzer && verdict !== 'boa'
                   ? verdict
                     ? `modelo: aumentada ${verdict}`
@@ -460,9 +466,12 @@ export class BoostBot {
     if (typeof b.modelFilter === 'boolean') s.modelFilter = b.modelFilter;
     if (b.acceptTerms === true && !s.termsAt) s.termsAt = Date.now();
     if (b.targetOdds !== undefined) {
-      const v = Number(b.targetOdds);
-      if (!Number.isFinite(v) || v < this.opts.floorOdds || v > 1000) return { error: `odd alvo precisa ser um número entre ${this.opts.floorOdds} e 1000` };
-      s.targetOdds = Math.round(v * 100) / 100;
+      // Uma odd ou uma lista (o bot pega as aumentadas com qualquer uma delas)
+      const list = (Array.isArray(b.targetOdds) ? b.targetOdds : [b.targetOdds]).map((x) => Number(String(x).replace(',', '.')));
+      if (!list.length) return { error: 'deixe pelo menos uma odd alvo' };
+      if (list.length > MAX_TARGETS) return { error: `no máximo ${MAX_TARGETS} odds alvo` };
+      if (list.some((v) => !Number.isFinite(v) || v < this.opts.floorOdds || v > 1000)) return { error: `odd alvo precisa ser um número entre ${this.opts.floorOdds} e 1000` };
+      s.targetOdds = [...new Set(list.map((v) => Math.round(v * 100) / 100))].sort((x, y) => x - y);
     }
     if (b.enabled !== undefined) {
       if (b.enabled === true && !s.termsAt) return { error: 'aceite os termos antes de ligar o bot' };
