@@ -369,7 +369,7 @@ export class BotStore {
 
   settings(userId: number): BotSettings {
     const r = this.db.prepare('SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-    return r ? toSettings(r) : { userId, enabled: false, targetOdds: DEFAULT_TARGET_ODDS, termsAt: null, mode: 'auto', modelFilter: false };
+    return r ? toSettings(r) : { userId, enabled: false, targetOdds: DEFAULT_TARGET_ODDS, termsAt: null, mode: 'auto', modelFilter: true };
   }
 
   saveSettings(s: BotSettings): void {

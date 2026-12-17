@@ -237,7 +237,8 @@ export class BoostBot {
   private wanted(l: PromoListing, s: BotSettings, picks: Set<string>): boolean {
     if (picks.has(l.id)) return true;
     if (s.mode === 'manual') return false;
-    if (s.modelFilter) return this.store.model(l.id)?.verdict === 'boa';
+    // Sem modelo neste servidor o filtro não vale (senão o bot não apostaria nada).
+    if (s.modelFilter && this.analyzer) return this.store.model(l.id)?.verdict === 'boa';
     return true;
   }
 
@@ -351,7 +352,7 @@ export class BoostBot {
               ? null
               : !onTarget(l.odds, s.targetOdds)
                 ? `odd diferente do alvo (${s.targetOdds.toFixed(2)})`
-                : s.modelFilter && verdict !== 'boa'
+                : s.modelFilter && this.analyzer && verdict !== 'boa'
                   ? verdict
                     ? `modelo: aumentada ${verdict}`
                     : 'modelo ainda analisando'
