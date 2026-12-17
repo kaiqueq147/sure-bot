@@ -2064,10 +2064,12 @@ function setTab(tab) {
   $('#tab-calc').hidden = v !== 'calc';
   syncBoostScope();
   clearTabAlert(tab);
-  for (const b of document.querySelectorAll('.tab')) {
+  for (const b of document.querySelectorAll('.tab[data-tab]')) {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   }
+  // "Mais" (barra do celular) fica ativo quando a aba está dentro dele.
+  $('#tab-more').classList.toggle('active', ['ev', 'hist', 'calc'].includes(tab));
   // Chip de modalidade da outra categoria não existe aqui.
   if (state.game !== 'all' && !inArbCategory(state.game)) state.game = 'all';
   // Primeira vez na aba EV: pede a lista ao servidor (fica assinada até fechar a página).
@@ -3440,7 +3442,8 @@ function initControls() {
   const showMore = (on) => {
     $('.market-panel').classList.toggle('show-more', on);
     moreFilters.setAttribute('aria-expanded', String(on));
-    $('span', moreFilters).textContent = on ? 'Menos filtros' : 'Mais filtros';
+    $('.mf-desk', moreFilters).textContent = on ? 'Menos filtros' : 'Mais filtros';
+    $('.mf-mob', moreFilters).textContent = on ? 'Fechar filtros' : 'Filtros';
     localStorage.setItem('moreFilters', on ? '1' : '0');
   };
   showMore(localStorage.getItem('moreFilters') === '1');
@@ -3510,9 +3513,34 @@ function initControls() {
     refreshAll();
   });
   renderChips();
+  const moreTabs = $('#tabs-more');
+  const moreBtn = $('#tab-more');
+  const showMoreTabs = (on) => {
+    moreTabs.hidden = !on;
+    moreBtn.setAttribute('aria-expanded', String(on));
+  };
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showMoreTabs(moreTabs.hidden);
+    if (!moreTabs.hidden) $('.tab', moreTabs).focus();
+  });
+  document.addEventListener('click', (e) => {
+    if (!moreTabs.hidden && !moreTabs.contains(e.target)) showMoreTabs(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !moreTabs.hidden) {
+      showMoreTabs(false);
+      moreBtn.focus();
+    }
+  });
+  // Altura real da barra de abas do celular: o fim da lista e os avisos ficam acima dela.
+  new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty('--tabbar-h', `${Math.round(entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight)}px`);
+  }).observe($('#tabs'));
   for (const container of [$('#tabs'), $('#tab-rail')]) {
     container?.addEventListener('click', (e) => {
-      const tab = e.target.closest('.tab');
+      const tab = e.target.closest('.tab[data-tab]');
+      if (tab) showMoreTabs(false);
       if (tab && tab.dataset.tab !== state.tab) {
         setTab(tab.dataset.tab);
         window.scrollTo({ top: 0, behavior: 'instant' });

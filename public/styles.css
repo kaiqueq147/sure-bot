@@ -188,7 +188,7 @@ body[data-universe='sports'] { --accent: var(--sports); }
 
 .ev-pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ev-pick-text { display: flex; flex-direction: column; gap: 2px; }
-.ev-pick-text small { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.ev-pick-text small { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .ev-selection { font-size: 18px; }
 .ev-vs { font-size: 12px; color: var(--muted); }
 .ev-best { min-width: 210px; }
@@ -196,7 +196,7 @@ body[data-universe='sports'] { --accent: var(--sports); }
 
 .ev-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ev-table th {
-  text-align: left; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  text-align: left; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
   color: var(--muted); padding: 0 8px 6px; white-space: nowrap;
 }
 .ev-table th .ui { width: 11px; height: 11px; }
@@ -283,7 +283,7 @@ a.open-both { text-decoration: none; padding: 8px 12px; border-radius: 8px; font
 }
 .leg .book { color: var(--book); font-weight: 700; font-size: 13px; }
 .leg-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
-.pick-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 10px; }
+.pick-label { text-transform: uppercase; letter-spacing: 0.05em; font-size: 12px; }
 .selection { font-weight: 700; font-size: 15px; }
 
 /* inspirado no botão "Buy Yes" da Polymarket: verde translúcido, preço em centavos à direita */
@@ -406,7 +406,7 @@ body:not([data-tab='hist']) .hist-only { display: none !important; }
 }
 .health-panel table, .hist-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .health-panel th, .hist-table th {
-  text-align: left; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  text-align: left; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
   color: var(--muted); padding: 0 8px 6px; white-space: nowrap;
 }
 .health-panel td, .hist-table td { padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: top; }

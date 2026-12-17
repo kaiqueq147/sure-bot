@@ -40,15 +40,20 @@
         <button type="button" class="tab" data-tab="promo">
           <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i>Promoções<span class="count" id="promo-count">0</span>
         </button>
-        <button type="button" class="tab" data-tab="ev">
-          <i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>Valor (EV+)<span class="count" id="ev-count">0</span>
+        <button type="button" class="tab tab-more" id="tab-more" aria-expanded="false" aria-controls="tabs-more">
+          <i class="ui" style="--icon: url(/icons/ui/rows-3.svg)"></i>Mais<span class="count" id="more-count" hidden>0</span>
         </button>
-        <button type="button" class="tab" data-tab="hist">
-          <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i>Histórico
-        </button>
-        <button type="button" class="tab" data-tab="calc">
-          <i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i>Calculadora
-        </button>
+        <div class="tabs-more" id="tabs-more" hidden>
+          <button type="button" class="tab" data-tab="ev">
+            <i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>Valor (EV+)<span class="count" id="ev-count">0</span>
+          </button>
+          <button type="button" class="tab" data-tab="hist">
+            <i class="ui" style="--icon: url(/icons/ui/history.svg)"></i>Histórico
+          </button>
+          <button type="button" class="tab" data-tab="calc">
+            <i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i>Calculadora
+          </button>
+        </div>
       </nav>
         <div class="connection">
           <span class="pill" id="conn-pill"><i></i>Conectando…</span>
@@ -235,7 +240,7 @@
         <span class="adorn"><input type="number" id="max-top-odds" min="0" step="0.1" value="0" /></span>
       </label>
       <label class="fchip check ev-only extra"><input type="checkbox" id="only-prematch" /><i class="ui" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>Só pré-jogo</label>
-      <button type="button" class="more-filters" id="more-filters" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/sliders-horizontal.svg)"></i><span>Mais filtros</span></button>
+      <button type="button" class="more-filters" id="more-filters" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/sliders-horizontal.svg)"></i><span class="mf-desk">Mais filtros</span><span class="mf-mob">Filtros</span></button>
     </div>
       </section>
 
