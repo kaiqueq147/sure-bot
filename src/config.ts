@@ -285,6 +285,31 @@ export const config = {
     commissionPct: num("APEXIUM_COMMISSION_PCT", 0),
   },
 
+  /**
+   * Kalshi (kalshi.com): bolsa de previsão dos EUA, contratos Sim/Não de US$ 1. API REST pública de
+   * leitura, sem chave. Séries de eSports descobertas por `/series?tags=Esports` (ver SERIES_RE em
+   * sources/kalshi.ts). Taxa de taker: 0,07·p·(1−p) por contrato, vezes o fee_multiplier da série.
+   */
+  kalshi: {
+    enabled: bool("KALSHI_ENABLED", true),
+    apiBase: env("KALSHI_API_BASE", "https://api.elections.kalshi.com/trade-api/v2"),
+    siteUrl: env("KALSHI_SITE_URL", "https://kalshi.com"),
+    /** A odd é a média para comprar isto (USD) no livro; menos que isso não vira odd */
+    minFillUsd: num("KALSHI_MIN_FILL_USD", 10),
+    depthLevels: num("KALSHI_DEPTH_LEVELS", 15),
+    takerFeeRate: num("KALSHI_TAKER_FEE_RATE", 0.07),
+    /** Leitura pública aceita ~20 chamadas/s; uma a cada X ms basta */
+    gapMs: num("KALSHI_GAP_MS", 250),
+    seriesIntervalMs: num("KALSHI_SERIES_INTERVAL_MS", 3_600_000),
+    listIntervalMs: num("KALSHI_LIST_INTERVAL_MS", 60_000),
+    liveIntervalMs: num("KALSHI_LIVE_INTERVAL_MS", 4_000),
+    prematchIntervalMs: num("KALSHI_PREMATCH_INTERVAL_MS", 20_000),
+    prematchHours: num("KALSHI_PREMATCH_HOURS", 48),
+    staleMs: num("KALSHI_STALE_MS", 30_000),
+    proxyUrl: env("KALSHI_PROXY_URL", httpProxy),
+    commissionPct: num("KALSHI_COMMISSION_PCT", 0),
+  },
+
   stake: {
     enabled: bool("STAKE_ENABLED", true),
     apiUrl: env("STAKE_API_URL", "https://stake.com/_api/graphql"),

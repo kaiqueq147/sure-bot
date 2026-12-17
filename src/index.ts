@@ -27,6 +27,7 @@ import { PolymarketSource } from './sources/polymarket.js';
 import { SimulatorSource } from './sources/simulator.js';
 import { SpartansSource } from './sources/spartans.js';
 import { ApexiumSource } from './sources/apexium.js';
+import { KalshiSource } from './sources/kalshi.js';
 import { StakeSportsbookSource } from './sources/stakeSportsbook.js';
 import { StakeSource } from './sources/stake.js';
 import { StakeHttpTransport } from './sources/stakeHttp.js';
@@ -58,6 +59,7 @@ store.setTtl('chute', config.chute.staleMs);
 store.setTtl('oddsturbo', config.oddsturbo.staleMs);
 store.setTtl('spartans', config.spartans.staleMs);
 store.setTtl('apexium', config.apexium.staleMs);
+store.setTtl('kalshi', config.kalshi.staleMs);
 store.setLiveMaxAge(config.engine.liveMaxAgeMs, ['polymarket']);
 
 /**
@@ -82,6 +84,7 @@ if (config.simulator) {
   if (config.chute.enabled) books.push('chute');
   if (config.oddsturbo.enabled) books.push('oddsturbo');
   if (config.apexium.enabled) books.push('apexium');
+  if (config.kalshi.enabled) books.push('kalshi');
 }
 
 const commissionPct: Record<BookId, number> = {
@@ -104,6 +107,7 @@ const commissionPct: Record<BookId, number> = {
   betou: config.betou.commissionPct,
   spartans: config.spartans.commissionPct,
   apexium: config.apexium.commissionPct,
+  kalshi: config.kalshi.commissionPct,
 };
 
 // Um motor por par de casas: cada oportunidade combina as duas pernas mais favoráveis entre elas.
@@ -306,6 +310,8 @@ function createBookSources(book: string): Source[] {
       return [new GolazoSource(store, config.golazo)];
     case 'apexium':
       return [new ApexiumSource(store, { ...config.apexium, browser: config.http.browser })];
+    case 'kalshi':
+      return [new KalshiSource(store, { ...config.kalshi, browser: config.http.browser })];
     case 'chute': {
       // Chute da Sorte: odds no motor de sure e as Super Odds (aumentadas) na mesma fonte.
       const src = new ChuteSource(store, { ...config.chute, boosts: true });
@@ -369,6 +375,7 @@ const configuredBooks: BookId[] = (() => {
   if (config.chute.enabled) ids.add('chute');
   if (config.oddsturbo.enabled) ids.add('oddsturbo');
   if (config.apexium.enabled) ids.add('apexium');
+  if (config.kalshi.enabled) ids.add('kalshi');
   if (boostEnabled) {
     if (config.stakeBoosts.enabled) ids.add('stake');
     if (config.play99.enabled) ids.add('play99');
