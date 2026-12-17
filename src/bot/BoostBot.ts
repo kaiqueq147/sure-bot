@@ -396,12 +396,27 @@ export class BoostBot {
       floorOdds: this.opts.floorOdds,
       sites: this.sites.filter((s) => !hidden.has(s.book)).map((s) => ({ id: s.book, name: s.name, url: s.siteUrl })),
       accounts: this.store.accounts(userId),
-      bets: this.store.bets(userId, Date.now() - days * 86_400_000),
+      bets: this.withActivity(this.store.bets(userId, Date.now() - days * 86_400_000)),
       ignored: this.ignored(userId),
       open: this.openBoosts(userId, hidden),
       backtest: this.analyzer ? backtest(this.store.settled(Date.now() - 60 * 86_400_000)) : null,
       model: !!this.analyzer,
     };
+  }
+
+  /**
+   * Verificador de atividade: marca se a aumentada de cada aposta ainda está aberta na casa (na lista,
+   * sem ter expirado nem o jogo começado). Pendente encerrada não vai ser tentada de novo, então o
+   * painel esconde por padrão.
+   */
+  withActivity(bets: BotBet[], now = Date.now()): Array<BotBet & { active: boolean }> {
+    const open = new Map<string, Set<string>>();
+    const isOpen = (site: string, id: string) => {
+      let ids = open.get(site);
+      if (!ids) open.set(site, (ids = new Set(this.boostsOf(site, now).map((l) => l.id))));
+      return ids.has(id);
+    };
+    return bets.map((b) => ({ ...b, active: isOpen(b.site, b.listingId) }));
   }
 
   /** Aumentadas abertas nos sites do bot, com a análise do modelo e o que o bot já fez em cada uma. */

@@ -276,3 +276,9 @@
 .bot-tab .bet-house h4 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 0; background: rgb(17, 34, 62); font: 600 15px/1.2 "Space Grotesk", system-ui, sans-serif; }
 .bot-tab .bot-side .bet-house .bets { max-height: none; overflow: visible; padding-right: 0; }
 .bot-tab .reason .book-ico { vertical-align: -3px; margin-right: 2px; }
+
+/* Pendentes encerradas: a aumentada saiu da casa, o bot não tenta mais */
+.bot-tab .closed-toggle { min-height: 40px; font-size: 13px; color: var(--b-muted); margin-bottom: 6px; align-items: center; }
+.bot-tab .closed-toggle input { margin-top: 0; }
+.bot-tab .tag.closed { color: var(--b-muted); }
+.bot-tab .bet.closed { opacity: .6; }

@@ -250,3 +250,15 @@ test('odds alvo: lista padrão 1,50 e 1,55, adicionar, remover e validar', async
   assert.deepEqual(store.settings(1).targetOdds, [1.8], 'erro não altera');
   store.close();
 });
+
+test('verificador de atividade: pendente com a aumentada fora da casa vem como encerrada', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const bot = new BoostBot(store, [SITE], () => [listing()], () => fakeHttp([]), OPTS);
+  const base = { userId: 1, accountId: 1, site: 'br365', eventName: 'A vs B', market: 'Vencedor', selection: 'A', odds: 1.5, stake: null, status: 'pending' as const, reason: 'saldo insuficiente', betId: null, url: '#', startTime: null };
+  store.recordBet({ ...base, listingId: 'br365:77:4986475525' });
+  store.recordBet({ ...base, listingId: 'br365:99:1' });
+  const bets = bot.view(1).bets;
+  assert.equal(bets.find((b) => b.listingId === 'br365:77:4986475525')?.active, true, 'ainda aberta na casa');
+  assert.equal(bets.find((b) => b.listingId === 'br365:99:1')?.active, false, 'saiu da casa');
+  store.close();
+});

@@ -98,6 +98,7 @@
           <button type="button" role="tab" data-f="all" aria-selected="false">Todas</button>
         </div>
       </div>
+      <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
       <p class="totals" id="bot-totals"></p>
       <div class="reasons" id="bot-reasons"></div>
       <ul class="bets" id="bot-bets"></ul>
@@ -108,6 +109,8 @@
 
   let state = null;
   let filter = 'placed';
+  /** Mostrar as pendentes cuja aumentada já fechou na casa (o bot não tenta mais) */
+  let showClosed = false;
   let view = null;
   let openFilter = 'good';
   /** Depósito/saque aberto num cartão: { id, kind: 'deposit'|'withdraw', pix, txId, expiresAt, status, needsDocument } */
@@ -281,11 +284,16 @@
       .join('');
   }
 
+  /** Pendente cuja aumentada saiu da casa (expirou, o jogo começou ou a casa tirou): o bot não tenta mais. */
+  const isClosed = (b) => b.status === 'pending' && b.active === false;
+
   function betItems() {
-    const placed = state.bets.filter((b) => b.status === 'placed');
-    const ignored = state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null }));
-    const missed = [...state.bets.filter((b) => b.status !== 'placed'), ...ignored];
-    return { placed, missed, all: [...state.bets, ...ignored] };
+    const closed = state.bets.filter(isClosed);
+    const bets = showClosed ? state.bets : state.bets.filter((b) => !isClosed(b));
+    const placed = bets.filter((b) => b.status === 'placed');
+    const ignored = state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null, active: true }));
+    const missed = [...bets.filter((b) => b.status !== 'placed'), ...ignored];
+    return { placed, missed, all: [...bets, ...ignored], closed };
   }
 
   const LABEL = { placed: 'Pega', failed: 'Não pega', pending: 'Vai tentar de novo', skipped: 'Não pega', ignored: 'Fora do ajuste' };
@@ -294,6 +302,9 @@
 
   function renderBets() {
     const groups = betItems();
+    $('bot-closed-wrap').hidden = !groups.closed.length || filter === 'placed';
+    $('bot-n-closed').textContent = groups.closed.length;
+    $('bot-show-closed').checked = showClosed;
     $('bot-n-placed').textContent = groups.placed.length;
     $('bot-n-missed').textContent = groups.missed.length;
     const total = groups.placed.reduce((s, b) => s + (b.stake || 0), 0);
@@ -316,11 +327,11 @@
       ? items
           .slice(0, 300)
           .map(
-            (b) => `<li class="bet ${b.status}">
+            (b) => `<li class="bet ${b.status}${isClosed(b) ? " closed" : ""}">
   <div class="bet-ev">${icon(b.site, 18)}<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
   <div class="bet-odds"><strong>${odd(b.odds)}</strong>${b.stake != null && b.status === 'placed' ? `<small>${brl(b.stake)}</small>` : ''}</div>
   <div class="bet-sel">${esc(b.market)} · ${esc(b.selection)}</div>
-  <div class="bet-foot"><span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>${b.reason ? `<span>${esc(b.reason)}</span>` : ''}<span>${esc(siteName(b.site))}${b.accountId ? ` · ${esc(accName(b.accountId))}` : ''}</span>${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
+  <div class="bet-foot">${isClosed(b) ? '<span class="tag closed">Encerrada</span>' : `<span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>`}${b.reason ? `<span>${esc(b.reason)}</span>` : ''}<span>${esc(siteName(b.site))}${b.accountId ? ` · ${esc(accName(b.accountId))}` : ''}</span>${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
 </li>`,
           )
           .join('')
@@ -578,6 +589,10 @@
       if (e.target.open) openCfg.add(id);
       else openCfg.delete(id);
     }, true);
+    $('bot-show-closed').addEventListener('change', (e) => {
+      showClosed = e.target.checked;
+      renderBets();
+    });
     $('bot-reasons').addEventListener('click', (e) => {
       const b = e.target.closest('[data-reason]');
       if (!b) return;
