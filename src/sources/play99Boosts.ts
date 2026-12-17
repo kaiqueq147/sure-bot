@@ -544,6 +544,50 @@ export class Play99BoostSource extends EventEmitter implements Source {
     return JSON.parse(r.text) as T;
   }
 
+  /**
+   * Aumentadas da lista do site que são mesmo desta casa. A lista de promoções do site (API nativa)
+   * pode trazer as de outra casa da Altenar; o widget, com a integração desta casa, só mostra
+   * `boostInfo` na odd onde o aumento existe aqui. Seleção única: confere uma a uma (e corrige a odd
+   * se aqui ela é outra). "Criar aposta" não dá para conferir: fica só se as seleções únicas da lista
+   * confirmarem que a lista é desta casa. Se o widget não responder, a lista passa como veio.
+   */
+  private async ownBoosts(list: PromoListing[]): Promise<PromoListing[]> {
+    const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.selection.includes(' + ');
+    const oddOf = (l: PromoListing) => Number(l.id.split(':').pop());
+    const singles = list.filter((l) => !isBuilder(l) && oddOf(l) > 0);
+    if (!singles.length) return list;
+    const boosted = new Map<number, { price: number; base?: number }>();
+    // Odds que o widget devolveu (as que não voltam são de jogo encerrado ou começado: desconhecidas).
+    const seenOdds = new Set<number>();
+    try {
+      const ids = [...new Set(singles.map(oddOf))];
+      for (let i = 0; i < ids.length; i += 40) {
+        if (i) await sleep(300);
+        const r = await this.get<{ odds?: Array<{ id: number; price?: number; boostInfo?: { price?: number } }> }>('GetEventsByOdds', { oddIds: ids.slice(i, i + 40).join(',') });
+        for (const o of r.odds ?? []) {
+          seenOdds.add(o.id);
+          if (o.boostInfo?.price && o.boostInfo.price > 1) boosted.set(o.id, { price: o.boostInfo.price, base: o.price });
+        }
+      }
+    } catch (err) {
+      // Widget bloqueado ou fora do ar: sem como conferir, a lista do site passa como veio.
+      this.log.warn('não deu para conferir as aumentadas no widget; a lista do site passa como veio', err);
+      return list;
+    }
+    const mine: PromoListing[] = [];
+    for (const l of singles) {
+      const b = boosted.get(oddOf(l));
+      if (!b) continue;
+      mine.push(Math.abs(b.price - l.odds) < 0.005 ? l : { ...l, odds: b.price, ...(b.base && b.base > 1 ? { baseOdds: b.base, boostPct: pct(b.base, b.price) } : {}) });
+    }
+    // A lista é desta casa se quase todas as odds que o widget devolveu estão aumentadas aqui.
+    const checked = singles.filter((l) => seenOdds.has(oddOf(l))).length;
+    const ownList = checked > 0 && mine.length / checked >= 0.9;
+    const dropped = singles.length - mine.length;
+    if (dropped) this.log.info(`${checked - mine.length} de ${singles.length} aumentadas da lista do site não são desta casa, ${singles.length - checked} já fechadas${ownList ? '' : ' (lista de outra casa: "Criar aposta" também saem)'}`);
+    return [...mine, ...(ownList ? list.filter(isBuilder) : [])];
+  }
+
   /** Apostas já feitas em cada aumentada (id da promoção -> quantidade). */
   private async betCounts(ids: string[]): Promise<Record<string, number>> {
     if (!ids.length) return {};
@@ -617,9 +661,10 @@ export class Play99BoostSource extends EventEmitter implements Source {
       try {
         const native = await this.native<{ data?: NativePromo[] }>(this.opts.promotionsPath);
         const seen = new Set([...listings.values()].map((l) => l.id.split(':').pop()));
-        for (const l of parseNativePromos(native.data ?? [], site, SPORT_NAMES, Date.now(), this.book)) {
-          if (!seen.has(l.id.split(':').pop())) listings.set(l.id, l);
-        }
+        const fresh = parseNativePromos(native.data ?? [], site, SPORT_NAMES, Date.now(), this.book).filter((l) => !seen.has(l.id.split(':').pop()));
+        // A lista do site pode ser de outra casa (a Velvet Spin devolve a da 99play): só fica o que
+        // o widget desta casa confirma.
+        for (const l of widgetBlocked ? fresh : await this.ownBoosts(fresh)) listings.set(l.id, l);
       } catch (err) {
         if (err instanceof BlockedError) throw err;
         this.log.warn('lista de promoções do site falhou', err);

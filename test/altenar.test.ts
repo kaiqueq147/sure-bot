@@ -70,3 +70,27 @@ test('Altenar: eSports pela categoria, vencedor 30001', () => {
   assert.equal(out.length, 1);
   assert.deepEqual([out[0].spec.type, out[0].a, out[0].b], ['winner', 1.49, 2.46]);
 });
+
+test('aumentada da lista do site só fica na casa se o widget dela confirma o aumento', async () => {
+  const { Play99BoostSource } = await import('../src/sources/play99Boosts.js');
+  const listing = (odd: number, odds: number, over: Record<string, unknown> = {}) => ({
+    id: `velvetspin:${odd}:${odd}`, book: 'velvetspin', kind: 'boost', eventName: 'A vs. B', market: 'Vencedor', selection: 'A', odds, url: 'https://x/event/1', ...over,
+  });
+  const src = new Play99BoostSource({ book: 'velvetspin', siteUrl: 'https://x', apiBase: 'https://w/', integration: 'apuesterapido4', countsUrl: '', sports: [], intervalMs: 1, maxDetails: 0, http: {} as never } as never) as unknown as {
+    get: (m: string, p: Record<string, string>) => Promise<unknown>;
+    ownBoosts: (l: unknown[]) => Promise<Array<{ id: string; odds: number }>>;
+  };
+  // Widget desta casa: 1 aumentada igual, 2 aumentada com outra odd, 3 sem aumento (é de outra casa), 4 não volta (jogo fechado).
+  src.get = async () => ({ odds: [{ id: 1, price: 1.3, boostInfo: { price: 1.5 } }, { id: 2, price: 1.3, boostInfo: { price: 1.55 } }, { id: 3, price: 1.25 }] });
+  const builder = listing(9, 6.4, { market: 'Criar aposta (2 seleções)', selection: 'x + y' });
+  const out = await src.ownBoosts([listing(1, 1.5), listing(2, 1.5), listing(3, 1.5), listing(4, 1.5), builder]);
+  assert.deepEqual(out.map((l) => [l.id.split(':')[1], l.odds]), [['1', 1.5], ['2', 1.55]], 'a 3 é de outra casa; a 2 vai com a odd daqui; "Criar aposta" sai porque a lista não é desta casa');
+  // Lista desta casa (tudo confirmado): "Criar aposta" fica.
+  src.get = async () => ({ odds: [{ id: 1, price: 1.3, boostInfo: { price: 1.5 } }] });
+  assert.equal((await src.ownBoosts([listing(1, 1.5), builder])).length, 2);
+  // Widget fora do ar: a lista passa como veio.
+  src.get = async () => {
+    throw new Error('HTTP 500');
+  };
+  assert.equal((await src.ownBoosts([listing(1, 1.5), listing(3, 1.5)])).length, 2);
+});
