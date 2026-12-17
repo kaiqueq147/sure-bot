@@ -85,6 +85,7 @@
           <button type="button" role="tab" data-of="all" aria-selected="false">Todas</button>
         </div>
       </div>
+      <div class="reasons" id="bot-open-sites" role="group" aria-label="Filtrar por casa"></div>
       <ul class="bets" id="bot-open"></ul>
       <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Boa = a aposta bateu em 70% ou mais dos jogos recentes dos times; neutra, de 55% a 70%; fraca, abaixo de 55%. Sem histórico (jogador, parcial, handicap) não tem nota.</p>
     </section>
@@ -115,6 +116,8 @@
   const openCfg = new Set();
   /** Filtro de motivo na lista de não pegas */
   let reasonFilter = null;
+  /** Casa escolhida em "Aumentadas abertas" (null = todas) */
+  let openSite = null;
   let moneyTimer;
   let mounted = false;
   let timer;
@@ -347,12 +350,24 @@
     $('bot-n-open').textContent = g.all.length;
     $('bot-n-good').textContent = g.good.length;
     $('bot-n-picked').textContent = g.picked.length;
-    const items = g[openFilter];
+    const all = g[openFilter];
+    // Filtro por casa: contagem de cada casa dentro do filtro atual (Boas/Escolhidas/Todas).
+    const order = state.sites.map((x) => x.id);
+    const rank = (id) => (order.includes(id) ? order.indexOf(id) : order.length);
+    const counts = new Map();
+    for (const o of all) counts.set(o.site, (counts.get(o.site) ?? 0) + 1);
+    if (openSite && !counts.has(openSite)) counts.set(openSite, 0);
+    const chip = (id, label, n) => `<button type="button" class="reason" data-site="${esc(id)}" aria-pressed="${(openSite ?? '') === id}">${label} <span class="n">${n}</span></button>`;
+    $('bot-open-sites').innerHTML = all.length || openSite
+      ? chip('', 'Todas as casas', all.length) +
+        [...counts]
+          .sort((x, y) => rank(x[0]) - rank(y[0]))
+          .map(([id, n]) => chip(id, `${icon(id, 16)} ${esc(siteName(id))}`, n))
+          .join('')
+      : '';
+    const items = openSite ? all.filter((o) => o.site === openSite) : all;
     const hasAcc = (site) => state.accounts.some((a) => a.site === site && a.enabled);
-    $('bot-open').innerHTML = items.length
-      ? items
-          .slice(0, 200)
-          .map((o) => {
+    const card = (o) => {
             const btn = o.placed
               ? `<span class="tag placed">Apostada em ${o.placed} de ${o.accounts} conta${o.accounts > 1 ? 's' : ''}</span>`
               : !hasAcc(o.site)
@@ -361,15 +376,29 @@
                   ? '<button type="button" class="btn small ghost" data-pick="off">Escolhida · desfazer</button>'
                   : '<button type="button" class="btn small" data-pick="on">Apostar</button>';
             return `<li class="bet open ${o.picked ? 'picked' : ''}" data-listing="${esc(o.listingId)}">
-  <div class="bet-ev">${icon(o.site, 18)}<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.eventName)}</a></div>
+  <div class="bet-ev"><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.eventName)}</a></div>
   <div class="bet-odds">${o.baseOdds ? `<small class="was">${odd(o.baseOdds)}</small>` : ''}<strong>${odd(o.odds)}</strong></div>
   <div class="bet-sel">${esc(o.market)} · ${esc(o.selection)}</div>
   <div class="bet-an">${analysisHtml(o.analysis)}</div>
-  <div class="bet-foot">${o.startTime ? `<span>jogo ${when(o.startTime)}</span>` : ''}<span>${esc(siteName(o.site))}</span><span class="bet-act">${btn}</span></div>
+  <div class="bet-foot">${o.startTime ? `<span>jogo ${when(o.startTime)}</span>` : ''}<span class="bet-act">${btn}</span></div>
 </li>`;
-          })
+    };
+    // Uma seção por casa, na ordem da lista de sites (casas fora da lista no fim).
+    const bySite = new Map();
+    for (const o of items.slice(0, 200)) bySite.set(o.site, [...(bySite.get(o.site) ?? []), o]);
+    $('bot-open').innerHTML = items.length
+      ? [...bySite]
+          .sort((x, y) => rank(x[0]) - rank(y[0]))
+          .map(
+            ([site, list]) => `<li class="bet-house" aria-label="${esc(siteName(site))}">
+  <h4>${icon(site, 20)}<span>${esc(siteName(site))}</span><span class="n">${list.length}</span></h4>
+  <ul class="bets">${list.map(card).join('')}</ul>
+</li>`,
+          )
           .join('')
-      : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma aumentada aberta com análise boa agora.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
+      : openSite
+        ? `<li class="bot-empty">Nada na ${esc(siteName(openSite))} neste filtro agora.</li>`
+        : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma aumentada aberta com análise boa agora.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
   }
 
   function renderBacktest() {
@@ -653,6 +682,12 @@
         for (const x of openSegs) x.setAttribute('aria-selected', String(x === b));
         if (state) renderOpen();
       });
+    $('bot-open-sites').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-site]');
+      if (!b) return;
+      openSite = b.dataset.site || null;
+      renderOpen();
+    });
     $('bot-open').addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-pick]');
       if (!btn) return;

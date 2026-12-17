@@ -269,3 +269,10 @@
 .bot-tab .targets button:hover:not(:disabled) { color: var(--b-red); }
 .bot-tab .targets button:focus-visible { outline: 2px solid var(--b-blue); outline-offset: -4px; }
 .bot-tab .targets button:disabled { opacity: .35; cursor: not-allowed; }
+
+/* Aumentadas abertas divididas por casa; o título da casa fica preso no topo ao rolar */
+.bot-tab .bet-house { display: grid; gap: 8px; }
+.bot-tab .bet-house + .bet-house { margin-top: 10px; }
+.bot-tab .bet-house h4 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 0; background: rgb(17, 34, 62); font: 600 15px/1.2 "Space Grotesk", system-ui, sans-serif; }
+.bot-tab .bot-side .bet-house .bets { max-height: none; overflow: visible; padding-right: 0; }
+.bot-tab .reason .book-ico { vertical-align: -3px; margin-right: 2px; }
