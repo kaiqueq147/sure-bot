@@ -1668,20 +1668,6 @@ body.compact .feed > .ev-card .value-pick small { display: none; }
   .promo-books button { flex: none; }
 }
 
-/* Altenar: o mesmo jogo em cada site da plataforma (BR365, Trunfo, 99play...) */
-.bet-lines .mirrors { position: relative; z-index: 3; display: inline-flex; margin: -6px 0 6px; }
-.bet-lines .mirrors[hidden] { display: none; }
-.bet-lines .mirrors button {
-  cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 11px;
-  padding: 1px 8px; border-radius: 999px; color: #cfeff5; font-weight: 600; white-space: nowrap;
-  border: 1px solid color-mix(in srgb, var(--book, #22b8cf) 40%, transparent);
-  background: color-mix(in srgb, var(--book, #22b8cf) 12%, transparent);
-}
-.bet-lines .mirrors button:hover { background: color-mix(in srgb, var(--book, #22b8cf) 30%, transparent); }
-body.compact .feed > .quote-card .bet-lines .mirrors { grid-column: 2; grid-row: 1; justify-self: end; margin: 0; }
-body.compact .feed > .quote-card .bet-lines .mirrors button { font-size: 12px; }
-body.compact .feed > .quote-card .bet-lines tbody:has(.mirrors:not([hidden])) .selection { padding-right: 84px; }
-
 /* Alvos de Super Odd (Promoções) */
 .promo-targets-btn {
   display: inline-flex; align-items: center; gap: 7px; padding: 9px 13px; border-radius: 12px; cursor: pointer;

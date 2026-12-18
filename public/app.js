@@ -26,42 +26,7 @@ const BOOKS = {
 };
 /** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
 const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans', 'apexium', 'kalshi', 'jugabet']);
-/**
- * Sites que usam o sportsbook da Altenar com as mesmas odds: a perna "Altenar" abre o jogo direto
- * em um deles, sorteado a cada clique (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).
- */
-const ALTENAR_SITES = [
-  ['br365', 'BR365', 'https://br365.io'],
-  ['trunfo', 'Trunfo', 'https://trunfopt.com'],
-  ['play99', '99play', 'https://99play.io'],
-  ['velvetspin', 'Velvet Spin', 'https://velvetspin.fun'],
-  ['betarobet', 'Betarobet', 'https://betarobet.com'],
-  ['betou', 'Betou', 'https://betou.fun'],
-];
 
-/** Botão "Abrir" nas pernas da casa "altenar": abre o jogo em um site sorteado da Altenar. */
-function renderMirrors(el, leg) {
-  const on = leg.book === 'altenar' && /^https?:/.test(leg.url ?? '');
-  el.hidden = !on;
-  if (!on) return;
-  el.dataset.path = leg.url.replace(/^https?:\/\/[^/]+/, '');
-  if (el.firstChild) return;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = 'Abrir';
-  button.title = 'Abre o jogo em um site da Altenar, sorteado a cada clique (as odds são as mesmas em todos)';
-  button.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    // Casas removidas no admin (ou ocultas para este usuário) não entram no sorteio.
-    const sites = ALTENAR_SITES.filter(([book]) => !HIDDEN_BOOKS.has(book));
-    const pool = sites.length ? sites : ALTENAR_SITES;
-    const [, name, origin] = pool[Math.floor(Math.random() * pool.length)];
-    window.open(origin + el.dataset.path, '_blank', 'noopener,noreferrer');
-    button.title = `Aberto em ${name} · as odds são as mesmas em todos os sites da Altenar`;
-  });
-  el.append(button);
-}
 const bookLogo = (book) => {
   const b = (book ?? '').replace(/_boost$/, '');
   return BOOK_LOGOS.has(b) ? `/icons/books/${b}.png` : null;
@@ -1190,7 +1155,6 @@ function renderCard(entry, prev) {
     const link = $('.book-link', box);
     link.href = leg.url;
     link.setAttribute('aria-label', `Abrir ${leg.selection} em ${BOOK_LABEL[leg.book] ?? leg.book}`);
-    renderMirrors($('.mirrors', box), leg);
     $('.audit-name', audit[i]).textContent = `${leg.selection} · ${BOOK_LABEL[leg.book] ?? leg.book}`;
   });
 
