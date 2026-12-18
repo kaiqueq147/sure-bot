@@ -88,8 +88,18 @@ export function parsePlayerPick(marketRaw: string, selection: string, sport?: st
     const ou = overUnder(selection);
     if (m && ou) return { sport: 'basketball', player: m[1]!.trim(), team: m[2], stat, ...ou };
   }
+  // fut365: mercado "Pontos do jogador (incluindo Prorrogação) Luka Doncic 34.5", seleção "Luka Doncic Mais de 34.5"
+  const fj = /^(.+?) do jogador(?:\s*\([^)]*\))?\s+(.+?)\s+\d+(?:[.,]\d+)?$/i.exec(market);
+  if (fj && (!sp || /basquete|basketball|nba/.test(sp))) {
+    const st = basketStat(fj[1]!);
+    const ou = overUnder(selection);
+    if (st && ou) return { sport: 'basketball', player: fj[2]!.trim(), stat: st, ...ou };
+  }
   if (sp && !/futebol|soccer|football/.test(sp)) return null;
   // Futebol
+  // fut365: mercado "Marcador Michael Olise · Bayern Munich", seleção "A qualquer momento Michael Olise"
+  const fm = /^Marcador\s+([^-(].+?)$/i.exec(market);
+  if (fm && /qualquer momento|a qualquer|anytime/i.test(selection)) return { sport: 'soccer', player: fm[1]!.trim(), stat: 'g', line: 0.5, over: true };
   let m = /^Marcador\s*-\s*(.+?)\s*\(([A-Z0-9]{2,4})\)$/i.exec(market);
   if (m) return /qualq|qualquer|a qualquer|anytime/i.test(selection) ? { sport: 'soccer', player: m[1]!, team: m[2], stat: 'g', line: 0.5, over: true } : null;
   m = /^Jogador marcar ou dar assist[eê]ncia\s+(.+)$/i.exec(market);
@@ -97,7 +107,7 @@ export function parsePlayerPick(marketRaw: string, selection: string, sport?: st
     const ou = overUnder(selection) ?? (/^sim$/i.test(selection) ? { over: true, line: 0.5 } : null);
     return ou ? { sport: 'soccer', player: m[1]!.replace(/\s*\([A-Z0-9]{2,4}\)$/, ''), stat: 'ga', ...ou } : null;
   }
-  m = /^Chutes (a|ao|no) Gol\s*-\s*(.+?)\s*(?:\(([A-Z0-9]{2,4})\))?$/i.exec(market);
+  m = /^Chutes (a|ao|no) Gol\s*-\s*(.+?)\s*(?:\(\s*([A-Z0-9]{2,4})\s*\))?$/i.exec(market);
   if (m) {
     const ou = overUnder(selection);
     return ou ? { sport: 'soccer', player: m[2]!, team: m[3], stat: 'sog', ...ou } : null;

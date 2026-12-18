@@ -28,6 +28,18 @@ export interface SofaTeam {
 export interface SofaScore {
   current?: number;
   display?: number;
+  /** Placar de cada tempo/quarto/set */
+  period1?: number;
+  period2?: number;
+  period3?: number;
+  period4?: number;
+  /** Futebol: placar dos 90 minutos (sem prorrogação) */
+  normaltime?: number;
+}
+
+/** `event/{id}/statistics`: períodos ALL, 1ST, 2ND com os números de cada time. */
+export interface SofaEventStats {
+  statistics?: Array<{ period: string; groups?: Array<{ statisticsItems?: Array<{ key: string; homeValue?: number; awayValue?: number }> }> }>;
 }
 
 export interface SofaEvent {
@@ -161,6 +173,11 @@ export class Sofascore {
   async teamEvents(teamId: number): Promise<SofaEvent[]> {
     const r = await this.get<{ events?: SofaEvent[] }>(`team/${teamId}/events/last/0`, 3 * 3_600_000);
     return (r?.events ?? []).filter((e) => e.status?.type === 'finished').sort((a, b) => b.startTimestamp - a.startTimestamp);
+  }
+
+  /** Estatísticas do jogo (chutes, escanteios, cartões...). Jogo terminado não muda: cache longo. */
+  async eventStats(eventId: number): Promise<SofaEventStats | null> {
+    return this.get<SofaEventStats>(`event/${eventId}/statistics`, 7 * 86_400_000);
   }
 
   async playerEvents(playerId: number): Promise<SofaPlayerEvents | null> {

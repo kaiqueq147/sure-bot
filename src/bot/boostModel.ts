@@ -4,6 +4,7 @@ import type { Game, PromoListing } from '../types.js';
 import { isSport } from '../core/sports.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
+import { average, count, gameRec, parseQuery, STAT_NAME, statsOf, type Cond, type GameRec, type TeamLeg } from './marketHistory.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
 import {
   ESPN_COMMON,
@@ -38,8 +39,10 @@ const log = createLogger('modelo');
  *  - Valor esperado = p × odd aumentada − 1 (informativo).
  *  - Veredito pelo histórico: boa com 70%+ de acerto, neutra de 55% a 70%, fraca abaixo de 55%.
  *
- * O histórico existe para vencedor, total do jogo e ambas marcam (times) e para props de jogador
- * da NBA e do futebol (ESPN: pontos, rebotes, assistências, cestas de 3, gols, chutes...).
+ * Vencedor, total do jogo e ambas marcam usam primeiro a tabela da liga (24liveresults). Os outros
+ * mercados (chutes, escanteios, cartões, placar exato, tempos, intervalo/final, handicap, dupla
+ * chance, combos) e os jogos fora dessa fonte vão para `marketHistory.ts`, com os jogos do Sofascore.
+ * Props de jogador: Sofascore, e sem ele a ESPN (pontos, rebotes, assistências, cestas de 3, gols, chutes...).
  */
 
 export type Pick =
@@ -559,7 +562,7 @@ export class BoostAnalyzer {
   }
 
   /** Time (ou tenista) no Sofascore pelo nome, no esporte certo; nos eSports, no jogo certo. */
-  private async sofaTeam(name: string, sport: string, game?: string | null): Promise<{ name: string; events: SofaEvent[] } | null> {
+  private async sofaTeam(name: string, sport: string, game?: string | null): Promise<{ id: number; name: string; events: SofaEvent[] } | null> {
     const sofa = this.sofa!;
     const want = norm(name);
     const hits = (await sofa.search(name)).filter((h) => h.type === 'team' && h.entity.sport?.slug === sport);
@@ -571,28 +574,102 @@ export class BoostAnalyzer {
       // Mesmo nome em vários jogos (NAVI de CS, Dota e LoL): confere o jogo pelos torneios.
       const re = sport === 'esports' && game ? ESPORT_RE[game] : undefined;
       if (re && !events.slice(0, 5).some((e) => re.test(`${e.tournament?.category?.name ?? ''} ${e.tournament?.name ?? ''} ${e.slug ?? ''}`))) continue;
-      return { name: h.entity.name, events };
+      return { id: h.entity.id, name: h.entity.name, events };
     }
     return null;
   }
 
-  /** Últimos jogos dos dois times pelo Sofascore (quando a fonte da Altenar não tem o jogo). */
-  private async sofaSides(eventName: string, sportName: string | null, game?: string | null): Promise<[Side, Side] | null> {
-    // `game` vem também nos esportes ("soccer", "basketball"): só os jogos de eSports vão para "esports".
-    const sport = game && !isSport(game as Game) ? 'esports' : sofaSport(sportName ?? game);
-    const teams = splitTeams(eventName);
-    if (!sport || !teams) return null;
-    const h = await this.sofaTeam(teams[0], sport, game);
-    const a = h ? await this.sofaTeam(teams[1], sport, game) : null;
-    if (!h || !a) return null;
-    const side = (t: { name: string; events: SofaEvent[] }): Side => ({
-      name: t.name,
-      games: t.events
-        .slice(0, 20)
-        .map((e) => sofaGame(e, t.name))
-        .filter((g): g is PastGame => !!g),
-    });
-    return [side(h), side(a)];
+  /** Últimos jogos do time no Sofascore; `withStats` traz chutes, escanteios e cartões (10 jogos). */
+  private async sofaGames(name: string, sport: string, game: string | null, withStats: boolean): Promise<{ name: string; games: GameRec[] } | null> {
+    const t = await this.sofaTeam(name, sport, game);
+    if (!t) return null;
+    const games: GameRec[] = [];
+    for (const e of t.events.slice(0, withStats ? 10 : 20)) {
+      const st = withStats ? await this.sofa!.eventStats(e.id).catch(() => null) : null;
+      const g = gameRec(e, t.id, sport, st);
+      if (g) games.push(g);
+    }
+    return { name: t.name, games };
+  }
+
+  /**
+   * Histórico de qualquer mercado pelo Sofascore: cada perna vira uma condição sobre o jogo e conta
+   * quantas vezes bateu nos jogos de cada time. Pernas do mesmo jogo juntas; jogos e jogadores diferentes
+   * multiplicam. `notes` explica quando não deu (perna que não dá para ler, time não achado).
+   */
+  async marketHistory(l: PromoListing, typeId?: number, sv?: string): Promise<{ hist: HistoryStats | null; notes: string[]; form?: Form } | null> {
+    if (!this.sofa) return null;
+    const game = l.game && !isSport(l.game as Game) ? l.game : null;
+    const sport = game ? 'esports' : sofaSport(l.sport ?? l.game);
+    if (!sport) return null;
+    const q = parseQuery(l.market, l.selection, l.eventName, sport, typeId, sv);
+    if (!q || (!q.team.length && !q.players.length && !q.unknown.length)) return null;
+    if (q.unknown.length) return { hist: null, notes: [`sem histórico para: ${q.unknown.join(' + ')}`.slice(0, 300)] };
+    const cache = new Map<string, Promise<{ name: string; games: GameRec[] } | null>>();
+    const load = (name: string, withStats: boolean) => {
+      const key = `${norm(name)}|${withStats}`;
+      if (!cache.has(key)) cache.set(key, this.sofaGames(name, sport, game, withStats));
+      return cache.get(key)!;
+    };
+    const groups = new Map<string, TeamLeg[]>();
+    for (const leg of q.team) groups.set(leg.teams.join('|'), [...(groups.get(leg.teams.join('|')) ?? []), leg]);
+    const notes: string[] = [];
+    let p = 1;
+    let n = Infinity;
+    let parts = 0;
+    let form: Form | undefined;
+    for (const legs of groups.values()) {
+      const [hn, an] = legs[0]!.teams;
+      const cond: Cond = legs.length === 1 ? legs[0]!.cond : { k: 'and', c: legs.map((x) => x.cond) };
+      const withStats = [...statsOf(cond)].some((st) => st !== 'score');
+      const H = await load(hn, withStats);
+      const A = an ? await load(an, withStats) : null;
+      if (!H || (an && !A)) return { hist: null, notes: [`sem histórico de ${!H ? hn : an} no Sofascore`] };
+      const ch = count(cond, H.games);
+      const ca = A ? count(cond, A.games, true) : null;
+      const few = ch.n < MIN_GAMES ? H.name : ca && ca.n < MIN_GAMES ? A!.name : null;
+      if (few) {
+        const st = [...statsOf(cond)].find((x) => x !== 'score');
+        return { hist: null, notes: [`${few}: poucos jogos${st ? ` com ${STAT_NAME[st]}` : ''} no histórico`] };
+      }
+      p *= ca ? (rate(ch.k, ch.n) + rate(ca.k, ca.n)) / 2 : rate(ch.k, ch.n);
+      n = Math.min(n, ch.n, ca?.n ?? Infinity);
+      parts++;
+      const label = legs.length > 1 ? `${legs.map((x) => x.text).join(' + ')} (no mesmo jogo)` : q.team.length + q.players.length > 1 ? legs[0]!.text : '';
+      notes.push(`${label ? `${label}: ` : ''}${H.name} ${pct(ch.k, ch.n)}${A && ca ? ` · ${A.name} ${pct(ca.k, ca.n)}` : ''} jogos`);
+      // Média do número apostado (chutes, escanteios, gols do time...)
+      if (cond.k === 'cmp' && cond.who !== 'diff' && (cond.stat !== 'score' || cond.who !== 'sum')) {
+        const fmt = (v: number | null) => (v == null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }));
+        const what = STAT_NAME[cond.stat];
+        if (cond.who === 'sum') notes.push(`média de ${what} por jogo: ${H.name} ${fmt(average(cond, H.games))}${A ? ` · ${A.name} ${fmt(average(cond, A.games, true))}` : ''}`);
+        else {
+          const [mine, other, mineAway] = cond.who === 'h' ? [H, A, false] : [A, H, true];
+          if (mine && other) notes.push(`${mine.name} faz em média ${fmt(average(cond, mine.games, mineAway))} ${what}; ${other.name} cede ${fmt(average(cond, other.games, !mineAway))}`);
+        }
+      }
+    }
+    for (const { pick, text } of q.players) {
+      const ph = await this.player(pick).catch(() => null);
+      if (!ph || ph.n < MIN_GAMES) return { hist: null, notes: [`${pick.player}: ${ph ? `só ${ph.n} jogos` : 'sem histórico'}`] };
+      p *= rate(ph.hits, ph.n);
+      n = Math.min(n, ph.n);
+      parts++;
+      notes.push(`${q.team.length + q.players.length > 1 ? `${text}: ` : ''}${ph.name} ${pct(ph.hits, ph.n)} jogos`);
+    }
+    if (parts > 1) notes.push(`chance de todas juntas: ${Math.round(p * 100)}%`);
+    // Forma dos times do jogo (V/E/D e os últimos 5), para o alerta.
+    const teams = splitTeams(l.eventName.split(/\s+\+\s+/)[0] ?? '');
+    if (teams) {
+      const [H, A] = await Promise.all([load(teams[0], false), load(teams[1], false)]);
+      const past = (t: { games: GameRec[] }) =>
+        t.games.flatMap((g) => (g.v['score:ft'] ? [{ for: g.v['score:ft'][0], against: g.v['score:ft'][1], home: g.home, at: g.at, opp: g.opp }] : []));
+      if (H && A) {
+        const hg = past(H);
+        const ag = past(A);
+        form = { home: formOf(hg), away: formOf(ag), homeName: H.name, awayName: A.name, last: { home: hg.slice(0, 5), away: ag.slice(0, 5) } };
+      }
+    }
+    return { hist: { p, n: Number.isFinite(n) ? n : 0, notes }, notes, form };
   }
 
   private async json<T>(key: string, ttl: number, url: string, headers?: Record<string, string>): Promise<T | null> {
@@ -757,17 +834,17 @@ export class BoostAnalyzer {
     } catch (err) {
       log.debug(`histórico de ${l.eventName} falhou`, err);
     }
-    // Jogo fora da fonte da Altenar (copas, tênis, eSports): times pelo Sofascore.
-    if (!hist && out.pick && this.sofa) {
-      const sides = await this.sofaSides(l.eventName, l.sport ?? null, l.game ?? null).catch((err) => {
-        log.debug(`sofascore: times de ${l.eventName} falharam`, err);
+    // Qualquer outro mercado (chutes, escanteios, cartões, placar exato, tempos, handicap, combos) e
+    // jogos fora da fonte da Altenar (copas, tênis, eSports): Sofascore.
+    if (!hist && this.sofa && !parsePlayerPick(l.market, l.selection, l.sport ?? l.game)) {
+      const r = await this.marketHistory(l, mk?.typeId, mk?.sv).catch((err) => {
+        log.debug(`sofascore: histórico de ${l.eventName} falhou`, err);
         return null;
       });
-      if (sides) {
-        const [hs, as] = sides;
-        hist = historyProbability(out.pick, hs, as);
-        if (hs.games.length || as.games.length)
-          out.form = { home: formOf(hs.games), away: formOf(as.games), homeName: hs.name, awayName: as.name, last: { home: hs.games.slice(0, 5), away: as.games.slice(0, 5) } };
+      if (r) {
+        hist = r.hist;
+        if (r.form && !out.form?.last) out.form = r.form;
+        if (!hist) out.notes.push(...r.notes);
       }
     }
     // Prop de jogador: quantas vezes ele passou da linha nos últimos jogos.
@@ -793,7 +870,7 @@ export class BoostAnalyzer {
       out.pHist = hist.p;
       out.histGames = hist.n;
       out.notes.unshift(...hist.notes);
-    } else if (out.pick) out.notes.push('sem histórico do jogo na fonte de estatísticas');
+    } else if (out.pick && !out.notes.some((n) => /histórico/.test(n))) out.notes.push('sem histórico do jogo na fonte de estatísticas');
     else if (!out.notes.some((n) => /histórico/.test(n))) out.notes.push('mercado sem histórico (jogador, parcial ou handicap): só o mercado');
     Object.assign(out, evaluate(l.odds, out.pMarket, hist));
     return out;
