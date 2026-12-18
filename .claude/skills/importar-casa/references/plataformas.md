@@ -126,3 +126,35 @@ e o impit acusa "dns error". Rode as sondas com `MSYS_NO_PATHCONV=1`.
 4. Nos mercados, guarde só os de 2 vias com linha conhecida, mais o 1X2 no futebol. A linha
    de handicap segue a convenção de `src/core/markets.ts` (`marketKey`), sempre vista pelo
    time A.
+
+## iolite / EVA (Jugabet)
+
+Plataforma própria, com Cloudflare na frente; o impit (`chrome131`) passa sem login, em 150 a 450 ms.
+Fonte: `src/sources/jugabet.ts`. Outra marca da mesma plataforma entra só com `siteUrl`/`apiUrl`.
+
+- Lista: `GET /api/v1/lineup/events/<Esporte>/ordered?SegmentFilterId=live` (ao vivo) ou com
+  qualquer outro valor, como `all` (pré-jogo, 60 por página, `count` e `nextPageToken`; a página
+  seguinte vai em `&NextPageToken=`). Cabeçalhos: `origin`, `referer` e `accept: json`.
+- Esportes: `Football`, `Basketball`, `Tennis`, `Baseball`, `AmericanFootball`, `MMA`, `Boxing`,
+  `CyberSport` (o jogo vem em `category.name`, ex. "Counter-Strike").
+- Cada jogo traz só o mercado principal. Id do mercado `<jogo>_<tipo>_<período>_…`: período `0` =
+  jogo inteiro (ao vivo o principal às vezes é de um set ou mapa; no futebol americano, do 1º
+  quarto). Tipos: 2 = 1X2 (resultados 0/1/3), 1 = vencedor (0/3), 145 = vencedor com prorrogação,
+  5 = total (4 mais, 5 menos; linha em `outcomes[].marketValues`, como string).
+- Os outros mercados não têm preço por HTTP: `/api/v3/markets/groups/...`, `/api/v2/markets/...`
+  e `by-market-filter` trazem só a estrutura, e `by-market-items` usa GUIDs gerados no servidor.
+  O preço vem pelo websocket Centrifugo (`/api/v1/reactive-outcomes/subscribe`). Não gaste tempo
+  tentando por HTTP.
+- Virtuais misturados no futebol: categoria "E-Futebol"/"E-Hóquei", torneios "ESportsBattle
+  (2x6 mins)" e "Replays - …". Filtre por regex na categoria e no torneio.
+- Link do jogo: `/events/<slugA>_<slugB>_<id>`.
+
+## Bloqueio por país
+
+Se o site redireciona para `/static/restricted.html` ou mostra "not available in your
+country/region", é geo, não fingerprint: nem impit nem captcha resolvem. O Railway sai pela
+Holanda. Antes de pedir proxy residencial BR, teste do servidor os domínios irmãos da marca
+(`<marca>.cl`, `.com`, `.mx`, `.pe`, o site de outro país): na Jugabet, `www.jugabet.cl` redireciona
+para `juga-bet.com`, que abre de qualquer lugar e tem os mesmos jogos, ids e odds do brasileiro.
+Compare uma página de cada esporte (ids e preços) antes de trocar. Leia a API do irmão e deixe o
+link apontando para o site brasileiro.

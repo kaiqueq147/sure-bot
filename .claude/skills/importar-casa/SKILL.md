@@ -38,6 +38,14 @@ Se o site responder 403 ou 503, ou mostrar "Um momento…", isso vem da fingerpr
 de concluir qualquer coisa. Captcha ou Turnstile se resolvem com `captcha-2captcha`. Em
 produção não há navegador; Playwright é o último recurso.
 
+**Teste do servidor logo no começo.** O deploy sai por Amsterdã (Railway), não do Brasil. Um
+site que abre na sua máquina pode devolver 403 lá. Antes de escrever a fonte, rode a sonda de
+[references/checklist.md](references/checklist.md#sonda-no-railway) contra a rota da API.
+Uma página "Restriction / not available in your country" (`/static/restricted.html`) é bloqueio
+por país, não WAF. Nesse caso, procure um domínio irmão da marca (o site de outro país, o
+`.cl`, o `.com`) que sirva as mesmas odds e abra de qualquer lugar, e compare os ids e os preços.
+Veja "Bloqueio por país" em plataformas.md.
+
 ## 2. Escolher o caminho
 
 - **Plataforma conhecida:** reaproveite a fonte dela com uma config nova. Não copie a fonte. Se
@@ -66,7 +74,8 @@ no relatório. Ela começa a aparecer quando a casa publicar.
 A casa só está pronta quando a fonte real rodou contra o site e encheu o store, além de
 `tsc`, `node --check` e `npm test` limpos. Use números para isso: quantas odds, quais
 modalidades, a latência e se houve bloqueio. Teste de unidade sozinho não prova que a API
-responde a partir do servidor.
+responde a partir do servidor. Rode a fonte também **dentro do Railway** (sonda do checklist,
+com `dist/`), porque o IP de lá é outro.
 
 ## 5. Relatar e subir
 
@@ -77,8 +86,13 @@ Conte ao usuário, em português e em poucas linhas:
 - o que entrou e com quantas odds;
 - o que ficou vazio e por quê.
 
-Não faça commit nem push sem o "pode subir". Quando ele vier, siga o final do checklist: add
-arquivo por arquivo, push em `railway-origin main` e acompanhamento do deploy.
+Suba sem perguntar depois de tudo validado (regra do usuário, salvo se ele mandar esperar):
+siga o final do checklist, com add arquivo por arquivo, push em `railway-origin main` e
+`origin main`, acompanhamento do deploy e conferência nos logs.
 
-Se a casa trouxe uma plataforma nova ou uma armadilha nova, acrescente uma linha em
-`references/plataformas.md`. Assim a próxima casa sai mais rápido.
+## 6. Melhorar esta skill (obrigatório)
+
+Ao terminar, sempre acrescente aqui o que esta casa ensinou, para a próxima sair mais rápida:
+plataforma nova (linha na tabela e seção em plataformas.md com endpoints, ids de mercado e
+armadilhas), impressão digital nova em `scripts/detectar.mjs`, passo do checklist que faltou,
+comando que você teve de descobrir na hora. Suba a skill junto com a casa.

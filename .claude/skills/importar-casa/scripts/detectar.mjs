@@ -25,6 +25,7 @@ const FINGERPRINTS = [
   ['SBTech/Sportradar UOF', /sbtech|sportradar/i, 'nova plataforma: ids Sportradar parecidos com os da Betby'],
   ['invisiblesport / metagrator', /invisiblesport|metagrator/i, 'agregador de cassino; o sportsbook costuma ser outro (ver as linhas acima)'],
   ['Next.js (plataforma própria?)', /\/_next\/static/i, 'procure rotas /api/* nos chunks (_next/static/chunks/app/...)'],
+  ['iolite / EVA (Jugabet)', /\/static\/iolite\/|evaplatform\.tech/i, 'JugabetSource: GET /api/v1/lineup/events/<Esporte>/ordered?SegmentFilterId=live|all. Ver plataformas.md#iolite'],
   ['Cloudflare', /cf-ray|__cf_bm|challenge-platform/i, 'use impit; Turnstile -> captcha-2captcha'],
   ['Kasada', /x-kpsdk|kpsdk/i, 'impit + sessão aquecida; ver cloudflare-access'],
 ];
@@ -45,6 +46,9 @@ for (const path of ['/', extraPath, '/sports', '/esportes', '/sportsbook', '/pt-
   const r = await get(site + path);
   console.log(`${String(r.status).padEnd(3)} ${site}${path}  ${r.text.length}B  server=${r.headers.server ?? '?'} cf-ray=${r.headers['cf-ray'] ?? '-'}${r.error ? ' ERRO ' + r.error : ''}`);
   if (r.status === 200 && r.text.length > 500) pages[path] = r;
+  if (/restricted\.html|not available in your country|jurisdiction|região não permitida/i.test(r.url + r.text.slice(0, 4000))) {
+    console.log(`    ^ BLOQUEIO POR PAÍS (${r.url}): não é WAF. Ache um domínio irmão da marca que abra (plataformas.md, "Bloqueio por país").`);
+  }
 }
 const html = Object.values(pages).map((p) => p.text).join('\n');
 const headerDump = Object.values(pages).map((p) => JSON.stringify(p.headers)).join('\n');

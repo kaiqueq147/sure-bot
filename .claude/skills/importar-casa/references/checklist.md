@@ -11,7 +11,7 @@ e depois `git show <hash>`.
 | `src/types.ts` | Acrescente `'<id>'` em `BookId`. Se a casa tiver Super Odds por fonte própria, acrescente também `'<id>_boost'` em `SourceStatus.book`. |
 | `src/core/books.ts` | Nome de exibição em `BOOK_NAMES`. Essa lista também alimenta a validação das Casas exclusivas do admin. |
 | `src/config.ts` | Bloco `<id>: { enabled: bool("<ID>_ENABLED", true), book: "<id>" as const, … commissionPct }`, com comentário dizendo de onde vem cada id. |
-| `src/index.ts` | Três pontos: (1) `sources.push(...)` e `books.push('<id>')`; (2) `commissionPct`, que é um `Record<BookId>`, então o `tsc` acusa se faltar; (3) aumentadas, se houver: `betbyBoostBooks` na Betby ou `boostEngine.setOffers` mais `setPromos` numa fonte própria. |
+| `src/index.ts` | Seis pontos, procure pela casa mais recente (`grep -n kalshi src/index.ts`): (1) `import` da fonte; (2) `store.setTtl('<id>', config.<id>.staleMs)` se o ao vivo não atualiza a cada segundo; (3) `books.push('<id>')`; (4) `commissionPct`, que é um `Record<BookId>`, então o `tsc` acusa se faltar; (5) `case '<id>':` em `sourcesFor`, com `new HttpClient({ browser, proxyUrl, minGapMs }, '<id>')` quando é impit; (6) `ids.add('<id>')` em `configuredBooks`. Aumentadas, se houver: `betbyBoostBooks` na Betby ou `boostEngine.setOffers` mais `setPromos` numa fonte própria. |
 | `.env.example` | Bloco comentado com as variáveis e de onde tirar o id, caso ele mude. |
 | `src/sources/<id>.ts` | Só em plataforma nova. |
 | `test/<id>.test.ts` | Só em plataforma nova. Teste o parser com um JSON real e reduzido, e acrescente o arquivo ao script `test` do `package.json`. |
@@ -24,7 +24,8 @@ e depois `git show <hash>`.
 | `public/admin.js` | `BOOK_COLOR`. |
 | `public/icons/books/<id>.png` | Ícone de 64×64, feito do `apple-touch-icon` ou do favicon. Se não houver nenhum, use o recorte da marca num fundo escuro. |
 
-A cor da casa vem do ícone. Pegue a cor viva que mais se repete:
+Ícone: `curl -sL` na home (o `-L` segue o redirecionamento do domínio) e
+`grep -oiE '<link[^>]+(icon|apple-touch)[^>]*>'`. A cor da casa vem do ícone. Pegue a cor viva que mais se repete:
 
 ```python
 from PIL import Image; from collections import Counter
@@ -53,7 +54,22 @@ Faça todos estes passos antes de dizer que a casa está pronta.
    setTimeout(() => { console.log(src.status(), store.byBook('<id>').length); process.exit(0); }, 25_000);
    ```
 
-   Rode com `npx tsx scratch.ts` e apague o arquivo depois.
+   Rode com `npx tsx scratch.ts` e apague o arquivo depois. Para fonte com impit, passe
+   `http: new HttpClient({ browser: config.http.browser, minGapMs: 150 }, '<id>')` e limite as
+   páginas do pré-jogo (`maxPages: 5`) para o teste caber nos 25 s. Imprima a contagem por
+   `game/market.type` e por liga: liga estranha no topo (replays, virtuais, "E-…") é sinal de
+   filtro faltando.
+4b. <a id="sonda-no-railway"></a>**Sonda no Railway.** Prova que o IP do servidor passa. Antes do
+   deploy, teste só a rota com impit; depois do deploy, rode a fonte de `dist/`:
+
+   ```bash
+   B=$(printf '%s' "import {Impit} from 'impit';const c=new Impit({browser:'chrome'});const ip=await (await c.fetch('https://api.ipify.org')).text();const r=await c.fetch('<URL da API>',{headers:{origin:'<site>',referer:'<site>/'}});console.log(ip,r.status,r.url,r.headers.get('cf-ray'),(await r.text()).slice(0,200));process.exit(0)" | base64 -w0)
+   npx railway ssh -- sh -c "cd /app; echo $B | base64 -d > ./x.mjs; node ./x.mjs; rm -f ./x.mjs"
+   ```
+
+   Para a fonte inteira, troque o script por `import {X} from './dist/sources/<id>.js'` com o
+   mesmo padrão do passo 4. Lembre que `dist/` é o código do último deploy: para testar uma
+   mudança ainda não publicada, sobrescreva a opção no objeto (`{...config.<id>, siteUrl: …}`).
 5. Confira um `url` de quote, que deve abrir o jogo no site da casa, e algumas odds contra o
    site.
 6. Relate no fim: quantas odds entraram, quais modalidades, a latência e o que ficou vazio (por
@@ -61,7 +77,15 @@ Faça todos estes passos antes de dizer que a casa está pronta.
 
 ## Subir
 
-Só suba quando o usuário pedir ("pode subir"). Faça `git add` arquivo por arquivo, nunca `-A`:
-as deleções de `betako/` e `orbs-farmer/` são de outro agente. Depois faça o commit, rode
-`git push railway-origin main` e acompanhe o deploy no Railway até `SUCCESS`. Por fim, confira
-`curl https://herosures.app/health`.
+Suba sem perguntar depois de validar (regra do usuário, salvo se ele mandar esperar). Faça
+`git add` arquivo por arquivo, nunca `-A`: outros agentes deixam arquivos soltos no repo
+(`test-out.txt`, `.unslop-anything/`). Commit, depois
+`git push -q railway-origin main && git push -q origin main`, e espere o deploy novo:
+
+```bash
+for i in $(seq 1 40); do s=$(npx railway deployment list | sed -n 2p); echo "$s" | grep -qE "SUCCESS|FAILED|CRASHED" && break; sleep 15; done; echo "$s"; curl -s https://herosures.app/health
+```
+
+Confirme que a linha do topo é o deploy novo (pela hora). Um minuto depois, `npx railway logs |
+grep -i <id>` deve mostrar `eventos pareados entre … e <id>` e nenhum `consulta falhou`. O
+`/api/*` exige login, então os logs e a sonda por ssh são a forma de conferir.
