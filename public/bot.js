@@ -345,9 +345,13 @@
   /** Pendente cuja aumentada saiu da casa (expirou, o jogo começou ou a casa tirou): o bot não tenta mais. */
   const isClosed = (b) => b.status === 'pending' && b.active === false;
 
+  /** Pega que a casa já fechou (green, red, anulada, cashout): sai de "Apostas" e fica só em "Resultados". */
+  const isSettled = (b) => b.status === 'placed' && b.result != null && b.result !== 'open';
+
   function betItems() {
-    const closed = state.bets.filter(isClosed);
-    const bets = showClosed ? state.bets : state.bets.filter((b) => !isClosed(b));
+    const live = state.bets.filter((b) => !isSettled(b));
+    const closed = live.filter(isClosed);
+    const bets = showClosed ? live : live.filter((b) => !isClosed(b));
     const placed = bets.filter((b) => b.status === 'placed');
     const ignored = state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null, active: true }));
     const missed = [...bets.filter((b) => b.status !== 'placed'), ...ignored];
@@ -400,7 +404,7 @@
       ? bySiteHtml(items.slice(0, 300), card, staked)
       : betSite
         ? `<li class="bot-empty">Nada na ${esc(siteName(betSite))} neste filtro.</li>`
-        : `<li class="bot-empty">${filter === 'placed' ? 'Nenhuma aposta feita ainda.' : 'Nada por aqui.'}</li>`;
+        : `<li class="bot-empty">${filter === 'placed' ? (state.bets.some(isSettled) ? 'Nenhuma aposta em aberto. As já resolvidas ficam em Resultados.' : 'Nenhuma aposta feita ainda.') : 'Nada por aqui.'}</li>`;
   }
 
   const pct = (v, digits = 0) => (v == null ? '—' : `${(v * 100).toFixed(digits).replace('.', ',')}%`);
