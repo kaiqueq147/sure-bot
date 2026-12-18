@@ -11,6 +11,7 @@ import {
   marketProbability,
   parseFunfacts,
   settlePick,
+  sofaSport,
   teamGames,
   teamSeason,
   type LrTable,
@@ -257,4 +258,27 @@ test('modo manual só aposta o que foi escolhido; a análise pelo histórico fil
   assert.equal(http.placed.includes('203'), total.verdict === 'boa');
 
   store.close();
+});
+
+test('times pelo Sofascore: game "soccer" é futebol, não eSports', async () => {
+  const sport = (name: string) => ({ slug: name });
+  const teams: Record<string, number> = { Frosinone: 1, Lazio: 2 };
+  const ev = (id: number, opp: string) => ({ id, startTimestamp: 1_765_000_000 + id, homeTeam: { id, name: id === 1 ? 'Frosinone' : 'Lazio' }, awayTeam: { id: 9, name: opp }, homeScore: { current: 2 }, awayScore: { current: 1 } });
+  const searched: string[] = [];
+  const sofa = {
+    search: async (q: string) => {
+      searched.push(q);
+      return [
+        { type: 'team', entity: { id: teams[q], name: q, sport: sport('football') } },
+        { type: 'team', entity: { id: 99, name: q, sport: sport('esports') } },
+      ];
+    },
+    teamEvents: async (id: number) => (id === 99 ? [] : [ev(id, 'Roma'), ev(id, 'Milan')]),
+  };
+  const an = new BoostAnalyzer({} as HttpClient, () => undefined, sofa as never);
+  const sides = await (an as unknown as { sofaSides: (e: string, s: string | null, g: string | null) => Promise<Array<{ name: string; games: PastGame[] }> | null> }).sofaSides('Frosinone vs. Lazio', 'Futebol', 'soccer');
+  assert.deepEqual(sides?.map((s) => [s.name, s.games.length]), [['Frosinone', 2], ['Lazio', 2]]);
+  assert.equal(sofaSport('american_football'), 'american-football');
+  assert.equal(sofaSport('Futebol Americano'), 'american-football');
+  assert.equal(sofaSport('soccer'), 'football');
 });

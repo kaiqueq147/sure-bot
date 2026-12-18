@@ -1,6 +1,7 @@
 import { createLogger } from '../core/logger.js';
 import type { HttpClient } from '../sources/impit.js';
-import type { PromoListing } from '../types.js';
+import type { Game, PromoListing } from '../types.js';
+import { isSport } from '../core/sports.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
@@ -409,14 +410,14 @@ export const formOf = (games: PastGame[], n = 5) =>
 
 /** Nome do esporte da casa -> slug do Sofascore */
 export function sofaSport(name: string | null | undefined): string | null {
-  const n = norm(name ?? '');
-  if (/futebol|soccer|football/.test(n) && !/americano/.test(n)) return 'football';
+  const n = norm(name ?? '').replace(/_/g, ' ');
+  if (/americano|american football/.test(n)) return 'american-football';
+  if (/futebol|soccer|football/.test(n)) return 'football';
   if (/basquete|basketball/.test(n)) return 'basketball';
   if (/tenis|tennis/.test(n) && !/mesa/.test(n)) return 'tennis';
   if (/hoquei|hockey/.test(n)) return 'ice-hockey';
   if (/volei|volleyball/.test(n)) return 'volleyball';
   if (/handebol|handball/.test(n)) return 'handball';
-  if (/americano|american football/.test(n)) return 'american-football';
   if (/beisebol|baseball/.test(n)) return 'baseball';
   if (/mma|ufc/.test(n)) return 'mma';
   if (/esports?|e sports/.test(n)) return 'esports';
@@ -577,7 +578,8 @@ export class BoostAnalyzer {
 
   /** Últimos jogos dos dois times pelo Sofascore (quando a fonte da Altenar não tem o jogo). */
   private async sofaSides(eventName: string, sportName: string | null, game?: string | null): Promise<[Side, Side] | null> {
-    const sport = game ? 'esports' : sofaSport(sportName);
+    // `game` vem também nos esportes ("soccer", "basketball"): só os jogos de eSports vão para "esports".
+    const sport = game && !isSport(game as Game) ? 'esports' : sofaSport(sportName ?? game);
     const teams = splitTeams(eventName);
     if (!sport || !teams) return null;
     const h = await this.sofaTeam(teams[0], sport, game);
