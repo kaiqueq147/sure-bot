@@ -16,6 +16,9 @@ import type { Game, MarketSpec, Source, SourceStatus } from '../types.js';
  * 0/1/3), 1 = vencedor de 2 vias (0/3), 145 = vencedor com prorrogação (basquete), 5 = total (4 mais,
  * 5 menos). O 2º número do id do mercado (`<jogo>_<tipo>_<período>_…`) é o período: 0 = jogo
  * inteiro; ao vivo o principal às vezes é de um set ou mapa, e fica de fora.
+ * O site brasileiro só abre com IP do Brasil (fora dele: `/static/restricted.html`, 403). O chileno
+ * (`juga-bet.com`, de `jugabet.cl`) é a mesma plataforma, com os mesmos jogos, ids e odds, e abre de
+ * qualquer país: lemos dele e o link do jogo continua no brasileiro.
  * Os outros mercados (totais e handicaps de todos os jogos) só chegam pelo websocket (Centrifugo):
  * `/api/v2/markets/<grupo>/<jogo>` traz a estrutura sem preço e `by-market-items` devolve só o principal.
  */
@@ -117,7 +120,10 @@ export const jugabetUrl = (siteUrl: string, e: JbEvent) =>
   e.competitors?.length === 2 && e.competitors.every((c) => c.slug) ? `${siteUrl}/events/${e.competitors[0]!.slug}_${e.competitors[1]!.slug}_${e.id}` : siteUrl;
 
 export interface JugabetOptions {
+  /** Site dos links (o brasileiro) */
   siteUrl: string;
+  /** De onde lemos a API: a mesma plataforma, com mesmos jogos, ids e odds, mas sem bloqueio por país */
+  apiUrl: string;
   /** Esportes do site (`Football`, `CyberSport`…) */
   sports: string[];
   liveIntervalMs: number;
@@ -172,9 +178,9 @@ export class JugabetSource implements Source {
   private async list(sport: string, segment: string, token?: string): Promise<JbList> {
     const q = new URLSearchParams({ SegmentFilterId: segment, ...(token ? { NextPageToken: token } : {}) });
     const t0 = Date.now();
-    const r = await this.opts.http.get(`${this.opts.siteUrl}/api/v1/lineup/events/${sport}/ordered?${q}`, {
-      origin: this.opts.siteUrl,
-      referer: `${this.opts.siteUrl}/${sport.toLowerCase()}`,
+    const r = await this.opts.http.get(`${this.opts.apiUrl}/api/v1/lineup/events/${sport}/ordered?${q}`, {
+      origin: this.opts.apiUrl,
+      referer: `${this.opts.apiUrl}/${sport.toLowerCase()}`,
       'accept-language': 'pt-BR',
     });
     this.net.record(r.status);

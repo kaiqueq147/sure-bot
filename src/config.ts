@@ -304,6 +304,8 @@ export const config = {
   jugabet: {
     enabled: bool("JUGABET_ENABLED", true),
     siteUrl: env("JUGABET_SITE_URL", "https://jugabet-brazil.com"),
+    /** O site brasileiro barra IP de fora do Brasil; o chileno tem as mesmas odds e abre de qualquer lugar */
+    apiUrl: env("JUGABET_API_URL", "https://juga-bet.com"),
     sports: list("JUGABET_SPORTS", "Football,Basketball,Tennis,Baseball,AmericanFootball,MMA,Boxing,CyberSport"),
     liveIntervalMs: num("JUGABET_LIVE_INTERVAL_MS", 5_000),
     prematchIntervalMs: num("JUGABET_PREMATCH_INTERVAL_MS", 300_000),
