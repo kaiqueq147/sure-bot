@@ -297,6 +297,23 @@ export const config = {
   },
 
   /**
+   * Jugabet (br-jugabet.com -> jugabet-brazil.com): plataforma própria ("iolite"), atrás da Cloudflare,
+   * lida por HTTP com fingerprint (impit), sem login. Só o mercado principal de cada jogo (vencedor,
+   * 1X2 ou total); os outros mercados só chegam pelo websocket do site. Ver sources/jugabet.ts.
+   */
+  jugabet: {
+    enabled: bool("JUGABET_ENABLED", true),
+    siteUrl: env("JUGABET_SITE_URL", "https://jugabet-brazil.com"),
+    sports: list("JUGABET_SPORTS", "Football,Basketball,Tennis,Baseball,AmericanFootball,MMA,Boxing,CyberSport"),
+    liveIntervalMs: num("JUGABET_LIVE_INTERVAL_MS", 5_000),
+    prematchIntervalMs: num("JUGABET_PREMATCH_INTERVAL_MS", 300_000),
+    maxPages: num("JUGABET_MAX_PAGES", 40),
+    gapMs: num("JUGABET_GAP_MS", 150),
+    staleMs: num("JUGABET_STALE_MS", 60_000),
+    commissionPct: num("JUGABET_COMMISSION_PCT", 0),
+  },
+
+  /**
    * Kalshi (kalshi.com): bolsa de previsão dos EUA, contratos Sim/Não de US$ 1. API REST pública de
    * leitura, sem chave. Séries de eSports descobertas por `/series?tags=Esports` (ver SERIES_RE em
    * sources/kalshi.ts). Taxa de taker: 0,07·p·(1−p) por contrato, vezes o fee_multiplier da série.

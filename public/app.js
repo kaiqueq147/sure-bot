@@ -21,10 +21,11 @@ const BOOKS = {
   spartans: { label: 'Spartans', color: '#b91c1c' },
   apexium: { label: 'Apexium', color: '#b750fb' },
   kalshi: { label: 'Kalshi', color: '#01cd8e' },
+  jugabet: { label: 'Jugabet', color: '#b9e113' },
   simulator: { label: 'Simulador', color: '#64748b' },
 };
 /** Ícone da casa (favicon oficial guardado em /icons/books); a variante "_boost" usa o da casa. */
-const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans', 'apexium', 'kalshi']);
+const BOOK_LOGOS = new Set(['polymarket', 'thunderpick', 'duel', 'cloudbet', 'golazo', 'stake', 'play99', 'br365', 'fut365', 'chute', 'oddsturbo', 'bingoemcasa', 'altenar', 'trunfo', 'velvetspin', 'betarobet', 'betou', 'spartans', 'apexium', 'kalshi', 'jugabet']);
 /**
  * Sites que usam o sportsbook da Altenar com as mesmas odds: a perna "Altenar" abre o jogo direto
  * em um deles, sorteado a cada clique (o caminho `/sports#/sport/../event/<id>` é o mesmo em todos).
@@ -120,7 +121,7 @@ const CLOSED_TTL_MS = 12_000;
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmtMoney = (v) => `$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Casas que operam em reais: o valor da aposta aparece em R$ (convertido da banca em dólar). */
-const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', altenar: 'BRL', trunfo: 'BRL', velvetspin: 'BRL', betarobet: 'BRL', betou: 'BRL', spartans: 'BRL' };
+const BOOK_CURRENCY = { play99: 'BRL', br365: 'BRL', fut365: 'BRL', chute: 'BRL', oddsturbo: 'BRL', bingoemcasa: 'BRL', altenar: 'BRL', trunfo: 'BRL', velvetspin: 'BRL', betarobet: 'BRL', betou: 'BRL', spartans: 'BRL', jugabet: 'BRL' };
 const fmtBRL = (v) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Valor (em dólar, como a banca) na moeda da casa. */
 const fmtBookMoney = (book, usd) => (BOOK_CURRENCY[book] === 'BRL' ? fmtBRL(usd * state.usdBrl) : fmtMoney(usd));

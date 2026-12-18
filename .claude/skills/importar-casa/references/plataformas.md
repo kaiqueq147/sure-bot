@@ -13,6 +13,7 @@ apostas brasileiros são quase todos white-label: muda o domínio, a marca e um 
 | Solutiplay (Next.js) | `/api/esportes`, `/api/aovivo`, `/api/esportes/superodds` | `src/sources/oddsturbo.ts` | OddsTurbo | quase só config |
 | Apexium (broker) | `/config.js` com `__APEXIUM_CONFIG__`, API `user-api.<domínio>/public/trade/*` | `src/sources/apexium.ts` | Apexium | config, se for outra marca |
 | Kalshi (bolsa EUA) | `api.elections.kalshi.com/trade-api/v2`, pública sem chave; o site barra robô (Vercel 429), a API não | `src/sources/kalshi.ts` | Kalshi | config (séries por `SERIES_RE`) |
+| iolite / EVA (própria, Cloudflare) | `/static/iolite/`, imagens `evaplatform.tech`, API `/api/v1/lineup/events/<Esporte>/ordered?SegmentFilterId=live\|all` (impit passa) | `src/sources/jugabet.ts` | Jugabet | config, se for outra marca. Só o mercado principal tem preço por HTTP; o resto vem pelo websocket Centrifugo |
 | Própria | nenhuma das acima | fonte nova | Chute da Sorte, fut365, Cloudbet, Stake, Thunderpick, Polymarket | fonte nova + teste |
 
 ## evoxgames: pergunte ao site qual sportsbook ele mostra
