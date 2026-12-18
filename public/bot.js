@@ -605,11 +605,23 @@
         : r.profit != null
           ? `<small class="res-profit ${r.profit > 0 ? 'up' : r.profit < 0 ? 'down' : ''}">${signed(r.profit)}</small>`
           : '';
+    /** Andamento ao vivo: frase colorida (indo bem, precisa acontecer, já bateu) e a barra até a linha. */
+    const LIVE = { won: 'Já bateu', lost: 'Já perdeu', ahead: 'Indo bem', behind: 'Precisa acontecer', even: 'Empatado' };
+    const liveHtml = (l) => {
+      if (!l) return '';
+      const bar =
+        l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
+          ? `<span class="live-bar" role="img" aria-label="${l.current} de ${l.target}"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
+          : '';
+      const head = [l.clock, l.score ? l.score.replace(':', ' x ') : ''].filter(Boolean).join(' · ');
+      return `<div class="res-live ${esc(l.state)}"><div class="live-top"><b>${LIVE[l.state] ?? ''}</b>${head ? `<span class="live-clock">${esc(head)}</span>` : ''}</div><div>${esc(l.text)}</div>${bar}</div>`;
+    };
     const card = (r) => `<li class="bet res res-${esc(r.result)}">
   <div class="bet-ev"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.eventName)}</a></div>
   <div class="bet-odds"><strong>${odd(r.odds)}</strong>${money(r)}</div>
   <div class="bet-sel">${esc(r.market)} · ${esc(r.selection)}</div>
-  <div class="bet-foot"><span class="res-tag ${esc(r.result)}">${RES[r.result] ?? r.result}</span>${r.score ? `<span>placar ${esc(r.score.replace(':', ' x '))}</span>` : ''}${r.result === 'open' && r.startTime && r.startTime > Date.now() ? `<span>jogo ${when(r.startTime)}</span>` : ''}<span>${icon(r.site, 14)} ${esc(r.account)}</span><span>${when(r.at)}</span></div>
+  ${r.result === 'open' ? liveHtml(r.live) : ''}
+  <div class="bet-foot"><span class="res-tag ${esc(r.result)}">${RES[r.result] ?? r.result}</span>${r.score && !r.live ? `<span>placar ${esc(r.score.replace(':', ' x '))}</span>` : ''}${r.result === 'open' && r.startTime && r.startTime > Date.now() ? `<span>jogo ${when(r.startTime)}</span>` : ''}<span>${icon(r.site, 14)} ${esc(r.account)}</span><span>${when(r.at)}</span></div>
 </li>`;
     $('bot-res-list').innerHTML = list.length
       ? list.map(card).join('')

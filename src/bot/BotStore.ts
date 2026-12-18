@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import type { Form, Pick, Verdict } from './boostModel.js';
+import type { LiveProgress } from './liveProgress.js';
 
 /**
  * Senhas das casas cifradas com AES-256-GCM (`v1.iv.tag.dados`, base64url). A chave vem de
@@ -201,6 +202,8 @@ export interface BotBet {
   /** Placar na hora da conferência ("1:3") */
   score?: string | null;
   checkedAt?: number | null;
+  /** Como está a aposta em aberto durante o jogo */
+  live?: LiveProgress | null;
 }
 
 /** open = jogo rolando ou sem resultado ainda; void = anulada (devolve o valor) */
@@ -242,6 +245,7 @@ interface BetRow {
   payout: number | null;
   score: string | null;
   checked_at: number | null;
+  live: string | null;
 }
 
 const toAccount = (r: AccountRow): BotAccount => ({
@@ -279,6 +283,7 @@ const toBet = (r: BetRow): BotBet => ({
   payout: r.payout,
   score: r.score,
   checkedAt: r.checked_at,
+  live: parseJson<LiveProgress>(r.live),
 });
 
 export const DEFAULT_TARGET_ODDS = 1.5;
@@ -387,6 +392,7 @@ export class BotStore {
       'ALTER TABLE bot_bets ADD COLUMN payout REAL',
       'ALTER TABLE bot_bets ADD COLUMN score TEXT',
       'ALTER TABLE bot_bets ADD COLUMN checked_at INTEGER',
+      'ALTER TABLE bot_bets ADD COLUMN live TEXT',
     ])
       try {
         db.exec(sql);
@@ -496,8 +502,10 @@ export class BotStore {
     ).map(toBet);
   }
 
-  setResult(id: number, r: { result: BetResult; payout: number | null; score: string | null }): void {
-    this.db.prepare('UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ? WHERE id = ?').run(r.result, r.payout, r.score, Date.now(), id);
+  setResult(id: number, r: { result: BetResult; payout: number | null; score: string | null; live?: LiveProgress | null }): void {
+    this.db
+      .prepare('UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ?, live = ? WHERE id = ?')
+      .run(r.result, r.payout, r.score, Date.now(), r.live ? JSON.stringify(r.live) : null, id);
   }
 
   /** Conferida agora sem resultado novo (a casa não respondeu): espera o próximo intervalo. */

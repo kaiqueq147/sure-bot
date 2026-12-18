@@ -160,6 +160,16 @@
 .bot-tab .res-tag.open { color: var(--b-amber); }
 .bot-tab .res-tag:is(.void, .cashout, .rejected) { color: var(--b-muted); }
 .bot-tab .res-profit { font-weight: 600; }
+.bot-tab .res-live { grid-column: 1 / -1; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--b-fill); display: grid; gap: 4px; font-size: 14px; --c: var(--b-muted); }
+.bot-tab .res-live.won, .bot-tab .res-live.ahead { --c: var(--b-green); }
+.bot-tab .res-live.lost { --c: var(--b-red); }
+.bot-tab .res-live.behind { --c: var(--b-amber); }
+.bot-tab .live-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bot-tab .live-top b { color: var(--c); }
+.bot-tab .live-clock { margin-left: auto; color: var(--b-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.bot-tab .live-bar { display: block; height: 6px; border-radius: 99px; background: var(--b-line); overflow: hidden; }
+.bot-tab .live-bar i { display: block; height: 100%; background: var(--c); border-radius: inherit; }
+
 .bot-tab .res-profit.up { color: var(--b-green); }
 .bot-tab .res-profit.down { color: var(--b-red); }
 .bot-tab .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

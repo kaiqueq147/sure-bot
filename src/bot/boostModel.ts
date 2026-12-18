@@ -3,6 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
+import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
 import {
   ESPN_COMMON,
   ESPN_SEARCH,
@@ -585,6 +586,35 @@ export class BoostAnalyzer {
     this.cache.set(key, { at: Date.now(), value });
     if (this.cache.size > 3000) for (const k of [...this.cache.keys()].slice(0, 500)) this.cache.delete(k);
     return value;
+  }
+
+  /**
+   * Como está uma aposta em aberto agora. Jogador: estatística ao vivo pelo Sofascore (lineups).
+   * Time: placar do Sofascore ou, sem ele, o da casa (`score` "1:3"). null = não dá para dizer.
+   */
+  async live(b: { eventName: string; market: string; selection: string; score?: string | null }, sportName: string | null, pick: Pick | null): Promise<LiveProgress | null> {
+    const player = parsePlayerPick(b.market, b.selection, sportName);
+    const slug = player ? (player.sport === 'soccer' ? 'football' : 'basketball') : sofaSport(sportName);
+    const teams = splitTeams(b.eventName);
+    let ev: SofaEvent | undefined;
+    if (this.sofa && slug && teams) {
+      const live = await this.sofa.get<{ events?: SofaEvent[] }>(`sport/${slug}/events/live`, 60_000).catch(() => null);
+      ev = findLiveEvent(live?.events ?? [], teams[0], teams[1]);
+    }
+    const now = Date.now();
+    const clock = ev ? sofaClock(ev, now) : undefined;
+    const sofaScore = ev && ev.homeScore?.current != null && ev.awayScore?.current != null ? `${ev.homeScore.current}:${ev.awayScore.current}` : undefined;
+    const score = sofaScore ?? b.score ?? undefined;
+    if (player) {
+      if (!ev || !this.sofa) return null;
+      const lu = await this.sofa.get<SofaLineups>(`event/${ev.id}/lineups`, 60_000).catch(() => null);
+      const hit = lu ? lineupValue(lu, ev, player) : undefined;
+      if (!hit) return null;
+      return { ...playerProgress(hit.name, hit.value, player), clock, score, at: now };
+    }
+    const sc = /^(\d+):(\d+)$/.exec(score ?? '');
+    if (!pick || !sc) return null;
+    return { ...teamProgress(pick, Number(sc[1]), Number(sc[2]), slug === 'football' ? 'gols' : 'pontos'), clock, score, at: now };
   }
 
   async eventDetails(book: string, eventId: number): Promise<EventDetails | null> {

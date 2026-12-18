@@ -16,9 +16,9 @@ const brl = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
 const NO_BALANCE_RECHECK_MS = 5 * 60_000;
 const NO_BALANCE = 'saldo insuficiente';
 /** Conferência dos resultados na casa: a cada */
-const RESULTS_EVERY_MS = 5 * 60_000;
-/** Aposta ainda aberta na casa: confere de novo depois de */
-const RESULT_RECHECK_MS = 10 * 60_000;
+const RESULTS_EVERY_MS = 2 * 60_000;
+/** Aposta ainda aberta na casa: confere de novo (e atualiza o andamento ao vivo) depois de */
+const RESULT_RECHECK_MS = 3 * 60_000;
 export interface BoostBotOptions {
   /** Intervalo da varredura das aumentadas */
   intervalMs: number;
@@ -561,7 +561,8 @@ export class BoostBot {
         try {
           const r = await this.account(a).betResult(b.betId!);
           if (r) {
-            this.store.setResult(b.id, r);
+            const live = r.result === 'open' ? await this.liveOf(b, r.score) : null;
+            this.store.setResult(b.id, { ...r, live });
             n++;
           } else this.store.touchChecked(b.id);
         } catch (err) {
@@ -575,6 +576,16 @@ export class BoostBot {
       this.checking = false;
     }
     return n;
+  }
+
+  /** Andamento ao vivo da aposta em aberto (null se não der para dizer). */
+  private async liveOf(b: BotBet, score: string | null) {
+    if (!this.analyzer) return null;
+    const m = this.store.model(b.listingId);
+    return this.analyzer.live({ eventName: b.eventName, market: b.market, selection: b.selection, score }, m?.sport ?? null, m?.pick ?? null).catch((err) => {
+      log.debug(`ao vivo: ${b.eventName} falhou`, err);
+      return null;
+    });
   }
 
   /**
@@ -609,6 +620,7 @@ export class BoostBot {
         payout: b.payout ?? null,
         profit: result === 'open' || b.payout == null ? null : Math.round((b.payout - stake) * 100) / 100,
         score: b.score ?? null,
+        live: result === 'open' ? (b.live ?? null) : null,
         verdict: m?.verdict ?? null,
         pHist: m?.pHist ?? null,
         histGames: m?.histGames ?? 0,

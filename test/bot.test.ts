@@ -352,3 +352,22 @@ test('status do bilhete da Altenar vira green, red, anulada, cashout ou aberta',
   assert.equal(r(3)!.result, 'open');
   assert.equal(parseBetResult({ error: { errorStringCode: 'internal_error' } }), null);
 });
+
+test('resultados: aposta em aberto guarda o andamento ao vivo; quando fecha, some', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const houseBets: Record<number, unknown> = { 21: { status: 0, totalStake: 50, totalWin: 75, selections: [{ eventScore: '90:96' }] } };
+  const analyzer = { live: async (b: { score?: string | null }) => ({ state: 'behind', text: `placar ${b.score}`, current: 5, target: 10, at: 1 }) };
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp([], { bets: houseBets }), OPTS, analyzer as never);
+  const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
+  assert.ok('ok' in add);
+  const now = Date.now();
+  store.recordBet({ userId: 1, accountId: add.account!.id, listingId: 'br365:9:9', site: 'br365', eventName: 'A vs B', market: 'Rebotes', selection: 'X mais 9,5', odds: 1.5, stake: 50, status: 'placed', reason: null, betId: '21', url: '#', startTime: now - 600_000 });
+  await bot.checkResults(now);
+  assert.deepEqual((await bot.results(1)).rows[0]!.live, { state: 'behind', text: 'placar 90:96', current: 5, target: 10, at: 1 });
+  houseBets[21] = { status: 1, totalStake: 50, totalWin: 75 };
+  await bot.checkResults(now + 4 * 60_000);
+  const row = (await bot.results(1)).rows[0]!;
+  assert.equal(row.result, 'green');
+  assert.equal(row.live, null);
+  store.close();
+});
