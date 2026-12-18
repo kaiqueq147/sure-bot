@@ -4,7 +4,7 @@ import type { Game, PromoListing } from '../types.js';
 import { isSport } from '../core/sports.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
-import { average, count, gameRec, parseQuery, STAT_NAME, statsOf, type Cond, type GameRec, type TeamLeg } from './marketHistory.js';
+import { average, count, gameRec, parseQuery, pickSofaTeams, STAT_NAME, statsOf, type Cond, type GameRec, type TeamLeg } from './marketHistory.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
 import {
   ESPN_COMMON,
@@ -116,6 +116,7 @@ const norm = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/ı/g, 'i').replace(/[øœ]/g, 'o').replace(/ł/g, 'l').replace(/ß/g, 'ss').replace(/đ/g, 'd').replace(/æ/g, 'ae')
     .trim();
 
 /** Linha do total ("Mais de 220,5", sv "220.5", "220.5|..."). */
@@ -542,7 +543,16 @@ export class BoostAnalyzer {
   /** Jogador pelo Sofascore: jogos em que entrou em quadra/campo, com a estatística da aposta. */
   private async sofaPlayer(pick: PlayerPick): Promise<PlayerHistory | null> {
     const sofa = this.sofa!;
-    const who = pickSofaPlayer(await sofa.search(pick.player), pick);
+    // Nome completo da casa ("Rodrigo Muniz Carvalho", "William Cole Campbell"): tenta partes do nome.
+    const parts = pick.player.split(/\s+/).filter(Boolean);
+    const queries = [...new Set([pick.player, parts.slice(-2).join(' '), parts.slice(0, 2).join(' '), parts.at(-1) ?? ''])].filter((q) => q.length >= 3);
+    // Fica com o melhor encaixe de nome entre as buscas (nome igual ou contido > sobrenome só).
+    let who: { id: number; name: string; rank: number } | null = null;
+    for (const q of queries) {
+      const hit = pickSofaPlayer(await sofa.search(q), pick);
+      if (hit && (!who || hit.rank < who.rank)) who = hit;
+      if (who && who.rank <= 1) break;
+    }
     if (!who) return null;
     const ev = await sofa.playerEvents(who.id);
     const events = (ev?.events ?? [])
@@ -564,17 +574,22 @@ export class BoostAnalyzer {
   /** Time (ou tenista) no Sofascore pelo nome, no esporte certo; nos eSports, no jogo certo. */
   private async sofaTeam(name: string, sport: string, game?: string | null): Promise<{ id: number; name: string; events: SofaEvent[] } | null> {
     const sofa = this.sofa!;
-    const want = norm(name);
-    const hits = (await sofa.search(name)).filter((h) => h.type === 'team' && h.entity.sport?.slug === sport);
-    const exact = hits.filter((h) => norm(h.entity.name) === want);
-    const near = hits.filter((h) => norm(h.entity.name) !== want && (norm(h.entity.name).includes(want) || want.includes(norm(h.entity.name))));
-    for (const h of [...exact, ...near].slice(0, 4)) {
-      const events = await sofa.teamEvents(h.entity.id);
-      if (!events.length) continue;
-      // Mesmo nome em vários jogos (NAVI de CS, Dota e LoL): confere o jogo pelos torneios.
-      const re = sport === 'esports' && game ? ESPORT_RE[game] : undefined;
-      if (re && !events.slice(0, 5).some((e) => re.test(`${e.tournament?.category?.name ?? ''} ${e.tournament?.name ?? ''} ${e.slug ?? ''}`))) continue;
-      return { id: h.entity.id, name: h.entity.name, events };
+    // "Sheffield Utd" -> "Sheffield United" quando a busca pelo nome da casa não acha.
+    const fixed = name
+      .replace(/\bUtd\b\.?/gi, 'United')
+      .replace(/([a-z])([A-Z])/g, '$1 $2') // "WestHam" -> "West Ham"
+      .replace(/\bSt\.\s/g, 'St ');
+    const queries = [...new Set([name, fixed])];
+    for (const q of queries) {
+      const candidates = pickSofaTeams(await sofa.search(q), name, sport);
+      for (const h of candidates.slice(0, 4)) {
+        const events = await sofa.teamEvents(h.id);
+        if (events.length < 3) continue;
+        // Mesmo nome em vários jogos (NAVI de CS, Dota e LoL): confere o jogo pelos torneios.
+        const re = sport === 'esports' && game ? ESPORT_RE[game] : undefined;
+        if (re && !events.slice(0, 5).some((e) => re.test(`${e.tournament?.category?.name ?? ''} ${e.tournament?.name ?? ''} ${e.slug ?? ''}`))) continue;
+        return { id: h.id, name: h.name, events };
+      }
     }
     return null;
   }

@@ -49,6 +49,7 @@ const norm = (s: string) =>
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
+    .replace(/ı/g, 'i').replace(/[øœ]/g, 'o').replace(/ł/g, 'l').replace(/ß/g, 'ss').replace(/đ/g, 'd').replace(/æ/g, 'ae')
     .replace(/[^a-z0-9 ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -280,13 +281,29 @@ export interface SofaHit {
   entity: { id: number; name: string; team?: { nameCode?: string; sport?: { slug?: string } } };
 }
 
-/** Jogador certo na busca do Sofascore: mesmo esporte, de preferência o time da casa (DEN, LIV). */
-export function pickSofaPlayer(hits: SofaHit[], pick: PlayerPick): { id: number; name: string } | null {
+/**
+ * Jogador certo na busca do Sofascore: mesmo esporte, de preferência o time da casa (DEN, LIV).
+ * `rank`: 0 nome igual, 1 um nome dentro do outro ("Rodrigo Muniz" em "Rodrigo Muniz Carvalho"),
+ * 2 só o sobrenome ("Noni Madueke" para "Chukwunonso Madueke").
+ */
+export function pickSofaPlayer(hits: SofaHit[], pick: PlayerPick): { id: number; name: string; rank: number } | null {
   const slug = pick.sport === 'basketball' ? 'basketball' : 'football';
   const players = hits.filter((h) => h.type === 'player' && h.entity.team?.sport?.slug === slug);
   const want = norm(pick.player);
-  const last = want.split(' ').pop() ?? want;
-  const named = players.filter((p) => norm(p.entity.name) === want || norm(p.entity.name).includes(last));
-  const best = named.find((p) => pick.team && p.entity.team?.nameCode === pick.team) ?? named.find((p) => norm(p.entity.name) === want) ?? named[0];
-  return best ? { id: best.entity.id, name: best.entity.name } : null;
+  const wantWords = want.split(' ');
+  const last = wantWords.at(-1) ?? want;
+  const rankOf = (name: string) => {
+    const n = norm(name);
+    const ws = n.split(' ');
+    if (n === want) return 0;
+    if (ws.length >= 2 && (ws.every((w) => wantWords.includes(w)) || wantWords.every((w) => ws.includes(w)))) return 1;
+    if (ws.at(-1) === last) return 2;
+    return 9;
+  };
+  const named = players.map((p) => ({ p, r: rankOf(p.entity.name) })).filter((x) => x.r < 9);
+  if (!named.length) return null;
+  const best = Math.min(...named.map((x) => x.r));
+  const top = named.filter((x) => x.r === best);
+  const hit = top.find((x) => pick.team && x.p.entity.team?.nameCode === pick.team) ?? top[0]!;
+  return { id: hit.p.entity.id, name: hit.p.entity.name, rank: best };
 }

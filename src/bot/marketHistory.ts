@@ -62,6 +62,7 @@ const N = (s: string) =>
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
+    .replace(/ı/g, 'i').replace(/[øœ]/g, 'o').replace(/ł/g, 'l').replace(/ß/g, 'ss').replace(/đ/g, 'd').replace(/æ/g, 'ae')
     .replace(/\s+/g, ' ')
     .trim();
 const num = (s: string) => Number(s.replace(',', '.'));
@@ -86,6 +87,37 @@ export function mentioned(text: string, teams: readonly string[], fullOnly = fal
   const hits = ws.map((list, i) => list.filter((w) => !ws.some((o, j) => j !== i && o.includes(w))).some((w) => hasWord(t, w)));
   const found = hits.flatMap((h, i) => (h ? [i] : []));
   return found.length === 1 ? found[0]! : null;
+}
+
+/** Time de base, feminino, reserva ou de veteranos: só serve se o nome pedido também for. */
+const SIDE_TEAM = /\b(u ?\d{2}|sub ?\d{2}|ii|b|w|women|womens|feminino|fem|femenino|frauen|ladies|legends|reserves?|youth|academy|juniors?|amateur)\b/;
+
+export interface SofaTeamHit {
+  type: string;
+  score?: number;
+  entity: { id: number; name: string; gender?: string; sport?: { slug?: string } };
+}
+
+/**
+ * Candidatos a time na busca do Sofascore. A busca já vem por relevância ("Cologne" -> 1. FC Köln,
+ * "Bayern Munich" -> FC Bayern München), então segue a ordem dela, sem feminino, base, reserva e
+ * veteranos (a não ser que o nome peça). Nome idêntico sobe para o topo só se for relevante: "1. FC
+ * Cologne" com 380 seguidores não é o Köln.
+ */
+export function pickSofaTeams(hits: SofaTeamHit[], name: string, sport: string): Array<{ id: number; name: string }> {
+  const clean = (x: string) => N(x).replace(/[^a-z0-9 ]+/g, ' ').replace(/\butd\b/g, 'united').replace(/\s+/g, ' ').trim();
+  const want = clean(name);
+  const side = SIDE_TEAM.test(want);
+  const women = /\b(w|women|womens|feminino|fem|femenino|frauen|ladies)\b/.test(want);
+  const teams = hits.filter(
+    (h) => h.type === 'team' && h.entity.sport?.slug === sport && (side || !SIDE_TEAM.test(clean(h.entity.name))) && (women ? h.entity.gender !== 'M' : h.entity.gender !== 'F'),
+  );
+  // Sem palavra em comum, só o primeiro da busca (exônimo: "Cologne" -> "Köln").
+  const ww = words(want);
+  const near = teams.filter((h, i) => i === 0 || ww.some((w) => words(h.entity.name).includes(w)));
+  const top = teams[0]?.score ?? 0;
+  const exact = near.find((h) => clean(h.entity.name) === want && (h.score ?? top) >= 0.2 * top);
+  return (exact ? [exact, ...near.filter((h) => h !== exact)] : near).map((h) => ({ id: h.entity.id, name: h.entity.name }));
 }
 
 // ---------------------------------------------------------------- leitura do mercado

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { check, count, gameRec, mentioned, parseLeg, parseQuery, type Cond, type GameRec } from '../src/bot/marketHistory.js';
-import { parsePlayerPick } from '../src/bot/playerStats.js';
+import { check, count, gameRec, mentioned, parseLeg, parseQuery, pickSofaTeams, type Cond, type GameRec } from '../src/bot/marketHistory.js';
+import { parsePlayerPick, pickSofaPlayer } from '../src/bot/playerStats.js';
 import type { SofaEvent, SofaEventStats } from '../src/sources/sofascore.js';
 
 const T: [string, string] = ['Frosinone', 'Lazio'];
@@ -137,4 +137,28 @@ test('jogo do Sofascore: lado do time, 90 minutos, tempos e estatísticas (cart�
   // Mesmo jogo como se fosse do visitante da aposta: o dono do jogo vira "a" (Frosinone, 2 escanteios)
   assert.deepEqual(count(c!, [g], true), { k: 0, n: 1 });
   assert.equal(gameRec(e, 99, 'football', st), null, 'time que não jogou');
+});
+
+test('busca do Sofascore: time principal masculino, nome igual só se relevante, jogador pelo melhor encaixe', () => {
+  const team = (name: string, gender: string, score: number, sport = 'football') => ({ type: 'team', score, entity: { id: score, name, gender, sport: { slug: sport } } });
+  const bayern = [
+    team('FC Bayern München', 'M', 241768),
+    team('FC Bayern München', 'F', 36933),
+    team('Bayern München', 'M', 22455, 'basketball'),
+    team('Bayern München II', 'M', 14375),
+    team('FC Bayern München U19', 'M', 13660),
+    team('FC Bayern Munich Legends', 'M', 3248),
+    team('Bayern Munich Pinar FC', 'M', 1492),
+  ];
+  assert.deepEqual(pickSofaTeams(bayern, 'Bayern Munich', 'football').map((t) => t.name), ['FC Bayern München', 'Bayern Munich Pinar FC']);
+  const koln = [team('1. FC Köln', 'M', 41510), team('FC Viktoria Köln', 'M', 13266), team('1. FC Cologne', 'M', 2715)];
+  assert.equal(pickSofaTeams(koln, '1. FC Cologne', 'football')[0]!.name, '1. FC Köln', 'homônimo pouco seguido não passa na frente');
+  assert.equal(pickSofaTeams([team('Lazio', 'M', 900), team('Lazio', 'F', 50)], 'Lazio Women', 'football')[0]!.id, 50);
+
+  const player = (name: string) => ({ type: 'player', entity: { id: name.length, name, team: { sport: { slug: 'football' } } } });
+  const soccer = (p: string) => ({ sport: 'soccer' as const, player: p, stat: 'g' as const, line: 0.5, over: true });
+  const hits = [player('Gabriel Sadrak de Carvalho Muniz'), player('Rodrigo Muniz')];
+  assert.deepEqual(pickSofaPlayer(hits, soccer('Rodrigo Muniz Carvalho')), { id: 13, name: 'Rodrigo Muniz', rank: 1 });
+  assert.equal(pickSofaPlayer([player('Noni Madueke')], soccer('Chukwunonso Madueke'))?.rank, 2);
+  assert.equal(pickSofaPlayer([player('Kai Havertz')], soccer('Chukwunonso Madueke')), null);
 });
