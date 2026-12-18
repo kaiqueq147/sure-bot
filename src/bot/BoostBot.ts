@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import { lrResult, settlePick, type BoostAnalyzer } from './boostModel.js';
+import type { BoostAnalyzer } from './boostModel.js';
 
 const log = createLogger('bot');
 
@@ -15,8 +15,10 @@ const brl = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`;
 /** Sem saldo: confere o saldo de novo só depois deste tempo (um depósito pelo painel libera na hora) */
 const NO_BALANCE_RECHECK_MS = 5 * 60_000;
 const NO_BALANCE = 'saldo insuficiente';
-/** Resultado de um jogo só é conferido depois deste tempo do início */
-const SETTLE_AFTER = 3 * 3_600_000;
+/** Conferência dos resultados na casa: a cada */
+const RESULTS_EVERY_MS = 5 * 60_000;
+/** Aposta ainda aberta na casa: confere de novo depois de */
+const RESULT_RECHECK_MS = 10 * 60_000;
 export interface BoostBotOptions {
   /** Intervalo da varredura das aumentadas */
   intervalMs: number;
@@ -72,6 +74,8 @@ const isBuilder = (l: PromoListing) => /^Criar aposta/i.test(l.market) || l.sele
 export class BoostBot {
   private timer?: NodeJS.Timeout;
   private modelTimer?: NodeJS.Timeout;
+  private resultTimer?: NodeJS.Timeout;
+  private checking = false;
   private modelRunning = false;
   private running = false;
   private again = false;
@@ -89,6 +93,8 @@ export class BoostBot {
   start(): void {
     this.timer = setInterval(() => this.kick(), this.opts.intervalMs);
     setTimeout(() => this.kick(), 5_000);
+    this.resultTimer = setInterval(() => void this.checkResults(), RESULTS_EVERY_MS);
+    setTimeout(() => void this.checkResults(), 60_000);
     if (this.analyzer && this.opts.modelIntervalMs) {
       this.modelTimer = setInterval(() => void this.modelTick(), this.opts.modelIntervalMs);
       setTimeout(() => void this.modelTick(), 15_000);
@@ -98,6 +104,7 @@ export class BoostBot {
   stop(): void {
     clearInterval(this.timer);
     clearInterval(this.modelTimer);
+    clearInterval(this.resultTimer);
   }
 
   /** Analisa as aumentadas abertas (as mais próximas primeiro) e confere as que já terminaram. */
@@ -535,32 +542,58 @@ export class BoostBot {
   }
 
   /**
-   * Botão "Baixar planilha": todas as apostas pegas pelo bot, com o resultado de cada uma. Antes de
-   * responder, confere o placar dos jogos que já acabaram e ainda estão sem resultado (até `maxSettle`
-   * jogos, para a resposta não demorar). Sem placar no LiveResults (jogador, parcial, jogo sem
-   * pareamento) o resultado fica em branco.
+   * Confere na casa o resultado das apostas pegas cujo jogo já começou (green, red, anulada...). As
+   * que ainda estão rolando voltam a ser conferidas depois de RESULT_RECHECK_MS. Devolve quantas
+   * foram conferidas.
    */
-  async exportBets(userId: number, now = Date.now(), maxSettle = 40) {
-    const bets = this.store.bets(userId, 0, 10_000).filter((b) => b.status === 'placed');
-    const ids = [...new Set(bets.map((b) => b.listingId))];
-    let models = this.store.models(ids);
-    if (this.analyzer) {
-      const due = [...models.values()].filter((m) => m.result === null && m.pick && m.lrId && m.startTime && m.startTime < now - SETTLE_AFTER).slice(0, maxSettle);
-      const deadline = Date.now() + 20_000;
-      for (const m of due) {
-        if (Date.now() > deadline) break;
-        const match = await this.analyzer.match(m.lrId!, 10 * 60_000).catch(() => null);
-        const res = match ? lrResult(match) : null;
-        if (res) this.store.settleModel(m.listingId, settlePick(m.pick!, res.home, res.away), `${res.home}:${res.away}`);
+  async checkResults(now = Date.now(), userId?: number, limit = 30): Promise<number> {
+    if (this.checking) return 0;
+    this.checking = true;
+    let n = 0;
+    const down = new Set<number>();
+    try {
+      for (const b of this.store.toCheck(now, RESULT_RECHECK_MS, limit, userId)) {
+        const a = this.store.account(b.accountId);
+        if (!a || down.has(a.id)) {
+          this.store.touchChecked(b.id);
+          continue;
+        }
+        try {
+          const r = await this.account(a).betResult(b.betId!);
+          if (r) {
+            this.store.setResult(b.id, r);
+            n++;
+          } else this.store.touchChecked(b.id);
+        } catch (err) {
+          // Login recusado ou casa fora: não insiste nesta conta agora.
+          down.add(a.id);
+          this.store.touchChecked(b.id);
+          log.warn(`resultado: ${a.site}/${a.login} falhou`, err);
+        }
       }
-      if (due.length) models = this.store.models(ids);
+    } finally {
+      this.checking = false;
     }
+    return n;
+  }
+
+  /**
+   * Painel "Resultados" e a planilha: as apostas pegas pelo bot nos últimos `days` dias (0 = todas),
+   * com o resultado lido na casa e o lucro. `check` confere antes as que estão sem resultado.
+   */
+  async results(userId: number, body: { days?: unknown; check?: unknown } = {}) {
+    const days = Number(body.days) > 0 ? Math.min(Number(body.days), 3650) : 0;
+    if (body.check) await this.checkResults(Date.now(), userId, 60);
+    const since = days ? Date.now() - days * 86_400_000 : 0;
+    const bets = this.store.bets(userId, since, 10_000).filter((b) => b.status === 'placed');
+    const models = this.store.models([...new Set(bets.map((b) => b.listingId))]);
     const logins = new Map(this.store.accounts(userId).map((a) => [a.id, a.login]));
     const rows = bets.map((b) => {
       const m = models.get(b.listingId);
-      const result = m?.result === 1 ? 'green' : m?.result === 0 ? 'red' : null;
+      const result = b.result ?? 'open';
       const stake = b.stake ?? 0;
       return {
+        id: b.id,
         at: b.at,
         site: b.site,
         account: logins.get(b.accountId) ?? '',
@@ -571,8 +604,11 @@ export class BoostBot {
         odds: b.odds,
         stake: b.stake,
         result,
-        score: m?.score ?? null,
-        profit: result === 'green' ? floorCents(stake * (b.odds - 1)) : result === 'red' ? -stake : null,
+        /** a conferência na casa ainda não aconteceu (jogo não começou ou ainda vai olhar) */
+        checked: b.checkedAt != null,
+        payout: b.payout ?? null,
+        profit: result === 'open' || b.payout == null ? null : Math.round((b.payout - stake) * 100) / 100,
+        score: b.score ?? null,
         verdict: m?.verdict ?? null,
         pHist: m?.pHist ?? null,
         histGames: m?.histGames ?? 0,
@@ -581,6 +617,11 @@ export class BoostBot {
       };
     });
     return { ok: true, rows };
+  }
+
+  /** Botão "Baixar planilha": todas as pegas, conferindo antes as que estão sem resultado. */
+  exportBets(userId: number) {
+    return this.results(userId, { check: true });
   }
 
   private parseValue(v: unknown): number | undefined {

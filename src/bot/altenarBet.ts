@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { HttpClient } from '../sources/impit.js';
+import type { BetResult } from './BotStore.js';
 
 /**
  * Apostar com a conta do usuário nos sites da Altenar (99play, BR365, Trunfo, Velvet Spin,
@@ -32,6 +33,7 @@ export interface BotSite {
 
 export const ALTENAR_AUTH = 'https://sb2auth-altenar2.biahosted.com/api/';
 export const ALTENAR_BETTING = 'https://sb2betgateway-altenar2.biahosted.com/api/';
+export const ALTENAR_HISTORY = 'https://sb2bethistory-gateway-altenar2.biahosted.com/api/';
 
 /** Parâmetros que o widget manda em toda requisição. */
 export const commonParams = (integration: string) => ({
@@ -205,6 +207,45 @@ export function parsePlaceResponse(body: unknown, stake: number): PlaceResult {
 }
 
 /** Valor em reais da resposta de saldo do site (`data.balance`, `data.real_balance`...). */
+/**
+ * Resultado de um bilhete pelo status da Altenar (WidgetReports/WidgetGetBetDetails):
+ * 0 aberta, 1 ganhou, 2 perdeu, 3 pendente, 4 cashout, 5-7 recusada, 8 anulada, 9/10 em espera,
+ * 11 meio green, 12 meio red, 14 cashout parcial, 17 aguardando regulador, 18 cashout anulado,
+ * 19 green (each way), 20 aguardando cashout, 21 push (devolvida).
+ */
+export function parseBetResult(data: unknown): { result: BetResult; payout: number | null; score: string | null } | null {
+  const bet = (data as { bet?: Record<string, unknown> } | null)?.bet;
+  if (!bet || typeof bet.status !== 'number') return null;
+  const stake = Number(bet.totalStake ?? bet.unitStake ?? 0);
+  const win = Number(bet.totalWin ?? 0);
+  const cash = Number(bet.cashOutValue ?? 0);
+  const sel = Array.isArray(bet.selections) ? (bet.selections as Array<{ eventScore?: string }>) : [];
+  const score = sel.length === 1 && sel[0].eventScore ? String(sel[0].eventScore) : null;
+  switch (bet.status) {
+    case 1:
+    case 11:
+    case 19:
+      return { result: 'green', payout: win, score };
+    case 2:
+      return { result: 'red', payout: 0, score };
+    case 12:
+      return { result: 'red', payout: floorCents(stake / 2), score };
+    case 8:
+    case 18:
+    case 21:
+      return { result: 'void', payout: stake, score };
+    case 4:
+    case 14:
+      return { result: 'cashout', payout: cash || null, score };
+    case 5:
+    case 6:
+    case 7:
+      return { result: 'rejected', payout: stake, score };
+    default:
+      return { result: 'open', payout: null, score };
+  }
+}
+
 export function parseBalance(data: unknown): number | undefined {
   if (data == null) return undefined;
   const direct = num(data);
@@ -366,6 +407,26 @@ export class AltenarAccount {
     const r = await this.http.get(`${this.site.widgetBase}GetEventDetails?${q}`, { origin: this.site.siteUrl, referer: `${this.site.siteUrl}/` });
     if (r.status !== 200) throw new BetError(`jogo indisponível (HTTP ${r.status})`, true, 'details');
     return JSON.parse(r.text) as EventDetails;
+  }
+
+  /** Resultado do bilhete na casa (null se a casa não respondeu direito). */
+  async betResult(betId: string): Promise<ReturnType<typeof parseBetResult>> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const s = await this.ensureSession(attempt > 0);
+      const r = await this.http.post(`${ALTENAR_HISTORY}WidgetReports/WidgetGetBetDetails`, JSON.stringify({ ...commonParams(this.site.integration), id: Number(betId) }), {
+        origin: this.site.siteUrl,
+        referer: `${this.site.siteUrl}/`,
+        authorization: `Bearer ${s.widgetToken}`,
+      });
+      if ((r.status === 401 || r.status === 403) && attempt === 0) continue;
+      if (r.status !== 200) throw new BetError(`histórico da casa respondeu HTTP ${r.status}`, true);
+      try {
+        return parseBetResult(JSON.parse(r.text));
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   /** Manda o bilhete. Token vencido (401/403): refaz o login uma vez. */

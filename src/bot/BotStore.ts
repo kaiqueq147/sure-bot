@@ -194,7 +194,17 @@ export interface BotBet {
   startTime: number | null;
   attempts: number;
   at: number;
+  /** Resultado na casa (só nas pegas): null = ainda não conferido */
+  result?: BetResult | null;
+  /** Quanto a casa pagou (green, anulada, cashout); 0 no red */
+  payout?: number | null;
+  /** Placar na hora da conferência ("1:3") */
+  score?: string | null;
+  checkedAt?: number | null;
 }
+
+/** open = jogo rolando ou sem resultado ainda; void = anulada (devolve o valor) */
+export type BetResult = 'open' | 'green' | 'red' | 'void' | 'cashout' | 'rejected';
 
 interface AccountRow {
   id: number;
@@ -228,6 +238,10 @@ interface BetRow {
   start_time: number | null;
   attempts: number;
   at: number;
+  result: string | null;
+  payout: number | null;
+  score: string | null;
+  checked_at: number | null;
 }
 
 const toAccount = (r: AccountRow): BotAccount => ({
@@ -261,6 +275,10 @@ const toBet = (r: BetRow): BotBet => ({
   startTime: r.start_time,
   attempts: r.attempts,
   at: r.at,
+  result: (r.result as BetResult | null) ?? null,
+  payout: r.payout,
+  score: r.score,
+  checkedAt: r.checked_at,
 });
 
 export const DEFAULT_TARGET_ODDS = 1.5;
@@ -364,7 +382,12 @@ export class BotStore {
       CREATE INDEX IF NOT EXISTS boost_model_start ON boost_model(start_time);
     `);
     // Colunas novas em bancos antigos
-    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT'])
+    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT',
+      'ALTER TABLE bot_bets ADD COLUMN result TEXT',
+      'ALTER TABLE bot_bets ADD COLUMN payout REAL',
+      'ALTER TABLE bot_bets ADD COLUMN score TEXT',
+      'ALTER TABLE bot_bets ADD COLUMN checked_at INTEGER',
+    ])
       try {
         db.exec(sql);
       } catch {
@@ -455,6 +478,31 @@ export class BotStore {
            reason = excluded.reason, bet_id = excluded.bet_id, attempts = bot_bets.attempts + 1, at = excluded.at`,
       )
       .run(b.userId, b.accountId, b.listingId, b.site, b.eventName, b.market, b.selection, b.odds, b.stake, b.status, b.reason, b.betId, b.url, b.startTime, Date.now());
+  }
+
+  /**
+   * Pegas para conferir o resultado na casa: ainda sem resultado final, com o id do bilhete, o jogo
+   * já começou (ou sem horário e apostada há mais de 1 h) e não conferidas nos últimos `everyMs`.
+   */
+  toCheck(now: number, everyMs: number, limit = 30, userId?: number): BotBet[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM bot_bets WHERE status = 'placed' AND bet_id IS NOT NULL AND (result IS NULL OR result = 'open')
+             AND COALESCE(start_time, at + 3600000) < ? AND COALESCE(checked_at, 0) < ? AND at > ? ${userId === undefined ? '' : 'AND user_id = ?'}
+           ORDER BY COALESCE(checked_at, 0), start_time LIMIT ?`,
+        )
+        .all(now, now - everyMs, now - 60 * 86_400_000, ...(userId === undefined ? [] : [userId]), limit) as unknown as BetRow[]
+    ).map(toBet);
+  }
+
+  setResult(id: number, r: { result: BetResult; payout: number | null; score: string | null }): void {
+    this.db.prepare('UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ? WHERE id = ?').run(r.result, r.payout, r.score, Date.now(), id);
+  }
+
+  /** Conferida agora sem resultado novo (a casa não respondeu): espera o próximo intervalo. */
+  touchChecked(id: number): void {
+    this.db.prepare('UPDATE bot_bets SET checked_at = ? WHERE id = ?').run(Date.now(), id);
   }
 
   bets(userId: number, sinceMs: number, limit = 500): BotBet[] {

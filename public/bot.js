@@ -74,6 +74,7 @@
   <aside class="bot-side">
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
       <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas do bot</button>
+      <button type="button" role="tab" data-view="results" aria-selected="false" aria-controls="bot-results-box">Resultados</button>
       <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas abertas <span class="n" id="bot-n-open">0</span></button>
     </div>
     <section class="box" id="bot-open-box" hidden>
@@ -88,6 +89,24 @@
       <div class="reasons" id="bot-open-sites" role="group" aria-label="Filtrar por casa"></div>
       <ul class="bets" id="bot-open"></ul>
       <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Boa = a aposta bateu em 70% ou mais dos jogos recentes dos times; neutra, de 55% a 70%; fraca, abaixo de 55%. Sem histórico (jogador, parcial, handicap) não tem nota.</p>
+    </section>
+    <section class="box" id="bot-results-box" hidden>
+      <div class="box-head">
+        <h3>Resultados</h3>
+        <div class="seg" role="tablist" aria-label="Período">
+          <button type="button" role="tab" data-days="1" aria-selected="false">Hoje</button>
+          <button type="button" role="tab" data-days="7" aria-selected="true">7 dias</button>
+          <button type="button" role="tab" data-days="30" aria-selected="false">30 dias</button>
+          <button type="button" role="tab" data-days="0" aria-selected="false">Tudo</button>
+        </div>
+      </div>
+      <div class="res-tiles" id="bot-res-tiles"></div>
+      <div class="res-bar" id="bot-res-bar" aria-hidden="true"></div>
+      <div class="totals-row"><p class="totals" id="bot-res-sum"></p><button type="button" class="btn small ghost" id="bot-res-check" title="Pergunta agora para a casa o resultado das apostas sem resultado">Conferir agora</button></div>
+      <div class="reasons" id="bot-res-sites" role="group" aria-label="Filtrar resultados por casa"></div>
+      <div class="reasons" id="bot-res-filter" role="group" aria-label="Filtrar por resultado"></div>
+      <ul class="bets" id="bot-res-list"></ul>
+      <p class="hint">O resultado vem da própria casa: o bot confere cada aposta a cada 10 minutos depois que o jogo começa. Lucro = o que a casa pagou menos o valor apostado.</p>
     </section>
     <section class="box" id="bot-bets-box">
       <div class="box-head">
@@ -124,6 +143,11 @@
   let reasonFilter = null;
   /** Casa escolhida em "Aumentadas abertas" (null = todas) */
   let openSite = null;
+  /** Painel "Resultados": linhas do servidor, período em dias (0 = tudo), casa e resultado escolhidos */
+  let results = null;
+  let resDays = 7;
+  let resSite = null;
+  let resFilter = 'all';
   let moneyTimer;
   let mounted = false;
   let timer;
@@ -477,6 +501,8 @@
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.setAttribute('aria-selected', String(b.dataset.view === v));
     $('bot-open-box').hidden = v !== 'open';
     $('bot-bets-box').hidden = v !== 'bets';
+    $('bot-results-box').hidden = v !== 'results';
+    if (v === 'results') loadResults(!results);
   }
 
   function render() {
@@ -491,6 +517,7 @@
     try {
       state = await api('bot');
       if (state) render();
+      if (state && view === 'results') loadResults(false);
     } catch (err) {
       showMsg(err.message);
     }
@@ -511,6 +538,84 @@
     }
   }
 
+  // ---------------------------------------------------------------- resultados
+
+  const RES = { green: 'Green', red: 'Red', open: 'Em aberto', void: 'Anulada', cashout: 'Cashout', rejected: 'Recusada' };
+  const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${brl(Math.abs(v))}`;
+
+  /** Busca as pegas do período; `check` pede para o servidor conferir antes na casa (mais lento). */
+  async function loadResults(check) {
+    const btn = $('bot-res-check');
+    if (check) {
+      btn.disabled = true;
+      btn.textContent = 'Conferindo…';
+    }
+    try {
+      const r = await api('bot-results', { days: resDays, check });
+      results = r.rows;
+      renderResults();
+    } catch (err) {
+      showMsg(err.message);
+    }
+    if (check) {
+      btn.disabled = false;
+      btn.textContent = 'Conferir agora';
+    }
+  }
+
+  function renderResults() {
+    if (!results) return void ($('bot-res-list').innerHTML = '<li class="bot-empty">Carregando…</li>');
+    $('bot-res-sites').innerHTML = siteChips(results, resSite);
+    const rows = resSite ? results.filter((r) => r.site === resSite) : results;
+    const count = (k) => rows.filter((r) => r.result === k).length;
+    const n = { green: count('green'), red: count('red'), open: count('open'), void: rows.length - count('green') - count('red') - count('open') };
+    const done = rows.filter((r) => r.profit != null);
+    const staked = done.reduce((s, r) => s + (r.stake || 0), 0);
+    const profit = done.reduce((s, r) => s + r.profit, 0);
+    const openStake = rows.filter((r) => r.result === 'open').reduce((s, r) => s + (r.stake || 0), 0);
+    const tile = (cls, label, value, sub = '') => `<div class="res-tile ${cls}"><span>${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    $('bot-res-tiles').innerHTML =
+      `<div class="res-profit-row ${profit > 0 ? 'green' : profit < 0 ? 'red' : ''}"><span>Lucro</span><strong>${signed(profit)}</strong>${staked ? `<small>${profit >= 0 ? '+' : '−'}${pct(Math.abs(profit) / staked, 1)} sobre ${brl(staked)}</small>` : ''}</div>` +
+      tile('green', 'Green', n.green) +
+      tile('red', 'Red', n.red) +
+      tile('open', 'Em aberto', n.open, openStake ? brl(openStake) : '');
+    const total = rows.length || 1;
+    $('bot-res-bar').innerHTML = rows.length
+      ? ['green', 'red', 'open', 'void'].map((k) => (n[k] ? `<i class="${k}" style="flex-grow:${n[k] / total}"></i>` : '')).join('')
+      : '';
+    const decided = n.green + n.red;
+    $('bot-res-sum').innerHTML = rows.length
+      ? `${rows.length} aposta${rows.length > 1 ? 's' : ''}${decided ? ` · acerto <b>${pct(n.green / decided)}</b>` : ''}${n.void ? ` · ${n.void} anulada${n.void > 1 ? 's' : ''} ou cashout` : ''}`
+      : '';
+    const chips = [
+      ['all', 'Todas', rows.length],
+      ['open', 'Em aberto', n.open],
+      ['green', 'Green', n.green],
+      ['red', 'Red', n.red],
+      ['void', 'Anuladas e cashout', n.void],
+    ].filter(([k, , c]) => k === 'all' || c || resFilter === k);
+    $('bot-res-filter').innerHTML = rows.length
+      ? chips.map(([k, label, c]) => `<button type="button" class="reason res-${k}" data-res="${k}" aria-pressed="${resFilter === k}">${label} <span class="n">${c}</span></button>`).join('')
+      : '';
+    const isVoid = (r) => !['green', 'red', 'open'].includes(r.result);
+    const list = rows.filter((r) => resFilter === 'all' || (resFilter === 'void' ? isVoid(r) : r.result === resFilter));
+    const money = (r) =>
+      r.result === 'open'
+        ? `<small>${brl(r.stake || 0)} → ${brl((r.stake || 0) * r.odds)}</small>`
+        : r.profit != null
+          ? `<small class="res-profit ${r.profit > 0 ? 'up' : r.profit < 0 ? 'down' : ''}">${signed(r.profit)}</small>`
+          : '';
+    const card = (r) => `<li class="bet res res-${esc(r.result)}">
+  <div class="bet-ev"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.eventName)}</a></div>
+  <div class="bet-odds"><strong>${odd(r.odds)}</strong>${money(r)}</div>
+  <div class="bet-sel">${esc(r.market)} · ${esc(r.selection)}</div>
+  <div class="bet-foot"><span class="res-tag ${esc(r.result)}">${RES[r.result] ?? r.result}</span>${r.score ? `<span>placar ${esc(r.score.replace(':', ' x '))}</span>` : ''}${r.result === 'open' && r.startTime && r.startTime > Date.now() ? `<span>jogo ${when(r.startTime)}</span>` : ''}<span>${icon(r.site, 14)} ${esc(r.account)}</span><span>${when(r.at)}</span></div>
+</li>`;
+    $('bot-res-list').innerHTML = list.length
+      ? list.map(card).join('')
+      : `<li class="bot-empty">${rows.length ? 'Nada neste filtro.' : resDays ? 'Nenhuma aposta pega neste período.' : 'Nenhuma aposta pega ainda.'}</li>`;
+  }
+
   // ---------------------------------------------------------------- planilha
 
   /**
@@ -525,8 +630,7 @@
       if (/^[=+@]/.test(t)) t = `'${t}`; // não vira fórmula no Excel
       return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
     };
-    const RESULT = { green: 'Green', red: 'Red' };
-    const head = ['Data da aposta', 'Casa', 'Conta', 'Jogo', 'Início do jogo', 'Mercado', 'Seleção', 'Odd', 'Valor (R$)', 'Retorno possível (R$)', 'Resultado', 'Placar', 'Lucro (R$)', 'Nota do histórico', 'Bateu no histórico', 'ID da aposta', 'Link'];
+    const head = ['Data da aposta', 'Casa', 'Conta', 'Jogo', 'Início do jogo', 'Mercado', 'Seleção', 'Odd', 'Valor (R$)', 'Retorno possível (R$)', 'Resultado', 'Placar', 'Pago pela casa (R$)', 'Lucro (R$)', 'Nota do histórico', 'Bateu no histórico', 'ID da aposta', 'Link'];
     const lines = rows.map((r) => [
       date(r.at),
       siteName(r.site),
@@ -538,8 +642,9 @@
       num(r.odds),
       num(r.stake),
       num(r.stake == null ? null : r.stake * r.odds),
-      RESULT[r.result] ?? 'Sem resultado',
+      RES[r.result] ?? r.result,
       r.score?.replace(':', ' x ') ?? '', // "2:1" o Excel lê como hora
+      num(r.payout),
       num(r.profit),
       VERDICT[r.verdict] ?? '',
       r.pHist == null ? '' : `${pct(r.pHist)} em ${r.histGames} jogos`,
@@ -549,7 +654,7 @@
     const sum = (f) => rows.reduce((s, r) => s + (f(r) ?? 0), 0);
     const greens = rows.filter((r) => r.result === 'green').length;
     const reds = rows.filter((r) => r.result === 'red').length;
-    lines.push(['Total', '', '', `${rows.length} apostas`, '', '', '', '', num(sum((r) => r.stake)), num(sum((r) => (r.stake ?? 0) * r.odds)), `${greens} green, ${reds} red`, '', num(sum((r) => r.profit)), '', '', '', '']);
+    lines.push(['Total', '', '', `${rows.length} apostas`, '', '', '', '', num(sum((r) => r.stake)), num(sum((r) => (r.stake ?? 0) * r.odds)), `${greens} green, ${reds} red`, '', num(sum((r) => r.payout)), num(sum((r) => r.profit)), '', '', '', '']);
     const csv = '\ufeff' + [head, ...lines].map((l) => l.map(cell).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -754,7 +859,7 @@
         if (!list.length) showMsg(betSite ? `Nenhuma aposta pega na ${siteName(betSite)}.` : 'Nenhuma aposta pega ainda.');
         else {
           downloadSheet(list);
-          const done = list.filter((r) => r.result);
+          const done = list.filter((r) => r.profit != null);
           const profit = done.reduce((s, r) => s + r.profit, 0);
           showMsg(`Planilha com ${list.length} aposta${list.length > 1 ? 's' : ''}: ${done.length} com resultado, lucro ${brl(profit)}.`, true);
         }
@@ -854,6 +959,30 @@
         (r) => (!on ? 'Escolha desfeita.' : r.botOff ? 'Escolhida. Ligue o bot para ele apostar.' : 'Escolhida. O bot aposta em instantes.'),
       );
       btn.disabled = false;
+    });
+
+    const daySegs = document.querySelectorAll('#tab-bot [data-days]');
+    for (const b of daySegs) {
+      b.addEventListener('click', () => {
+        resDays = Number(b.dataset.days);
+        for (const x of daySegs) x.setAttribute('aria-selected', String(x === b));
+        results = null;
+        renderResults();
+        loadResults(false);
+      });
+    }
+    $('bot-res-check').addEventListener('click', () => loadResults(true));
+    $('bot-res-sites').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-site]');
+      if (!b) return;
+      resSite = b.dataset.site || null;
+      renderResults();
+    });
+    $('bot-res-filter').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-res]');
+      if (!b) return;
+      resFilter = b.dataset.res;
+      renderResults();
     });
 
     const segs = document.querySelectorAll('#tab-bot [data-f]');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BoostBot } from '../src/bot/BoostBot.js';
 import { BotStore, SecretBox } from '../src/bot/BotStore.js';
-import { buildPlaceBody, listingTarget, parseBalance, parsePlaceResponse, type BotSite, type EventDetails } from '../src/bot/altenarBet.js';
+import { buildPlaceBody, listingTarget, parseBalance, parseBetResult, parsePlaceResponse, type BotSite, type EventDetails } from '../src/bot/altenarBet.js';
 import type { HttpClient, HttpResponse } from '../src/sources/impit.js';
 import type { PromoListing } from '../src/types.js';
 
@@ -100,7 +100,7 @@ test('saldo, alvo da aumentada e cofre das senhas', () => {
 });
 
 /** HTTP falso: responde login, sessão, SignIn, saldo, jogo e aposta; o bilhete com mais de R$ 5 cai no limite. */
-function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number } = {}) {
+function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number; bets?: Record<number, unknown> } = {}) {
   const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body) });
   const jwt = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.y`;
   const http = {
@@ -116,6 +116,11 @@ function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number 
         return opts.badLogin ? { status: 401, text: JSON.stringify({ user_message: 'E-mail ou senha incorretos.' }) } : ok({ data: { accessToken: 'site-jwt' } });
       if (url.endsWith('/sportsbook/altenar/session')) return ok({ data: { token: 'alt' } });
       if (url.endsWith('WidgetAuth/SignIn')) return ok({ accessToken: jwt });
+      if (url.endsWith('WidgetReports/WidgetGetBetDetails')) {
+        const id = (JSON.parse(body) as { id: number }).id;
+        const bet = opts.bets?.[id];
+        return bet ? ok({ bet }) : ok({ error: { errorStringCode: 'internal_error' } });
+      }
       if (url.endsWith('widget/placeWidget')) {
         const stake = (JSON.parse(body) as { stakes: number[] }).stakes[0];
         return stake > 5 ? ok({ errorStringCode: 'bets.limits', stakesFormatted: ['5,00'] }) : ok({ bets: [{ id: 999, status: 0, totalStake: stake }] });
@@ -299,30 +304,51 @@ test('atualizar todas: entra em cada conta ativa, lê o saldo e pula as pausadas
   store.close();
 });
 
-test('planilha: só as pegas, confere o placar do jogo que acabou e calcula o lucro', async () => {
+test('resultados: lê green, red e aberta na casa, calcula o lucro e confere a aberta de novo depois', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
+  const calls: string[] = [];
+  const houseBets: Record<number, unknown> = {
+    11: { status: 1, totalStake: 100, totalWin: 150, selections: [{ eventScore: '1:3' }] },
+    12: { status: 2, totalStake: 50, totalWin: 75, selections: [{ eventScore: '0:0' }] },
+    13: { status: 0, totalStake: 40, totalWin: 60, selections: [{ eventScore: '1:0' }] },
+  };
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp(calls, { bets: houseBets }), OPTS);
+  const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
+  assert.ok('ok' in add);
   const now = Date.now();
-  const analyzer = { match: async () => ({ id: 5, code_state: 'ended', score: { home_team: 2, away_team: 1 } }) };
-  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp([]), OPTS, analyzer as never);
-  const base = { userId: 1, accountId: 1, site: 'br365', market: 'Vencedor', odds: 1.5, betId: 'B1', url: '#', startTime: now - 5 * 3_600_000, reason: null };
-  store.recordBet({ ...base, listingId: 'br365:1:1', eventName: 'A vs B', selection: 'A', stake: 100, status: 'placed' });
-  store.recordBet({ ...base, listingId: 'br365:2:2', eventName: 'C vs D', selection: 'D', stake: 50, status: 'placed' });
-  store.recordBet({ ...base, listingId: 'br365:3:3', eventName: 'E vs F', selection: 'E', stake: null, status: 'failed' });
-  const model = (listingId: string, side: 'home' | 'away') => ({
-    listingId, eventId: 1, site: 'br365', eventName: 'x', market: 'Vencedor', selection: 'x', sport: 'futebol', pick: { kind: 'winner' as const, side },
-    odds: 1.5, baseOdds: 1.3, pMarket: null, pHist: 0.8, histGames: 10, p: null, ev: null, verdict: 'boa' as const, notes: [], form: null, lrId: 5, startTime: base.startTime, at: now,
-  });
-  store.saveModel(model('br365:1:1', 'home'));
-  store.saveModel(model('br365:2:2', 'away'));
-  const { rows } = await bot.exportBets(1);
-  assert.equal(rows.length, 2, 'a não pega fica de fora');
-  const a = rows.find((r) => r.eventName === 'A vs B')!;
-  const c = rows.find((r) => r.eventName === 'C vs D')!;
-  assert.equal(a.result, 'green');
-  assert.equal(a.profit, 50);
-  assert.equal(a.score, '2:1');
-  assert.equal(c.result, 'red');
-  assert.equal(c.profit, -50);
-  assert.equal(store.model('br365:1:1')!.result, 1, 'o resultado fica gravado');
+  const base = { userId: 1, accountId: add.account!.id, site: 'br365', market: 'Vencedor', odds: 1.5, url: '#', reason: null, status: 'placed' as const };
+  store.recordBet({ ...base, listingId: 'br365:1:1', eventName: 'A vs B', selection: 'A', stake: 100, betId: '11', startTime: now - 3_600_000 });
+  store.recordBet({ ...base, listingId: 'br365:2:2', eventName: 'C vs D', selection: 'D', stake: 50, betId: '12', startTime: now - 3_600_000 });
+  store.recordBet({ ...base, listingId: 'br365:3:3', eventName: 'E vs F', selection: 'E', stake: 40, betId: '13', startTime: now - 600_000 });
+  store.recordBet({ ...base, listingId: 'br365:4:4', eventName: 'G vs H', selection: 'G', stake: 30, betId: '14', startTime: now + 3_600_000 });
+  store.recordBet({ ...base, listingId: 'br365:5:5', eventName: 'I vs J', selection: 'I', stake: null, betId: null, startTime: null, status: 'failed' });
+
+  assert.equal(await bot.checkResults(now), 3, 'o jogo que não começou fica para depois');
+  const { rows } = await bot.results(1, { days: 7 });
+  assert.equal(rows.length, 4, 'só as pegas');
+  const by = (e: string) => rows.find((r) => r.eventName === e)!;
+  assert.deepEqual([by('A vs B').result, by('A vs B').profit, by('A vs B').score], ['green', 50, '1:3']);
+  assert.deepEqual([by('C vs D').result, by('C vs D').profit], ['red', -50]);
+  assert.deepEqual([by('E vs F').result, by('E vs F').profit], ['open', null]);
+  assert.equal(by('G vs H').checked, false);
+
+  // A aberta só volta a ser conferida depois do intervalo; aí a casa já fechou.
+  calls.length = 0;
+  houseBets[13] = { status: 1, totalStake: 40, totalWin: 60, selections: [{ eventScore: '2:0' }] };
+  assert.equal(await bot.checkResults(now + 60_000), 0, 'conferida há pouco');
+  assert.equal(await bot.checkResults(now + 11 * 60_000), 1);
+  assert.equal((await bot.results(1)).rows.find((r) => r.eventName === 'E vs F')!.profit, 20);
   store.close();
+});
+
+test('status do bilhete da Altenar vira green, red, anulada, cashout ou aberta', () => {
+  const r = (status: number, extra = {}) => parseBetResult({ bet: { status, totalStake: 50, totalWin: 75, ...extra } });
+  assert.deepEqual(r(1), { result: 'green', payout: 75, score: null });
+  assert.deepEqual(r(2), { result: 'red', payout: 0, score: null });
+  assert.deepEqual(r(12), { result: 'red', payout: 25, score: null }, 'meio red devolve metade');
+  assert.deepEqual(r(8), { result: 'void', payout: 50, score: null });
+  assert.deepEqual(r(4, { cashOutValue: 30 }), { result: 'cashout', payout: 30, score: null });
+  assert.equal(r(0)!.result, 'open');
+  assert.equal(r(3)!.result, 'open');
+  assert.equal(parseBetResult({ error: { errorStringCode: 'internal_error' } }), null);
 });

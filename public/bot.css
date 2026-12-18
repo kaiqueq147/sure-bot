@@ -123,9 +123,49 @@
 .bot-tab .tag.placed { color: var(--b-green); }
 .bot-tab .tag.failed { color: var(--b-red); }
 .bot-tab .tag:is(.pending, .ignored, .skipped) { color: var(--b-amber); }
+.bot-tab .res-tiles { display: grid; grid-template-columns: repeat(3, 1fr); align-items: stretch; gap: 8px; margin-bottom: 10px; }
+.bot-tab .res-profit-row { grid-column: 1 / -1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; border: 1px solid var(--b-line); border-radius: 12px; padding: 10px 14px; }
+.bot-tab .res-profit-row span { font-size: 13px; color: var(--b-muted); }
+.bot-tab .res-profit-row strong { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.bot-tab .res-profit-row small { font-size: 13px; color: var(--b-muted); margin-left: auto; }
+.bot-tab .res-profit-row.green { border-color: rgba(112, 221, 180, .45); background: rgba(112, 221, 180, .08); }
+.bot-tab .res-profit-row.green strong { color: var(--b-green); }
+.bot-tab .res-profit-row.red { border-color: rgba(255, 146, 156, .45); background: rgba(255, 146, 156, .08); }
+.bot-tab .res-profit-row.red strong { color: var(--b-red); }
+.bot-tab .res-tile { border: 1px solid var(--b-line); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; text-align: left; }
+.bot-tab .res-tile span { font-size: 13px; color: var(--b-muted); }
+.bot-tab .res-tile strong { font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bot-tab .res-tile small { font-size: 12px; color: var(--b-muted); }
+.bot-tab .res-tile.green { border-color: rgba(112, 221, 180, .45); background: rgba(112, 221, 180, .08); }
+.bot-tab .res-tile.green strong { color: var(--b-green); }
+.bot-tab .res-tile.red { border-color: rgba(255, 146, 156, .45); background: rgba(255, 146, 156, .08); }
+.bot-tab .res-tile.red strong { color: var(--b-red); }
+.bot-tab .res-tile.open { border-color: rgba(255, 209, 122, .4); background: rgba(255, 209, 122, .06); }
+.bot-tab .res-tile.open strong { color: var(--b-amber); }
+.bot-tab .res-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; gap: 2px; margin-bottom: 12px; }
+.bot-tab .res-bar:empty { display: none; }
+.bot-tab .res-bar i { flex-basis: 0; min-width: 4px; }
+.bot-tab .res-bar .green { background: var(--b-green); }
+.bot-tab .res-bar .red { background: var(--b-red); }
+.bot-tab .res-bar .open { background: var(--b-amber); }
+.bot-tab .res-bar .void { background: var(--b-muted); }
+.bot-tab .bet.res { border-left-width: 4px; }
+.bot-tab .bet.res-green { border-left-color: var(--b-green); }
+.bot-tab .bet.res-red { border-left-color: var(--b-red); }
+.bot-tab .bet.res-open { border-left-color: var(--b-amber); }
+.bot-tab .bet.res:is(.res-void, .res-cashout, .res-rejected) { border-left-color: var(--b-muted); }
+.bot-tab .res-tag { font-weight: 700; padding: 0 8px; border-radius: 99px; border: 1px solid currentColor; }
+.bot-tab .res-tag.green { color: var(--b-green); }
+.bot-tab .res-tag.red { color: var(--b-red); }
+.bot-tab .res-tag.open { color: var(--b-amber); }
+.bot-tab .res-tag:is(.void, .cashout, .rejected) { color: var(--b-muted); }
+.bot-tab .res-profit { font-weight: 600; }
+.bot-tab .res-profit.up { color: var(--b-green); }
+.bot-tab .res-profit.down { color: var(--b-red); }
 .bot-tab .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (max-width: 560px) {
+  .bot-tab .side-switch button { padding: 6px 4px; font-size: 14px; }
   .bot-tab .bot-head { flex-direction: column; }
   .bot-tab .seg { width: 100%; }
   .bot-tab .seg button { flex: 1; padding: 6px 8px; }
@@ -227,7 +267,7 @@
 
 /* Painel da direita: abertas x apostas */
 .bot-tab .side-switch { display: flex; width: 100%; margin-bottom: 10px; }
-.bot-tab .side-switch button { flex: 1; min-height: 44px; }
+.bot-tab .side-switch button { flex: 1; min-height: 44px; white-space: normal; line-height: 1.2; }
 
 /* Aumentada aberta com análise */
 .bot-tab .bet-an { grid-column: 1 / -1; margin-top: 6px; }
