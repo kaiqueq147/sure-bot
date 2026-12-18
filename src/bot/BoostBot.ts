@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import type { BoostAnalyzer } from './boostModel.js';
+import { betLabel, type BoostAnalyzer } from './boostModel.js';
 
 const log = createLogger('bot');
 
@@ -589,13 +589,14 @@ export class BoostBot {
   }
 
   /**
-   * Painel "Resultados" e a planilha: as apostas pegas pelo bot nos últimos `days` dias (0 = todas),
-   * com o resultado lido na casa e o lucro. `check` confere antes as que estão sem resultado.
+   * Painel "Resultados" e a planilha: as apostas pegas pelo bot desde `since` (ms; 0 = todas) ou nos
+   * últimos `days` dias, com o resultado lido na casa e o lucro. `check` confere antes as que estão
+   * sem resultado.
    */
-  async results(userId: number, body: { days?: unknown; check?: unknown } = {}) {
-    const days = Number(body.days) > 0 ? Math.min(Number(body.days), 3650) : 0;
+  async results(userId: number, body: { since?: unknown; days?: unknown; check?: unknown } = {}) {
     if (body.check) await this.checkResults(Date.now(), userId, 60);
-    const since = days ? Date.now() - days * 86_400_000 : 0;
+    const days = Number(body.days) > 0 ? Math.min(Number(body.days), 3650) : 0;
+    const since = Number(body.since) > 0 ? Number(body.since) : days ? Date.now() - days * 86_400_000 : 0;
     const bets = this.store.bets(userId, since, 10_000).filter((b) => b.status === 'placed');
     const models = this.store.models([...new Set(bets.map((b) => b.listingId))]);
     const logins = new Map(this.store.accounts(userId).map((a) => [a.id, a.login]));
@@ -605,6 +606,8 @@ export class BoostBot {
       const stake = b.stake ?? 0;
       return {
         id: b.id,
+        listingId: b.listingId,
+        label: betLabel(b, m?.sport ?? null, m?.pick ?? null),
         at: b.at,
         site: b.site,
         account: logins.get(b.accountId) ?? '',
@@ -616,7 +619,7 @@ export class BoostBot {
         stake: b.stake,
         result,
         /** a conferência na casa ainda não aconteceu (jogo não começou ou ainda vai olhar) */
-        checked: b.checkedAt != null,
+        checkedAt: b.checkedAt ?? null,
         payout: b.payout ?? null,
         profit: result === 'open' || b.payout == null ? null : Math.round((b.payout - stake) * 100) / 100,
         score: b.score ?? null,
@@ -629,11 +632,6 @@ export class BoostBot {
       };
     });
     return { ok: true, rows };
-  }
-
-  /** Botão "Baixar planilha": todas as pegas, conferindo antes as que estão sem resultado. */
-  exportBets(userId: number) {
-    return this.results(userId, { check: true });
   }
 
   private parseValue(v: unknown): number | undefined {

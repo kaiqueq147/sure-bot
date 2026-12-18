@@ -330,7 +330,7 @@ test('resultados: lê green, red e aberta na casa, calcula o lucro e confere a a
   assert.deepEqual([by('A vs B').result, by('A vs B').profit, by('A vs B').score], ['green', 50, '1:3']);
   assert.deepEqual([by('C vs D').result, by('C vs D').profit], ['red', -50]);
   assert.deepEqual([by('E vs F').result, by('E vs F').profit], ['open', null]);
-  assert.equal(by('G vs H').checked, false);
+  assert.equal(by('G vs H').checkedAt, null);
 
   // A aberta só volta a ser conferida depois do intervalo; aí a casa já fechou.
   calls.length = 0;

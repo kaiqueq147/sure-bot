@@ -1,27 +1,39 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { betLabel } from '../src/bot/boostModel.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress } from '../src/bot/liveProgress.js';
 import type { SofaEvent } from '../src/sources/sofascore.js';
 
 const siakam = { sport: 'basketball' as const, player: 'Pascal Siakam', team: 'IND', stat: 'pts' as const, line: 17.5, over: true };
 
 test('jogador: quanto falta, já bateu, under estourado e quem não entrou', () => {
-  assert.deepEqual(playerProgress('P. Siakam', 12, siakam), { state: 'behind', text: 'P. Siakam: 12 de 18 pontos · faltam 6', current: 12, target: 18 });
-  assert.equal(playerProgress('P. Siakam', 17, siakam).text, 'P. Siakam: 17 de 18 pontos · falta 1');
-  assert.equal(playerProgress('P. Siakam', 19, siakam).state, 'won');
+  assert.deepEqual(playerProgress(12, siakam), { state: 'behind', text: '12 de 18 pontos · faltam 6', current: 12, target: 18 });
+  assert.equal(playerProgress(17, siakam).text, '17 de 18 pontos · falta 1');
+  assert.deepEqual([playerProgress(19, siakam).state, playerProgress(19, siakam).text], ['won', '19 pontos · já bateu']);
   const under = { ...siakam, over: false, line: 9.5, stat: 'reb' as const };
-  assert.equal(playerProgress('P. Siakam', 10, under).state, 'lost');
-  assert.equal(playerProgress('P. Siakam', 1, under).text, 'P. Siakam: 1 rebote · pode fazer até 9');
-  assert.match(playerProgress('P. Siakam', null, siakam).text, /não entrou em quadra/);
+  assert.equal(playerProgress(10, under).state, 'lost');
+  assert.equal(playerProgress(1, under).text, '1 rebote · pode fazer até 9');
+  assert.equal(playerProgress(null, siakam).text, 'ainda não entrou em quadra');
 });
 
 test('time: total, vencedor e ambos marcam pelo placar', () => {
-  assert.equal(teamProgress({ kind: 'total', over: true, line: 3.5 }, 1, 1).text, '2 gols de 4 · faltam 2');
+  assert.equal(teamProgress({ kind: 'total', over: true, line: 3.5 }, 1, 1).text, '2 de 4 gols · faltam 2');
   assert.equal(teamProgress({ kind: 'total', over: true, line: 3.5 }, 1, 3).state, 'won');
+  assert.equal(teamProgress({ kind: 'total', over: false, line: 1.5 }, 1, 0).text, '1 gol · não pode sair mais nenhum');
   assert.equal(teamProgress({ kind: 'total', over: false, line: 2.5 }, 2, 1).state, 'lost');
-  assert.equal(teamProgress({ kind: 'winner', side: 'away' }, 97, 108).text, 'Vencendo por 11');
+  assert.equal(teamProgress({ kind: 'winner', side: 'away' }, 97, 108).text, 'vencendo por 11');
   assert.equal(teamProgress({ kind: 'winner', side: 'home' }, 97, 108).state, 'behind');
-  assert.equal(teamProgress({ kind: 'btts', yes: true }, 1, 0).text, 'Falta um time marcar');
+  assert.equal(teamProgress({ kind: 'btts', yes: true }, 1, 0).text, 'falta um time marcar');
+});
+
+test('aposta em palavras simples para o painel', () => {
+  const bb = 'Basquete';
+  assert.equal(betLabel({ market: 'Pontos (incluindo Prorrogação) · Golden Boost', selection: 'Jamal Murray (DEN) mais 19,5' }, bb, null), 'Jamal Murray mais de 19,5 pontos');
+  assert.equal(betLabel({ market: 'Jogador - Claudio Braga (HOM) Total de Chutes · Golden Boost', selection: 'Mais de 1,5' }, 'Futebol', null), 'Claudio Braga mais de 1,5 chutes');
+  assert.equal(betLabel({ market: 'Marcador - Mateo Pellegrino (FIO) · Odds Turbinadas', selection: 'Qualq. Altura' }, 'Futebol', null), 'Mateo Pellegrino marca');
+  assert.equal(betLabel({ market: 'Total de gols', selection: 'Mais de 3,5' }, 'Futebol', { kind: 'total', over: true, line: 3.5 }), 'Mais de 3,5 gols');
+  assert.equal(betLabel({ market: 'Vencedor (incluindo Prorrogação)', selection: 'Philadelphia 76ers' }, bb, { kind: 'winner', side: 'home' }), 'Philadelphia 76ers vence');
+  assert.equal(betLabel({ market: '1º tempo - corrida aos 3 escanteios · Golden Boost', selection: 'Real Madrid' }, 'Futebol', null), '1º tempo - corrida aos 3 escanteios: Real Madrid');
 });
 
 const ev = (id: number, h: string, a: string, extra = {}): SofaEvent => ({ id, startTimestamp: 0, homeTeam: { id: 1, name: h, nameCode: 'IND' }, awayTeam: { id: 2, name: a, nameCode: 'POR' }, ...extra });

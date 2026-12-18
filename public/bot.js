@@ -91,22 +91,16 @@
       <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Boa = a aposta bateu em 70% ou mais dos jogos recentes dos times; neutra, de 55% a 70%; fraca, abaixo de 55%. Sem histórico (jogador, parcial, handicap) não tem nota.</p>
     </section>
     <section class="box" id="bot-results-box" hidden>
-      <div class="box-head">
-        <h3>Resultados</h3>
+      <div class="res-controls">
         <div class="seg" role="tablist" aria-label="Período">
-          <button type="button" role="tab" data-days="1" aria-selected="false">Hoje</button>
-          <button type="button" role="tab" data-days="7" aria-selected="true">7 dias</button>
-          <button type="button" role="tab" data-days="30" aria-selected="false">30 dias</button>
-          <button type="button" role="tab" data-days="0" aria-selected="false">Tudo</button>
+          <button type="button" role="tab" data-period="today" aria-selected="false">Hoje</button>
+          <button type="button" role="tab" data-period="7" aria-selected="true">7 dias</button>
+          <button type="button" role="tab" data-period="30" aria-selected="false">30 dias</button>
+          <button type="button" role="tab" data-period="all" aria-selected="false">Tudo</button>
         </div>
+        <label class="res-site"><span class="sr">Casa</span><select id="bot-res-site"></select></label>
       </div>
-      <div class="res-tiles" id="bot-res-tiles"></div>
-      <div class="res-bar" id="bot-res-bar" aria-hidden="true"></div>
-      <div class="totals-row"><p class="totals" id="bot-res-sum"></p><button type="button" class="btn small ghost" id="bot-res-check" title="Pergunta agora para a casa o resultado das apostas sem resultado">Conferir agora</button></div>
-      <div class="reasons" id="bot-res-sites" role="group" aria-label="Filtrar resultados por casa"></div>
-      <div class="reasons" id="bot-res-filter" role="group" aria-label="Filtrar por resultado"></div>
-      <ul class="bets" id="bot-res-list"></ul>
-      <p class="hint">O resultado vem da própria casa: o bot confere cada aposta a cada 10 minutos depois que o jogo começa. Lucro = o que a casa pagou menos o valor apostado.</p>
+      <div id="bot-res-body"></div>
     </section>
     <section class="box" id="bot-bets-box">
       <div class="box-head">
@@ -118,7 +112,7 @@
         </div>
       </div>
       <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
-      <div class="totals-row"><p class="totals" id="bot-totals"></p><button type="button" class="btn small ghost" id="bot-export" title="Todas as apostas pegas pelo bot, com green ou red quando o jogo já acabou">Baixar planilha</button></div>
+      <p class="totals" id="bot-totals"></p>
       <div class="reasons" id="bot-bet-sites" role="group" aria-label="Filtrar apostas por casa"></div>
       <div class="reasons" id="bot-reasons"></div>
       <ul class="bets" id="bot-bets"></ul>
@@ -143,11 +137,12 @@
   let reasonFilter = null;
   /** Casa escolhida em "Aumentadas abertas" (null = todas) */
   let openSite = null;
-  /** Painel "Resultados": linhas do servidor, período em dias (0 = tudo), casa e resultado escolhidos */
+  /** Painel "Resultados": linhas do servidor, período ('today', '7', '30', 'all') e casa escolhida */
   let results = null;
-  let resDays = 7;
+  let resPeriod = '7';
   let resSite = null;
-  let resFilter = 'all';
+  let resChecking = false;
+  let resSeq = 0;
   let moneyTimer;
   let mounted = false;
   let timer;
@@ -542,90 +537,197 @@
 
   const RES = { green: 'Green', red: 'Red', open: 'Em aberto', void: 'Anulada', cashout: 'Cashout', rejected: 'Recusada' };
   const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${brl(Math.abs(v))}`;
+  const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+  const vsName = (s) => s.replace(/\s+vs\.?\s+/i, ' x ');
+  const hhmm = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const scoreText = (s) => (s ? s.replace(':', ' x ') : '');
+
+  /** Início do período escolhido (ms; 0 = tudo). "Hoje" começa à meia-noite. */
+  function periodStart() {
+    if (resPeriod === 'all') return 0;
+    if (resPeriod === 'today') return new Date().setHours(0, 0, 0, 0);
+    return Date.now() - Number(resPeriod) * 86_400_000;
+  }
 
   /** Busca as pegas do período; `check` pede para o servidor conferir antes na casa (mais lento). */
   async function loadResults(check) {
-    const btn = $('bot-res-check');
+    const seq = ++resSeq;
     if (check) {
-      btn.disabled = true;
-      btn.textContent = 'Conferindo…';
+      resChecking = true;
+      renderResults();
     }
     try {
-      const r = await api('bot-results', { days: resDays, check });
-      results = r.rows;
-      renderResults();
+      const r = await api('bot-results', { since: periodStart(), check });
+      if (seq === resSeq) results = r.rows;
     } catch (err) {
       showMsg(err.message);
     }
-    if (check) {
-      btn.disabled = false;
-      btn.textContent = 'Conferir agora';
+    if (check) resChecking = false;
+    if (seq === resSeq) renderResults();
+  }
+
+  /** A mesma aposta em várias contas vira uma linha só, com os valores somados. */
+  function groupBets(rows) {
+    const map = new Map();
+    for (const r of rows) {
+      const key = `${r.listingId}|${r.result}`;
+      const stake = r.stake || 0;
+      const g = map.get(key);
+      if (!g) {
+        map.set(key, { ...r, stake, ret: stake * r.odds, accounts: [r.account] });
+        continue;
+      }
+      g.stake += stake;
+      g.ret += stake * r.odds;
+      g.profit = g.profit == null || r.profit == null ? null : g.profit + r.profit;
+      g.accounts.push(r.account);
+      g.at = Math.max(g.at, r.at);
+      g.live ??= r.live;
+      g.score ??= r.score;
+      g.checkedAt = Math.max(g.checkedAt ?? 0, r.checkedAt ?? 0) || null;
     }
+    return [...map.values()];
+  }
+
+  /** Lucro grande, barra de green contra red e o acerto. */
+  function summaryHtml(done) {
+    if (!done.length) return `<div class="res-sum"><span class="res-k">Lucro</span><p class="res-none">Nenhuma aposta encerrada ${resPeriod === 'today' ? 'hoje' : 'neste período'} ainda.</p></div>`;
+    const settled = done.filter((g) => g.profit != null);
+    const staked = settled.reduce((s, g) => s + g.stake, 0);
+    const profit = settled.reduce((s, g) => s + g.profit, 0);
+    const green = done.filter((g) => g.result === 'green').length;
+    const red = done.filter((g) => g.result === 'red').length;
+    const other = done.length - green - red;
+    return `<div class="res-sum">
+  <div class="res-sum-top">
+    <div><span class="res-k">Lucro</span><strong class="res-big ${tone(profit)}">${signed(profit)}</strong></div>
+    ${staked ? `<div class="res-roi"><b class="${tone(profit)}">${profit < 0 ? '−' : profit > 0 ? '+' : ''}${pct(Math.abs(profit) / staked, 1)}</b><span>sobre ${brl(staked)}</span></div>` : ''}
+  </div>
+  ${green + red ? `<div class="res-split" role="img" aria-label="${green} green e ${red} red"><i class="g" style="flex-grow:${green}"></i><i class="r" style="flex-grow:${red}"></i></div>` : ''}
+  <p class="res-counts"><span><b class="up">${green}</b> green</span><span><b class="down">${red}</b> red</span>${green + red ? `<span><b>${pct(green / (green + red))}</b> de acerto</span>` : ''}${other ? `<span>${other} anulada${other > 1 ? 's' : ''} ou cashout</span>` : ''}</p>
+</div>`;
+  }
+
+  const accountsHtml = (g) => (g.accounts.length > 1 ? ` · <span title="${esc(g.accounts.join(', '))}">${g.accounts.length} contas</span>` : '');
+
+  /** Em andamento: ao vivo primeiro, depois as que esperam a casa e por fim as que não começaram. */
+  function openHtml(items) {
+    if (!items.length) return '';
+    const now = Date.now();
+    const rank = (g) => (g.live ? 0 : g.startTime && g.startTime > now ? 2 : 1);
+    items.sort((a, b) => rank(a) - rank(b) || (a.startTime ?? 0) - (b.startTime ?? 0));
+    const inPlay = items.reduce((s, g) => s + g.stake, 0);
+    const last = Math.max(0, ...items.map((g) => g.checkedAt ?? 0));
+    const status = (g) => {
+      const l = g.live;
+      if (l) {
+        const bar =
+          l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
+            ? `<span class="live-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
+            : '';
+        return `<div class="ri-live ${esc(l.state)}"><span>${esc(l.text)}</span>${bar}</div>`;
+      }
+      const msg =
+        g.startTime && g.startTime > now
+          ? `Começa ${when(g.startTime)}`
+          : g.startTime && now - g.startTime > 4 * 3_600_000
+            ? 'Aguardando a casa fechar a aposta'
+            : g.checkedAt
+              ? 'Sem acompanhamento ao vivo deste mercado'
+              : 'Aguardando a primeira conferência';
+      return `<div class="ri-live wait"><span>${msg}</span></div>`;
+    };
+    const where = (g) => [vsName(g.eventName), g.live?.clock, scoreText(g.live?.score ?? g.score)].filter(Boolean).map(esc).join(' · ');
+    const item = (g) => `<li class="ri">
+  <div class="ri-head"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-odd">${odd(g.odds)}</span></div>
+  <div class="ri-sub">${where(g)}</div>
+  ${status(g)}
+  <div class="ri-meta">${icon(g.site, 14)} ${esc(siteName(g.site))}${accountsHtml(g)} · ${brl(g.stake)} → ${brl(g.ret)}</div>
+</li>`;
+    return `<section class="res-sec" aria-label="Em andamento">
+  <div class="res-sec-head"><h4>Em andamento <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo${last ? ` · atualizado ${hhmm(last)}` : ''}</span><button type="button" class="link-btn" data-res-act="check"${resChecking ? ' disabled' : ''}>${resChecking ? 'Atualizando…' : 'Atualizar'}</button></div>
+  <ul class="res-list">${items.map(item).join('')}</ul>
+</section>`;
+  }
+
+  /** Encerradas: uma linha por aposta, agrupadas pelo dia do jogo, com o lucro do dia. */
+  function doneHtml(items) {
+    if (!items.length) return '';
+    const day = (g) => g.startTime ?? g.at;
+    const days = new Map();
+    for (const g of items.sort((a, b) => day(b) - day(a) || b.at - a.at)) {
+      const k = new Date(day(g)).toDateString();
+      days.set(k, [...(days.get(k) ?? []), g]);
+    }
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const dayName = (ms) => {
+      const d = new Date(ms).toDateString();
+      return d === today.toDateString() ? 'Hoje' : d === yesterday.toDateString() ? 'Ontem' : new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    };
+    const item = (g) => `<li class="ri done">
+  <span class="ri-badge ${esc(g.result)}">${RES[g.result] ?? esc(g.result)}</span>
+  <a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a>
+  <div class="ri-sub">${[vsName(g.eventName), scoreText(g.score)].filter(Boolean).map(esc).join(' · ')}</div>
+  <div class="ri-money">${g.profit != null ? `<strong class="${tone(g.profit)}">${signed(g.profit)}</strong>` : ''}<small>${icon(g.site, 14)} ${brl(g.stake)} · ${odd(g.odds)}${accountsHtml(g)}</small></div>
+</li>`;
+    const blocks = [...days.values()].map((list) => {
+      const p = list.reduce((s, g) => s + (g.profit ?? 0), 0);
+      return `<h5 class="res-day"><span>${dayName(day(list[0]))}</span><span class="${tone(p)}">${signed(p)}</span></h5><ul class="res-list">${list.map(item).join('')}</ul>`;
+    });
+    return `<section class="res-sec" aria-label="Encerradas"><div class="res-sec-head"><h4>Encerradas <span class="n">${items.length}</span></h4></div>${blocks.join('')}</section>`;
   }
 
   function renderResults() {
-    if (!results) return void ($('bot-res-list').innerHTML = '<li class="bot-empty">Carregando…</li>');
-    $('bot-res-sites').innerHTML = siteChips(results, resSite);
+    const body = $('bot-res-body');
+    const sel = $('bot-res-site');
+    if (!results) {
+      body.innerHTML = '<p class="bot-empty">Carregando…</p>';
+      return;
+    }
+    // Casas do período no seletor (só remonta quando a lista muda, para não fechar o seletor aberto).
+    const counts = new Map();
+    for (const r of results) counts.set(r.site, (counts.get(r.site) ?? 0) + 1);
+    if (resSite && !counts.has(resSite)) counts.set(resSite, 0);
+    const opts = [...counts].sort((x, y) => siteRank(x[0]) - siteRank(y[0]));
+    const key = JSON.stringify([resSite, opts]);
+    if (sel.dataset.key !== key) {
+      sel.dataset.key = key;
+      sel.innerHTML = `<option value="">Todas as casas</option>${opts.map(([id, n]) => `<option value="${esc(id)}"${id === resSite ? ' selected' : ''}>${esc(siteName(id))} (${n})</option>`).join('')}`;
+    }
+    sel.closest('.res-site').hidden = opts.length < 2 && !resSite;
     const rows = resSite ? results.filter((r) => r.site === resSite) : results;
-    const count = (k) => rows.filter((r) => r.result === k).length;
-    const n = { green: count('green'), red: count('red'), open: count('open'), void: rows.length - count('green') - count('red') - count('open') };
-    const done = rows.filter((r) => r.profit != null);
-    const staked = done.reduce((s, r) => s + (r.stake || 0), 0);
-    const profit = done.reduce((s, r) => s + r.profit, 0);
-    const openStake = rows.filter((r) => r.result === 'open').reduce((s, r) => s + (r.stake || 0), 0);
-    const tile = (cls, label, value, sub = '') => `<div class="res-tile ${cls}"><span>${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
-    $('bot-res-tiles').innerHTML =
-      `<div class="res-profit-row ${profit > 0 ? 'green' : profit < 0 ? 'red' : ''}"><span>Lucro</span><strong>${signed(profit)}</strong>${staked ? `<small>${profit >= 0 ? '+' : '−'}${pct(Math.abs(profit) / staked, 1)} sobre ${brl(staked)}</small>` : ''}</div>` +
-      tile('green', 'Green', n.green) +
-      tile('red', 'Red', n.red) +
-      tile('open', 'Em aberto', n.open, openStake ? brl(openStake) : '');
-    const total = rows.length || 1;
-    $('bot-res-bar').innerHTML = rows.length
-      ? ['green', 'red', 'open', 'void'].map((k) => (n[k] ? `<i class="${k}" style="flex-grow:${n[k] / total}"></i>` : '')).join('')
-      : '';
-    const decided = n.green + n.red;
-    $('bot-res-sum').innerHTML = rows.length
-      ? `${rows.length} aposta${rows.length > 1 ? 's' : ''}${decided ? ` · acerto <b>${pct(n.green / decided)}</b>` : ''}${n.void ? ` · ${n.void} anulada${n.void > 1 ? 's' : ''} ou cashout` : ''}`
-      : '';
-    const chips = [
-      ['all', 'Todas', rows.length],
-      ['open', 'Em aberto', n.open],
-      ['green', 'Green', n.green],
-      ['red', 'Red', n.red],
-      ['void', 'Anuladas e cashout', n.void],
-    ].filter(([k, , c]) => k === 'all' || c || resFilter === k);
-    $('bot-res-filter').innerHTML = rows.length
-      ? chips.map(([k, label, c]) => `<button type="button" class="reason res-${k}" data-res="${k}" aria-pressed="${resFilter === k}">${label} <span class="n">${c}</span></button>`).join('')
-      : '';
-    const isVoid = (r) => !['green', 'red', 'open'].includes(r.result);
-    const list = rows.filter((r) => resFilter === 'all' || (resFilter === 'void' ? isVoid(r) : r.result === resFilter));
-    const money = (r) =>
-      r.result === 'open'
-        ? `<small>${brl(r.stake || 0)} → ${brl((r.stake || 0) * r.odds)}</small>`
-        : r.profit != null
-          ? `<small class="res-profit ${r.profit > 0 ? 'up' : r.profit < 0 ? 'down' : ''}">${signed(r.profit)}</small>`
-          : '';
-    /** Andamento ao vivo: frase colorida (indo bem, precisa acontecer, já bateu) e a barra até a linha. */
-    const LIVE = { won: 'Já bateu', lost: 'Já perdeu', ahead: 'Indo bem', behind: 'Precisa acontecer', even: 'Empatado' };
-    const liveHtml = (l) => {
-      if (!l) return '';
-      const bar =
-        l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
-          ? `<span class="live-bar" role="img" aria-label="${l.current} de ${l.target}"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
-          : '';
-      const head = [l.clock, l.score ? l.score.replace(':', ' x ') : ''].filter(Boolean).join(' · ');
-      return `<div class="res-live ${esc(l.state)}"><div class="live-top"><b>${LIVE[l.state] ?? ''}</b>${head ? `<span class="live-clock">${esc(head)}</span>` : ''}</div><div>${esc(l.text)}</div>${bar}</div>`;
-    };
-    const card = (r) => `<li class="bet res res-${esc(r.result)}">
-  <div class="bet-ev"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.eventName)}</a></div>
-  <div class="bet-odds"><strong>${odd(r.odds)}</strong>${money(r)}</div>
-  <div class="bet-sel">${esc(r.market)} · ${esc(r.selection)}</div>
-  ${r.result === 'open' ? liveHtml(r.live) : ''}
-  <div class="bet-foot"><span class="res-tag ${esc(r.result)}">${RES[r.result] ?? r.result}</span>${r.score && !r.live ? `<span>placar ${esc(r.score.replace(':', ' x '))}</span>` : ''}${r.result === 'open' && r.startTime && r.startTime > Date.now() ? `<span>jogo ${when(r.startTime)}</span>` : ''}<span>${icon(r.site, 14)} ${esc(r.account)}</span><span>${when(r.at)}</span></div>
-</li>`;
-    $('bot-res-list').innerHTML = list.length
-      ? list.map(card).join('')
-      : `<li class="bot-empty">${rows.length ? 'Nada neste filtro.' : resDays ? 'Nenhuma aposta pega neste período.' : 'Nenhuma aposta pega ainda.'}</li>`;
+    if (!rows.length) {
+      body.innerHTML = `<p class="bot-empty">${resSite ? `Nenhuma aposta pega na ${esc(siteName(resSite))} neste período.` : resPeriod === 'all' ? 'O bot ainda não pegou nenhuma aposta.' : 'Nenhuma aposta pega neste período.'}</p>`;
+      return;
+    }
+    const groups = groupBets(rows);
+    const open = groups.filter((g) => g.result === 'open');
+    const done = groups.filter((g) => g.result !== 'open');
+    const scroll = body.querySelector('.res-scroll')?.scrollTop ?? 0;
+    body.innerHTML = `${summaryHtml(done)}<div class="res-scroll">${openHtml(open)}${doneHtml(done)}</div>
+<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. O andamento ao vivo atualiza a cada 3 minutos.</span></div>`;
+    body.querySelector('.res-scroll').scrollTop = scroll;
+  }
+
+  /** Planilha do período e da casa escolhidos (confere antes as que estão sem resultado). */
+  async function exportResults(btn) {
+    btn.disabled = true;
+    btn.textContent = 'Gerando…';
+    try {
+      const { rows } = await api('bot-results', { since: periodStart(), check: true });
+      const list = resSite ? rows.filter((r) => r.site === resSite) : rows;
+      if (!list.length) showMsg('Nenhuma aposta pega neste período.');
+      else {
+        downloadSheet(list);
+        const done = list.filter((r) => r.profit != null);
+        showMsg(`Planilha com ${list.length} aposta${list.length > 1 ? 's' : ''}: ${done.length} com resultado, lucro ${signed(done.reduce((s, r) => s + r.profit, 0))}.`, true);
+      }
+    } catch (err) {
+      showMsg(err.message);
+    }
+    btn.disabled = false;
+    btn.textContent = 'Baixar planilha';
   }
 
   // ---------------------------------------------------------------- planilha
@@ -642,13 +744,14 @@
       if (/^[=+@]/.test(t)) t = `'${t}`; // não vira fórmula no Excel
       return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
     };
-    const head = ['Data da aposta', 'Casa', 'Conta', 'Jogo', 'Início do jogo', 'Mercado', 'Seleção', 'Odd', 'Valor (R$)', 'Retorno possível (R$)', 'Resultado', 'Placar', 'Pago pela casa (R$)', 'Lucro (R$)', 'Nota do histórico', 'Bateu no histórico', 'ID da aposta', 'Link'];
+    const head = ['Data da aposta', 'Casa', 'Conta', 'Jogo', 'Início do jogo', 'Aposta', 'Mercado', 'Seleção', 'Odd', 'Valor (R$)', 'Retorno possível (R$)', 'Resultado', 'Placar', 'Pago pela casa (R$)', 'Lucro (R$)', 'Nota do histórico', 'Bateu no histórico', 'ID da aposta', 'Link'];
     const lines = rows.map((r) => [
       date(r.at),
       siteName(r.site),
       r.account,
       r.eventName,
       date(r.startTime),
+      r.label ?? '',
       r.market,
       r.selection,
       num(r.odds),
@@ -666,12 +769,12 @@
     const sum = (f) => rows.reduce((s, r) => s + (f(r) ?? 0), 0);
     const greens = rows.filter((r) => r.result === 'green').length;
     const reds = rows.filter((r) => r.result === 'red').length;
-    lines.push(['Total', '', '', `${rows.length} apostas`, '', '', '', '', num(sum((r) => r.stake)), num(sum((r) => (r.stake ?? 0) * r.odds)), `${greens} green, ${reds} red`, '', num(sum((r) => r.payout)), num(sum((r) => r.profit)), '', '', '', '']);
+    lines.push(['Total', '', '', `${rows.length} apostas`, '', '', '', '', '', num(sum((r) => r.stake)), num(sum((r) => (r.stake ?? 0) * r.odds)), `${greens} green, ${reds} red`, '', num(sum((r) => r.payout)), num(sum((r) => r.profit)), '', '', '', '']);
     const csv = '\ufeff' + [head, ...lines].map((l) => l.map(cell).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const today = new Date().toLocaleDateString('sv-SE');
-    a.download = `apostas-bot${betSite ? `-${betSite}` : ''}-${today}.csv`;
+    a.download = `apostas-bot${resSite ? `-${resSite}` : ''}-${today}.csv`;
     document.body.append(a);
     a.click();
     a.remove();
@@ -861,26 +964,6 @@
       }
     });
 
-    $('bot-export').addEventListener('click', async () => {
-      const btn = $('bot-export');
-      btn.disabled = true;
-      btn.textContent = 'Gerando…';
-      try {
-        const { rows } = await api('bot-export', {});
-        const list = betSite ? rows.filter((r) => r.site === betSite) : rows;
-        if (!list.length) showMsg(betSite ? `Nenhuma aposta pega na ${siteName(betSite)}.` : 'Nenhuma aposta pega ainda.');
-        else {
-          downloadSheet(list);
-          const done = list.filter((r) => r.profit != null);
-          const profit = done.reduce((s, r) => s + r.profit, 0);
-          showMsg(`Planilha com ${list.length} aposta${list.length > 1 ? 's' : ''}: ${done.length} com resultado, lucro ${brl(profit)}.`, true);
-        }
-      } catch (err) {
-        showMsg(err.message);
-      }
-      btn.disabled = false;
-      btn.textContent = 'Baixar planilha';
-    });
     $('bot-refresh-all').addEventListener('click', async () => {
       const btn = $('bot-refresh-all');
       if (!state?.accounts.some((a) => a.enabled)) return showMsg('Nenhuma conta ativa para atualizar.');
@@ -973,28 +1056,26 @@
       btn.disabled = false;
     });
 
-    const daySegs = document.querySelectorAll('#tab-bot [data-days]');
-    for (const b of daySegs) {
+    const periodSegs = document.querySelectorAll('#tab-bot [data-period]');
+    for (const b of periodSegs) {
       b.addEventListener('click', () => {
-        resDays = Number(b.dataset.days);
-        for (const x of daySegs) x.setAttribute('aria-selected', String(x === b));
+        if (resPeriod === b.dataset.period) return;
+        resPeriod = b.dataset.period;
+        for (const x of periodSegs) x.setAttribute('aria-selected', String(x === b));
         results = null;
         renderResults();
         loadResults(false);
       });
     }
-    $('bot-res-check').addEventListener('click', () => loadResults(true));
-    $('bot-res-sites').addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-site]');
-      if (!b) return;
-      resSite = b.dataset.site || null;
+    $('bot-res-site').addEventListener('change', (e) => {
+      resSite = e.target.value || null;
       renderResults();
     });
-    $('bot-res-filter').addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-res]');
-      if (!b) return;
-      resFilter = b.dataset.res;
-      renderResults();
+    $('bot-res-body').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-res-act]');
+      if (!b || b.disabled) return;
+      if (b.dataset.resAct === 'check') loadResults(true);
+      else exportResults(b);
     });
 
     const segs = document.querySelectorAll('#tab-bot [data-f]');

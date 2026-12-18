@@ -40,18 +40,23 @@ function unit(n: number, label: string): string {
 const needOver = (line: number) => Math.floor(line) + 1;
 const maxUnder = (line: number) => Math.ceil(line) - 1;
 
-/** Aposta de jogador: valor atual da estatística contra a linha. `value` null = ainda sem estatística. */
-export function playerProgress(name: string, value: number | null, pick: PlayerPick): Progress {
+const left = (n: number) => (n === 1 ? 'falta 1' : `faltam ${n}`);
+
+/**
+ * Aposta de jogador: valor atual da estatística contra a linha (`value` null = ainda não jogou).
+ * O texto não repete o nome: o painel já mostra a aposta no título.
+ */
+export function playerProgress(value: number | null, pick: PlayerPick): Progress {
   const label = STAT_LABEL[pick.stat];
-  if (value === null) return { state: pick.over ? 'behind' : 'ahead', text: `${name} ainda não entrou ${pick.sport === 'soccer' ? 'em campo' : 'em quadra'}`, current: 0, target: pick.over ? needOver(pick.line) : maxUnder(pick.line) };
+  if (value === null) return { state: pick.over ? 'behind' : 'ahead', text: `ainda não entrou ${pick.sport === 'soccer' ? 'em campo' : 'em quadra'}`, current: 0, target: pick.over ? needOver(pick.line) : maxUnder(pick.line) };
   if (pick.over) {
     const need = needOver(pick.line);
-    if (value >= need) return { state: 'won', text: `${name} tem ${unit(value, label)} (precisava de ${need})`, current: value, target: need };
-    return { state: 'behind', text: `${name}: ${value} de ${unit(need, label)} · ${need - value === 1 ? 'falta 1' : `faltam ${need - value}`}`, current: value, target: need };
+    if (value >= need) return { state: 'won', text: `${unit(value, label)} · já bateu`, current: value, target: need };
+    return { state: 'behind', text: `${value} de ${unit(need, label)} · ${left(need - value)}`, current: value, target: need };
   }
   const max = maxUnder(pick.line);
-  if (value > max) return { state: 'lost', text: `${name} passou da linha: ${unit(value, label)} (máximo ${max})`, current: value, target: max };
-  return { state: 'ahead', text: `${name}: ${unit(value, label)} · pode fazer até ${max}`, current: value, target: max };
+  if (value > max) return { state: 'lost', text: `${unit(value, label)} · passou do limite de ${max}`, current: value, target: max };
+  return { state: 'ahead', text: `${unit(value, label)} · pode fazer até ${max}`, current: value, target: max };
 }
 
 /** Aposta de time pelo placar (gols ou pontos). */
@@ -60,23 +65,23 @@ export function teamProgress(pick: Pick, home: number, away: number, scoreUnit =
     const sum = home + away;
     if (pick.over) {
       const need = needOver(pick.line);
-      if (sum >= need) return { state: 'won', text: `${unit(sum, scoreUnit)} no jogo (precisava de ${need})`, current: sum, target: need };
-      return { state: 'behind', text: `${unit(sum, scoreUnit)} de ${need} · ${need - sum === 1 ? 'falta 1' : `faltam ${need - sum}`}`, current: sum, target: need };
+      if (sum >= need) return { state: 'won', text: `${unit(sum, scoreUnit)} · já bateu`, current: sum, target: need };
+      return { state: 'behind', text: `${sum} de ${unit(need, scoreUnit)} · ${left(need - sum)}`, current: sum, target: need };
     }
     const max = maxUnder(pick.line);
-    if (sum > max) return { state: 'lost', text: `Passou da linha: ${unit(sum, scoreUnit)} (máximo ${max})`, current: sum, target: max };
+    if (sum > max) return { state: 'lost', text: `${unit(sum, scoreUnit)} · passou do limite de ${max}`, current: sum, target: max };
     return { state: 'ahead', text: `${unit(sum, scoreUnit)} · ${max === sum ? 'não pode sair mais nenhum' : `pode sair mais ${max - sum}`}`, current: sum, target: max };
   }
   if (pick.kind === 'btts') {
     const both = home > 0 && away > 0;
-    if (pick.yes) return both ? { state: 'won', text: 'Os dois times já marcaram' } : { state: 'behind', text: home === 0 && away === 0 ? 'Faltam os dois times marcarem' : 'Falta um time marcar' };
-    return both ? { state: 'lost', text: 'Os dois times marcaram' } : { state: 'ahead', text: home === 0 && away === 0 ? 'Ninguém marcou ainda' : 'Só um time marcou' };
+    if (pick.yes) return both ? { state: 'won', text: 'os dois times já marcaram' } : { state: 'behind', text: home === 0 && away === 0 ? 'faltam os dois times marcarem' : 'falta um time marcar' };
+    return both ? { state: 'lost', text: 'os dois times marcaram' } : { state: 'ahead', text: home === 0 && away === 0 ? 'ninguém marcou ainda' : 'só um time marcou' };
   }
-  if (pick.side === 'draw') return home === away ? { state: 'ahead', text: 'Empatado' } : { state: 'behind', text: `Não está empatado (${home} x ${away})` };
+  if (pick.side === 'draw') return home === away ? { state: 'ahead', text: 'empatado' } : { state: 'behind', text: 'não está empatado' };
   const lead = pick.side === 'home' ? home - away : away - home;
-  if (lead > 0) return { state: 'ahead', text: `Vencendo por ${lead}` };
-  if (lead < 0) return { state: 'behind', text: `Perdendo por ${-lead}` };
-  return { state: 'even', text: 'Empatado' };
+  if (lead > 0) return { state: 'ahead', text: `vencendo por ${lead}` };
+  if (lead < 0) return { state: 'behind', text: `perdendo por ${-lead}` };
+  return { state: 'even', text: 'empatado' };
 }
 
 /** "4th quarter" -> "4º quarto"; futebol com o minuto. */

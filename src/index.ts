@@ -753,7 +753,6 @@ const server = startServer({
     'bot-account-update': (body, _p, v) => bot?.updateAccount(v.userId, body) ?? botOff,
     'bot-account-test': (body, _p, v) => bot?.testAccount(v.userId, body) ?? botOff,
     'bot-accounts-refresh': (_body, _p, v) => bot?.refreshAccounts(v.userId) ?? botOff,
-    'bot-export': (_body, _p, v) => bot?.exportBets(v.userId) ?? botOff,
     'bot-results': (body, _p, v) => bot?.results(v.userId, (body ?? {}) as Record<string, unknown>) ?? botOff,
     'bot-account-remove': (body, _p, v) => bot?.removeAccount(v.userId, body) ?? botOff,
     'bot-deposit': (body, _p, v) => bot?.deposit(v.userId, body) ?? botOff,

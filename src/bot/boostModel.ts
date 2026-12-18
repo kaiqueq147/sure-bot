@@ -431,6 +431,31 @@ const ESPORT_RE: Record<string, RegExp> = {
   valorant: /valorant|vct/i,
 };
 
+const fmtLine = (n: number) => String(n).replace('.', ',');
+
+/**
+ * A aposta em palavras simples para o painel: "Jamal Murray mais de 19,5 pontos", "Mais de 3,5
+ * gols", "Philadelphia 76ers vence". Mercado que não dá para ler vira "Mercado: seleção", sem o
+ * nome da promoção ("· Golden Boost") nem o "(incluindo Prorrogação)".
+ */
+export function betLabel(b: { market: string; selection: string }, sportName: string | null, pick: Pick | null): string {
+  const player = parsePlayerPick(b.market, b.selection, sportName);
+  if (player) {
+    if (player.over && player.line === 0.5 && player.stat === 'g') return `${player.player} marca`;
+    if (player.over && player.line === 0.5 && player.stat === 'ga') return `${player.player} marca ou dá assistência`;
+    return `${player.player} ${player.over ? 'mais' : 'menos'} de ${fmtLine(player.line)} ${STAT_LABEL[player.stat]}`;
+  }
+  if (pick?.kind === 'winner') return pick.side === 'draw' ? 'Empate' : `${b.selection} vence`;
+  if (pick?.kind === 'btts') return `Ambos marcam: ${pick.yes ? 'sim' : 'não'}`;
+  if (pick?.kind === 'total') {
+    const sport = sofaSport(sportName);
+    const unit = sport === 'basketball' ? ' pontos' : sport === 'football' || sport === 'ice-hockey' || sport === 'handball' ? ' gols' : '';
+    return `${pick.over ? 'Mais' : 'Menos'} de ${fmtLine(pick.line)}${unit}`;
+  }
+  const market = (b.market.split(' · ')[0] ?? b.market).replace(/\s*\((?:incluindo|incl\.?)[^)]*\)/gi, '').trim();
+  return market ? `${market}: ${b.selection}` : b.selection;
+}
+
 /** "A vs. B", "A x B", "A - B" -> [A, B] */
 export function splitTeams(eventName: string): [string, string] | null {
   const parts = eventName.split(/\s+(?:vs\.?|x|v|-|–|@)\s+/i).map((s) => s.trim()).filter(Boolean);
@@ -610,7 +635,7 @@ export class BoostAnalyzer {
       const lu = await this.sofa.get<SofaLineups>(`event/${ev.id}/lineups`, 60_000).catch(() => null);
       const hit = lu ? lineupValue(lu, ev, player) : undefined;
       if (!hit) return null;
-      return { ...playerProgress(hit.name, hit.value, player), clock, score, at: now };
+      return { ...playerProgress(hit.value, player), clock, score, at: now };
     }
     const sc = /^(\d+):(\d+)$/.exec(score ?? '');
     if (!pick || !sc) return null;
