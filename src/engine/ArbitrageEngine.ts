@@ -7,6 +7,7 @@ import { isHandicapType, isOrderIndependent, isThreeWayType, marketLabel, sameMa
 import { matchQuotes, type MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { acceptPct, arbMargin, effectiveOdds, episodeStart, frozenFor, profitPct, stakeMoved } from './math.js';
+import { indexOpp, unindexOpp, type OppIndex } from './oppIndex.js';
 
 export interface EngineOptions {
   minProfitPct: number;
@@ -129,6 +130,8 @@ export class ArbitrageEngine extends EventEmitter {
   /** Pares que saíram no último repareamento: as oportunidades deles fecham na próxima avaliação */
   private readonly unpaired = new Set<string>();
   private readonly opps = new Map<string, Opportunity>();
+  /** Ids das oportunidades de cada par (ver `OppIndex`) */
+  private readonly oppsByPair: OppIndex = new Map();
   /** Oportunidades que acabaram de sumir: se voltarem logo, mantêm firstSeen (e a confirmação). */
   private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
   private evalScheduled = false;
@@ -404,12 +407,15 @@ export class ArbitrageEngine extends EventEmitter {
       this.combo(p, l, r, 'B', p.swapped ? 'B' : 'A', lB, p.swapped ? rB : rA, now, alive);
     }
 
-    for (const [id, opp] of this.opps) {
-      if (alive.has(id) || (scope && !scope.has(opp.pairId))) continue;
-      this.opps.delete(id);
-      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
-      const reason = this.closeReason(opp, now);
-      this.emit('closed', id, reason);
+    // Fecha o que não voltou na conta: na avaliação incremental, só as oportunidades dos pares
+    // avaliados (pelo índice); na varredura e na passada completa, todas.
+    if (scope) {
+      for (const pairId of scope) {
+        const ids = this.oppsByPair.get(pairId);
+        if (ids) for (const id of ids) if (!alive.has(id)) this.close(id, now);
+      }
+    } else {
+      for (const id of this.opps.keys()) if (!alive.has(id)) this.close(id, now);
     }
     // Limpeza das recém-fechadas: 1x por segundo basta (percorrer a cada tick custava caro).
     if (!scope) for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
@@ -423,6 +429,14 @@ export class ArbitrageEngine extends EventEmitter {
     const id = `${p.id}#${sideL}`;
     alive.add(id);
     this.upsert(id, p, l, [this.leg(l, sideL), this.leg(r, sideR)], margin, pct, now);
+  }
+
+  private close(id: string, now: number): void {
+    const opp = this.opps.get(id)!;
+    this.opps.delete(id);
+    unindexOpp(this.oppsByPair, opp.pairId, id);
+    this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
+    this.emit('closed', id, this.closeReason(opp, now));
   }
 
   private closeReason(opp: Opportunity, now: number): ClosedReason {
@@ -491,7 +505,9 @@ export class ArbitrageEngine extends EventEmitter {
         (lg, i) => lg.odds !== legs[i].odds || stakeMoved(lg.maxStake, legs[i].maxStake) || !lg.frozenMs !== !legs[i].frozenMs,
       );
 
+    if (prev && prev.pairId !== pair.id) unindexOpp(this.oppsByPair, prev.pairId, id);
     this.opps.set(id, opp);
+    indexOpp(this.oppsByPair, pair.id, id);
     if (changed) this.emit('opportunity', opp);
   }
 }

@@ -9,7 +9,9 @@ RUN npm run build
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
-ENV NODE_OPTIONS=--enable-source-maps
+# Geração jovem de 64 MB (padrão 16): o app aloca ~200 MB/s (odds, books, pareamento) e, com 16 MB,
+# eram 12 coletas por segundo (37 no aquecimento), 8–17% do tempo do event loop parado em GC.
+ENV NODE_OPTIONS="--enable-source-maps --max-semi-space-size=64"
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist

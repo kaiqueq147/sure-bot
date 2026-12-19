@@ -7,6 +7,7 @@ import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { isThreeWay } from './ArbitrageEngine.js';
 import { acceptPct, effectiveOdds, episodeStart, frozenFor, profitPct, stakeMoved } from './math.js';
+import { indexOpp, unindexOpp, type OppIndex } from './oppIndex.js';
 import { backOdds, coverLabel, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
 import { buildGroups } from './ValueScanner.js';
 
@@ -47,6 +48,8 @@ function sameGroup(a: ThreeWayGroup, b: ThreeWayGroup): boolean {
 
 export class ThreeWayEngine extends EventEmitter {
   private readonly opps = new Map<string, Opportunity>();
+  /** Ids das oportunidades de cada grupo (ver `OppIndex`) */
+  private readonly oppsByPair: OppIndex = new Map();
   private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
   /** Chave do quote -> grupos que a usam: uma odd nova reavalia só esses grupos. */
   private byKey = new Map<string, ThreeWayGroup[]>();
@@ -223,11 +226,15 @@ export class ThreeWayEngine extends EventEmitter {
     this.dirty.clear();
     for (const g of todo) this.evaluateGroup(g, now, alive);
 
-    for (const [id, opp] of this.opps) {
-      if (alive.has(id) || (scope && !scope.has(opp.pairId))) continue;
-      this.opps.delete(id);
-      this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
-      this.emit('closed', id, this.closeReason(opp, now));
+    // Fecha o que não voltou na conta: na avaliação incremental, só as oportunidades dos grupos
+    // avaliados (pelo índice); na varredura e na passada completa, todas.
+    if (scope) {
+      for (const groupId of scope) {
+        const ids = this.oppsByPair.get(groupId);
+        if (ids) for (const id of ids) if (!alive.has(id)) this.close(id, now);
+      }
+    } else {
+      for (const id of this.opps.keys()) if (!alive.has(id)) this.close(id, now);
     }
     // Limpeza das recém-fechadas: 1x por segundo basta (percorrer a cada tick custava caro).
     if (!scope) for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
@@ -481,7 +488,17 @@ export class ThreeWayEngine extends EventEmitter {
           !lg.frozenMs !== !legs[i].frozenMs,
       );
 
+    if (prev && prev.pairId !== pairId) unindexOpp(this.oppsByPair, prev.pairId, id);
     this.opps.set(id, opp);
+    indexOpp(this.oppsByPair, pairId, id);
     if (changed) this.emit('opportunity', opp);
+  }
+
+  private close(id: string, now: number): void {
+    const opp = this.opps.get(id)!;
+    this.opps.delete(id);
+    unindexOpp(this.oppsByPair, opp.pairId, id);
+    this.recentlyClosed.set(id, { firstSeen: opp.firstSeen, profitPct: opp.profitPct, at: now });
+    this.emit('closed', id, this.closeReason(opp, now));
   }
 }
