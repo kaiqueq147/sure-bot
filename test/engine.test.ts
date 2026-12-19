@@ -171,6 +171,47 @@ test('motor detecta arbitragem com times invertidos e nomes diferentes', async (
   engine.stop();
 });
 
+test('repareamento em fatias pareia todos os jogos, e mudança no meio pede outro no fim', async (t) => {
+  const store = new OddsStore();
+  const engine = new ArbitrageEngine(store, {
+    minProfitPct: 0, maxProfitPct: 15, confirmMs: 0, matchThreshold: 0.78, maxStartDiffMs: 6 * 3600_000,
+    commissionPct: {},
+  });
+  const words = ['Lions', 'Tigers', 'Eagles', 'Sharks', 'Wolves', 'Bears', 'Hawks', 'Kings', 'Rangers', 'Giants'];
+  const team = (i: number, side: number) => `${words[i % 10]} ${words[(i * 7 + side) % 10]} ${Math.floor(i / 10)}`;
+  const add = (i: number) => {
+    const startTime = Date.now() + 3_600_000 + (i % 30) * 3_600_000;
+    store.upsert(quote({ key: `polymarket:${i}`, book: 'polymarket', teamA: team(i, 1), teamB: team(i, 2), startTime }));
+    store.upsert(quote({ key: `thunderpick:${i}`, book: 'thunderpick', teamA: team(i, 1), teamB: team(i, 2), startTime }));
+  };
+  for (let i = 0; i < 300; i++) add(i);
+  // Relógio da fatia andando 100 ms por leitura: cada volta da fila anda um passo do repareamento.
+  let clock = 0;
+  t.mock.method(performance, 'now', () => (clock += 100));
+  let steps = 0;
+  const inner = engine as unknown as { rematchStep(): void; matchedPairs(): readonly { leftKey: string }[] };
+  const step = inner.rematchStep.bind(engine);
+  inner.rematchStep = () => {
+    steps++;
+    // Jogo novo no meio do primeiro repareamento: as versões lidas no começo ficam para trás.
+    if (steps === 3) add(300);
+    step();
+  };
+  try {
+    await flush();
+    assert.ok(steps >= 10, `${steps} fatias`);
+    const first = new Set(engine.matchedPairs().map((p) => p.leftKey));
+    assert.ok(first.size >= 300 && first.has('polymarket:0'));
+    // O segundo repareamento (agendado no fim do primeiro) pega o jogo novo.
+    await flush();
+    await flush();
+    assert.ok(engine.matchedPairs().some((p) => p.leftKey === 'polymarket:300'));
+    assert.equal(engine.pairCount, 301);
+  } finally {
+    engine.stop();
+  }
+});
+
 test('odds de casa indisponível ou vencidas não geram oportunidade', async () => {
   const store = new OddsStore();
   store.setTtl('thunderpick', 1_000);

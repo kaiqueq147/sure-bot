@@ -188,6 +188,22 @@ export function matchQuotes(left: readonly Quote[], right: readonly Quote[], opt
 
 /** `matchQuotes` contra uma casa já indexada (`indexRight`). */
 export function matchIndexed(left: readonly Quote[], index: RightIndex, opts: MatchOptions): MatchPair[] {
+  const steps = matchSteps(left, index, opts);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Eventos da esquerda entre um `yield` e outro de `matchSteps`. */
+const MATCH_STEP = 32;
+
+/**
+ * `matchIndexed` em etapas: devolve a vez (`yield`) a cada `MATCH_STEP` eventos da esquerda, para
+ * quem pareia em fatias pela fila (motor com milhares de jogos dos dois lados levava 50–90 ms de uma
+ * vez). Cada evento da esquerda é visto inteiro entre um `yield` e outro (o carimbo `seen` é por evento).
+ */
+export function* matchSteps(left: readonly Quote[], index: RightIndex, opts: MatchOptions): Generator<void, MatchPair[], void> {
   const candidates: Array<MatchPair & { rank: number }> = [];
   const maxDiff = opts.maxStartDiffMs;
   const minTeam = opts.minTeamScore ?? 0.7;
@@ -264,6 +280,7 @@ export function matchIndexed(left: readonly Quote[], index: RightIndex, opts: Ma
     }
   };
 
+  let n = 0;
   for (const q of left) {
     l = q;
     lMeta = metaOf(q);
@@ -275,6 +292,7 @@ export function matchIndexed(left: readonly Quote[], index: RightIndex, opts: Ma
       else near(byGame.get(q.game));
       near(others);
     }
+    if (++n % MATCH_STEP === 0) yield;
   }
 
   candidates.sort((a, b) => b.rank - a.rank);

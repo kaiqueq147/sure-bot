@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchQuotes, pairKey, setPairBlocklist } from '../src/matching/matcher.js';
+import { indexRight, matchQuotes, matchSteps, pairKey, setPairBlocklist } from '../src/matching/matcher.js';
 import { canonicalTeam, detectGame, levenshtein, teamSimilarity } from '../src/matching/normalize.js';
 import type { Quote } from '../src/types.js';
 
@@ -152,4 +152,30 @@ test('matcher percebe evento que mudou com a mesma chave (liga de base, nome nov
   // Mesma chave com outros times: pareia com o evento certo.
   const pairs = matchQuotes([q('duel:1', 'Liverpool', 'Everton')], [q('stake:1', 'Arsenal FC', 'Chelsea FC'), q('stake:2', 'Liverpool FC', 'Everton FC')], opts);
   assert.deepEqual(pairs.map((p) => p.rightKey), ['stake:2']);
+});
+
+
+test('matchSteps devolve a vez no meio e pareia igual ao matchQuotes', () => {
+  // 400 jogos com nomes parecidos dos dois lados, horários espalhados e alguns sem par.
+  const words = ['Lions', 'Tigers', 'Eagles', 'Sharks', 'Wolves', 'Bears', 'Hawks', 'Kings', 'Rangers', 'Giants'];
+  const name = (i: number, side: number) => `${words[i % 10]} ${words[(i * 7 + side) % 10]} ${Math.floor(i / 10)}`;
+  const left: Quote[] = [];
+  const right: Quote[] = [];
+  for (let i = 0; i < 400; i++) {
+    const start = 1_800_000_000_000 + (i % 40) * 3_600_000;
+    left.push(q(`polymarket:${i}`, name(i, 1), name(i, 2), { startTime: start }));
+    if (i % 9 !== 0) right.push(q(`thunderpick:${i}`, i % 2 ? name(i, 2) : name(i, 1), i % 2 ? name(i, 1) : name(i, 2), { startTime: start + 600_000 }));
+  }
+  const opts = { threshold: 0.78, maxStartDiffMs: 6 * 3600_000 };
+  const whole = matchQuotes(left, right, opts);
+  const steps = matchSteps(left, indexRight(right), opts);
+  let yields = 0;
+  let r = steps.next();
+  while (!r.done) {
+    yields++;
+    r = steps.next();
+  }
+  assert.ok(yields >= 10, `${yields} pausas`);
+  assert.ok(whole.length >= 300, `${whole.length} pares`);
+  assert.deepEqual(r.value, whole);
 });

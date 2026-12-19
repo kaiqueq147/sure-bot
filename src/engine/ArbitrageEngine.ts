@@ -2,9 +2,9 @@ import { bookName } from '../core/books.js';
 import { EventEmitter } from 'node:events';
 import { marketSig, type EventMarkets, type OddsStore } from '../core/OddsStore.js';
 import { createLogger } from '../core/logger.js';
-import { queueWork } from '../core/workQueue.js';
+import { queueWork, SLICE_MS } from '../core/workQueue.js';
 import { isHandicapType, isOrderIndependent, isThreeWayType, marketLabel, sameMarket } from '../core/markets.js';
-import { matchQuotes, type MatchPair } from '../matching/matcher.js';
+import { indexRight, matchSteps, type MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
 import { acceptPct, arbMargin, effectiveOdds, episodeStart, frozenFor, profitPct, stakeMoved } from './math.js';
 import { indexOpp, unindexOpp, type OppIndex } from './oppIndex.js';
@@ -87,10 +87,21 @@ function bySig(e: EventMarkets): Map<string, Quote> {
  * quotes das casas ou o índice por evento da loja (`OddsStore.derivedIndex`), que os motores dividem.
  */
 export function derivedPairs(winners: readonly MatchPair[], left: readonly Quote[] | DerivedIndex, right: readonly Quote[] | DerivedIndex): MatchPair[] {
+  const steps = derivedSteps(winners, left, right);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** `derivedPairs` em etapas (`yield` a cada 64 jogos pareados), para o repareamento em fatias. */
+function* derivedSteps(winners: readonly MatchPair[], left: readonly Quote[] | DerivedIndex, right: readonly Quote[] | DerivedIndex): Generator<void, MatchPair[], void> {
   const leftBy = indexOf(left);
   const rightBy = indexOf(right);
   const out: MatchPair[] = [];
+  let n = 0;
   for (const p of winners) {
+    if (++n % 64 === 0) yield;
     const ls = leftBy.get(p.leftKey);
     const rs = ls && rightBy.get(p.rightKey);
     if (!ls || !rs) continue;
@@ -261,14 +272,42 @@ export class ArbitrageEngine extends EventEmitter {
       this.rematchTimer = undefined;
       // Pela fila: uma dúzia de motores repareando no mesmo instante travava o event loop por ~0,5 s.
       this.rematchQueued = true;
-      queueWork(() => {
-        this.rematchQueued = false;
-        if (!this.stopped) this.rematch();
-      }, this.work.rematch);
+      queueWork(() => this.rematchStep(), this.work.rematch);
     }, wait);
   }
 
-  private rematch(): void {
+  /** Repareamento em andamento (ver `rematchStep`). */
+  private rematching?: Generator<void, void, void>;
+
+  /**
+   * Repareamento em fatias de ~`SLICE_MS` pela fila: casas com milhares de jogos dos dois lados
+   * (duel×bingoemcasa) levavam 50–90 ms de uma vez. Os pares novos só entram no fim. O que mudar
+   * na loja no meio fica para o próximo, agendado aqui no fim (as versões foram lidas no começo).
+   */
+  private rematchStep(): void {
+    if (this.stopped) {
+      this.rematching = undefined;
+      this.rematchQueued = false;
+      return;
+    }
+    const steps = (this.rematching ??= this.rematchSteps());
+    const until = performance.now() + SLICE_MS;
+    for (;;) {
+      if (steps.next().done) break;
+      if (performance.now() >= until) return void queueWork(() => this.rematchStep(), this.work.rematch);
+    }
+    this.rematching = undefined;
+    this.rematchQueued = false;
+    const s = this.store;
+    const moved =
+      s.anchorVersion(this.left) !== this.seen.lv ||
+      s.anchorVersion(this.right) !== this.seen.rv ||
+      s.keysVersion(this.left) !== this.seen.lk ||
+      s.keysVersion(this.right) !== this.seen.rk;
+    if (this.forceMatch || moved) this.scheduleRematch();
+  }
+
+  private *rematchSteps(): Generator<void, void, void> {
     this.lastRematchAt = Date.now();
     const before = this.pairs.length;
     const s = this.store;
@@ -278,15 +317,16 @@ export class ArbitrageEngine extends EventEmitter {
     const matchAgain = this.forceMatch || now.lv !== this.seen.lv || now.rv !== this.seen.rv;
     if (!matchAgain && now.lk === this.seen.lk && now.rk === this.seen.rk) return;
     if (matchAgain) {
-      this.winners = matchQuotes(s.anchors(this.left), s.anchors(this.right), {
+      // Antes de parear: lista de bloqueio que mudar no meio pede outro repareamento depois.
+      this.forceMatch = false;
+      this.winners = yield* matchSteps(s.anchors(this.left), indexRight(s.anchors(this.right)), {
         threshold: this.opts.matchThreshold,
         maxStartDiffMs: this.opts.maxStartDiffMs,
       });
-      this.forceMatch = false;
     }
     this.seen = now;
     const winners = this.winners;
-    const next = [...winners, ...derivedPairs(winners, s.derivedIndex(this.left), s.derivedIndex(this.right))];
+    const next = [...winners, ...(yield* derivedSteps(winners, s.derivedIndex(this.left), s.derivedIndex(this.right)))];
     // Pareamento igual ao anterior: mantém o mesmo array, e quem montou grupos a partir dele
     // (ValueScanner, ThreeWayEngine) não precisa refazer nada.
     if (samePairs(this.pairs, next)) return;
