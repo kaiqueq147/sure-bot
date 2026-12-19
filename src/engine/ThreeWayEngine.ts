@@ -88,14 +88,11 @@ export class ThreeWayEngine extends EventEmitter {
   start(): void {
     this.stopped = false;
     // Varredura: confirmação, odd vencida e congelada dependem do relógio, não de odd nova.
-    // Pela fila de trabalho, como a dos motores de 2 vias (ver `queueWork`).
+    // Pela fila de trabalho, como a dos motores de 2 vias (ver `queueWork`), e em fatias.
     this.sweepTimer = setInterval(() => {
       if (this.sweepQueued) return;
       this.sweepQueued = true;
-      queueWork(() => {
-        this.sweepQueued = false;
-        if (!this.stopped) this.run(Date.now(), true);
-      }, 'varredura 3 vias');
+      queueWork(() => this.sweepStep(), 'varredura 3 vias');
     }, 1_000);
   }
 
@@ -103,6 +100,63 @@ export class ThreeWayEngine extends EventEmitter {
     this.stopped = true;
     clearInterval(this.sweepTimer);
     this.building = undefined;
+    this.sweepGroups = undefined;
+    this.sweepQueued = false;
+  }
+
+  /** Varredura em andamento: grupos com oportunidade aberta e a posição (ver `sweepStep`). */
+  private sweepGroups?: { list: ThreeWayGroup[]; i: number };
+  private readonly sweepAlive = new Set<string>();
+
+  /**
+   * A varredura de uma vez reavaliava os ~mil grupos com oportunidade aberta (milhares com a perda
+   * ligada em algum painel): ~30 ms todo segundo, às vezes 60+. Aqui ela anda em fatias pela fila.
+   * Cada grupo é avaliado e fecha as oportunidades dele que não voltaram na mesma volta, então uma
+   * avaliação por odd nova entre uma fatia e outra não tem o que desfazer.
+   */
+  private sweepStep(): void {
+    if (this.stopped) {
+      this.sweepQueued = false;
+      return;
+    }
+    let now = Date.now();
+    if (!this.sweepGroups) {
+      if (this.fullPending) {
+        // A passada completa já reavalia tudo e fecha o que sobrou.
+        this.sweepQueued = false;
+        return void this.run(now);
+      }
+      // Odd nova e grupo novo/mudado/sumido seguem o caminho de sempre (com o escopo deles).
+      this.run(now);
+      const list = new Set<ThreeWayGroup>();
+      for (const [id, opp] of this.opps) {
+        const g = this.groupById.get(opp.pairId);
+        if (g) list.add(g);
+        else this.close(id, now); // grupo que não existe mais
+      }
+      for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
+      this.sweepGroups = { list: [...list], i: 0 };
+      return void queueWork(() => this.sweepStep(), 'varredura 3 vias');
+    }
+    const pass = this.sweepGroups;
+    const until = performance.now() + SLICE_MS;
+    while (pass.i < pass.list.length) {
+      const g = pass.list[pass.i++];
+      // Grupo trocado ou removido no meio: a troca (`regrouped`) já cuidou das oportunidades dele.
+      if (this.groupById.get(g.id) !== g) continue;
+      const alive = this.sweepAlive;
+      alive.clear();
+      this.evaluateGroup(g, now, alive);
+      const ids = this.oppsByPair.get(g.id);
+      if (ids) for (const id of ids) if (!alive.has(id)) this.close(id, now);
+      if ((pass.i & 15) === 0) {
+        if (performance.now() >= until) break;
+        now = Date.now();
+      }
+    }
+    if (pass.i < pass.list.length) return void queueWork(() => this.sweepStep(), 'varredura 3 vias');
+    this.sweepGroups = undefined;
+    this.sweepQueued = false;
   }
 
   list(): Opportunity[] {
@@ -238,15 +292,15 @@ export class ThreeWayEngine extends EventEmitter {
   /** Avalia todos os grupos agora. */
   evaluate(now = Date.now()): void {
     this.fullPending = true;
-    this.run(now, false, true);
+    this.run(now, true);
   }
 
   /**
-   * Avalia os grupos com odd nova; a varredura (`sweep`, 1x por segundo) também passa pelos que
-   * têm oportunidade aberta. A passada completa fica para pareamento novo, casa que voltou e
-   * mudança de limite de perda ou de casa fixa.
+   * Avalia os grupos com odd nova (a varredura, `sweepStep`, passa pelos que têm oportunidade
+   * aberta). A passada completa fica para pareamento novo, casa que voltou e mudança de limite de
+   * perda ou de casa fixa.
    */
-  private run(now = Date.now(), sweep = false, buildNow = false): void {
+  private run(now = Date.now(), buildNow = false): void {
     const all = this.groups(buildNow);
     const alive = new Set<string>();
     let todo: Iterable<ThreeWayGroup>;
@@ -263,16 +317,9 @@ export class ThreeWayEngine extends EventEmitter {
         const g = this.groupById.get(id);
         if (g) set.add(g);
       }
-      if (sweep) {
-        for (const opp of this.opps.values()) {
-          const g = this.groupById.get(opp.pairId);
-          if (g) set.add(g);
-        }
-      } else {
-        scope = new Set([...set].map((g) => g.id));
-        // Grupo que sumiu entra no escopo para fechar as oportunidades dele.
-        for (const id of this.regrouped) scope.add(id);
-      }
+      scope = new Set([...set].map((g) => g.id));
+      // Grupo que sumiu entra no escopo para fechar as oportunidades dele.
+      for (const id of this.regrouped) scope.add(id);
       this.regrouped.clear();
       todo = set;
     }
@@ -280,7 +327,7 @@ export class ThreeWayEngine extends EventEmitter {
     for (const g of todo) this.evaluateGroup(g, now, alive);
 
     // Fecha o que não voltou na conta: na avaliação incremental, só as oportunidades dos grupos
-    // avaliados (pelo índice); na varredura e na passada completa, todas.
+    // avaliados (pelo índice); na passada completa, todas.
     if (scope) {
       for (const groupId of scope) {
         const ids = this.oppsByPair.get(groupId);

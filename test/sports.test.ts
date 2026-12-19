@@ -187,6 +187,65 @@ test('3 vias: lista de pares nova monta os grupos em fatias pela fila; lista igu
   three.stop();
 });
 
+test('3 vias: varredura em fatias confirma pelo relógio e fecha odd vencida ou grupo que sumiu', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2026-11-01T12:00:00Z') });
+  const store = new OddsStore();
+  const q3 = (key: string, book: Quote['book'], a: number, d: number, b: number) =>
+    quote({ key, book, teamA: `Casa ${key.split(':')[1]}`, teamB: 'Fora', oddsA: a, oddsB: b, oddsDraw: d, updatedAt: Date.now() });
+  const pair = (l: string, r: string) => ({ id: `${l}|${r}`, leftKey: l, rightKey: r, swapped: false, score: 1 });
+  // 300 jogos com sure (1/2,9 + 1/3,9 + 1/3,1 < 1): a varredura passa por todos.
+  const N = 300;
+  let pairs: ReturnType<typeof pair>[] = [];
+  for (let n = 0; n < N; n++) {
+    store.upsert(q3(`stake:${n}`, 'stake', 2.9, 3.2, 2.6));
+    store.upsert(q3(`duel:${n}`, 'duel', 2.5, 3.3, 3.1));
+    store.upsert(q3(`cloudbet:${n}`, 'cloudbet', 2.5, 3.9, 2.7));
+    pairs.push(pair(`stake:${n}`, `duel:${n}`), pair(`stake:${n}`, `cloudbet:${n}`));
+  }
+  const three = new ThreeWayEngine(store, () => pairs, { ...engineOpts, confirmMs: 2_000 });
+  const closed: string[] = [];
+  three.on('closed', (id, reason) => closed.push(`${id}:${reason}`));
+  three.evaluate();
+  const threeLeg = () => three.list().filter((o) => o.legs.length === 3);
+  assert.equal(threeLeg().length, N);
+  assert.ok(threeLeg().every((o) => o.status === 'pending'));
+  // Relógio da fatia andando 100 ms por leitura: cada fatia para na primeira olhada (16 grupos).
+  let clock = 0;
+  t.mock.method(performance, 'now', () => (clock += 100));
+  let steps = 0;
+  const inner = three as unknown as { sweepStep(): void };
+  const step = inner.sweepStep.bind(three);
+  inner.sweepStep = () => {
+    steps++;
+    step();
+  };
+  three.start();
+  const second = async () => {
+    t.mock.timers.tick(1_000);
+    for (let i = 0; i < 80; i++) await new Promise((r) => setImmediate(r));
+  };
+  try {
+    // Sem odd nova nenhuma: só o relógio passa e a varredura confirma todas.
+    for (const n of [0, 1, 2]) store.patch(`stake:${n}`, { updatedAt: Date.now() });
+    await second();
+    await second();
+    assert.equal(threeLeg().filter((o) => o.status === 'confirmed').length, N);
+    assert.ok(steps >= 2 * (1 + N / 16), `${steps} fatias em 2 varreduras`);
+
+    // Odd que vence só pelo relógio (ttl de 1,5 s, sem odd nova depois): a varredura fecha a do jogo 0.
+    store.patch('duel:0', { ttlMs: 1_500, updatedAt: Date.now() });
+    // Jogo 1 some da lista de pares: o grupo dele sai e a oportunidade fecha.
+    pairs = pairs.filter((p) => !p.leftKey.endsWith(':1'));
+    await second();
+    await second();
+    assert.ok(closed.some((c) => c.startsWith('3w:cloudbet:0|duel:0|stake:0')), closed.join(' '));
+    assert.ok(closed.some((c) => c.startsWith('3w:cloudbet:1|duel:1|stake:1')), closed.join(' '));
+    assert.equal(threeLeg().length, N - 2);
+  } finally {
+    three.stop();
+  }
+});
+
 test('3 vias: nunca duas pernas na mesma casa; lay da Polymarket como cobertura de 2 pernas', async () => {
   const store = new OddsStore();
   const engines = [new ArbitrageEngine(store, engineOpts, 'stake', 'polymarket')];
