@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pickHalftime1x2, pickSoccer1x2, pickSportLineMarkets, sportOf, type GammaEvent } from '../src/sources/polymarket.js';
+import { bestAsks, pickHalftime1x2, pickSoccer1x2, pickSportLineMarkets, sportOf, type GammaEvent } from '../src/sources/polymarket.js';
 
 const yesNo = (id: string, extra: Record<string, unknown>) => ({
   id,
@@ -86,4 +86,24 @@ test('futebol: resultado no intervalo (evento irmão) vira result3 do 1º tempo'
   assert.deepEqual(e.spec, { type: 'result3', period: 'h1' });
   assert.deepEqual([e.tokenA, e.tokenDraw, e.tokenB], ['hh-yes', 'hd-yes', 'ha-yes']);
   assert.equal(pickHalftime1x2([{ ...ht, markets: ht.markets!.slice(0, 2) }], 'Villarreal CF', 'RCD Espanyol de Barcelona'), null, 'precisa dos três');
+});
+
+test('bestAsks: os mais baratos em ordem, igual a ordenar o livro inteiro e cortar', () => {
+  const old = (asks: Map<string, number>, k: number) =>
+    [...asks]
+      .map(([p, size]) => [Number(p), size] as [number, number])
+      .filter(([p, size]) => size > 0 && p > 0 && p < 1)
+      .sort((x, y) => x[0] - y[0])
+      .slice(0, k);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0; t < 400; t++) {
+    const asks = new Map<string, number>();
+    const n = Math.floor(rnd() * 60);
+    for (let i = 0; i < n; i++) {
+      const p = rnd() < 0.05 ? (rnd() < 0.5 ? '0' : '1.2') : (Math.round(rnd() * 100) / 100).toFixed(rnd() < 0.1 ? 3 : 2);
+      asks.set(p, rnd() < 0.1 ? 0 : Math.round(rnd() * 5000) / 10);
+    }
+    for (const k of [0, 1, 5, 15, 15.7, 200, Number.NaN]) assert.deepEqual(bestAsks(asks, k), old(asks, k), `livro ${t}, k=${k}`);
+  }
 });

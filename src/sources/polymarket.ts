@@ -73,6 +73,27 @@ interface Book {
   asks: Map<string, number>;
 }
 
+/**
+ * Os `k` asks mais baratos (preço entre 0 e 1, tamanho > 0), do menor preço para o maior; empate
+ * fica na ordem do livro. Mesmo resultado de ordenar o livro inteiro e cortar, sem copiá-lo: a
+ * conta roda a cada mensagem do WebSocket, para cada lado de cada mercado tocado.
+ */
+export function bestAsks(asks: ReadonlyMap<string, number>, depthLevels: number): DepthLevel[] {
+  const k = Math.trunc(depthLevels);
+  const out: DepthLevel[] = [];
+  if (!(k > 0)) return out;
+  for (const [price, size] of asks) {
+    const p = Number(price);
+    if (!(size > 0 && p > 0 && p < 1)) continue;
+    if (out.length === k && p >= out[k - 1][0]) continue;
+    let i = out.length;
+    while (i > 0 && out[i - 1][0] > p) i--;
+    out.splice(i, 0, [p, size]);
+    if (out.length > k) out.pop();
+  }
+  return out;
+}
+
 interface SideBook {
   odds: number;
   depth: DepthLevel[];
@@ -631,6 +652,7 @@ export class PolymarketSource implements Source {
   private onClose(): void {
     this.state = 'disconnected';
     this.books.clear();
+    this.pendingMarkets.clear();
     // Sem conexão não há garantia de que o book local reflete o real: suspende a casa inteira.
     this.store.setAvailable('polymarket', false);
   }
@@ -678,13 +700,25 @@ export class PolymarketSource implements Source {
       }
     }
 
-    const markets = new Set<string>();
     for (const token of touched) {
       const idx = this.tokenIndex.get(token);
-      if (idx) markets.add(idx.marketId);
+      if (idx) this.pendingMarkets.add(idx.marketId);
     }
-    for (const marketId of markets) this.refreshQuote(marketId);
+    // As mensagens lidas na mesma volta do event loop viram um quote por mercado (não um por mensagem).
+    if (this.pendingMarkets.size && !this.refreshScheduled) {
+      this.refreshScheduled = true;
+      setImmediate(() => {
+        this.refreshScheduled = false;
+        const markets = [...this.pendingMarkets];
+        this.pendingMarkets.clear();
+        for (const marketId of markets) this.refreshQuote(marketId);
+      });
+    }
   }
+
+  /** Mercados com livro novo esperando virar quote (ver `onMessage`). */
+  private readonly pendingMarkets = new Set<string>();
+  private refreshScheduled = false;
 
   /**
    * Para apostar numa seleção compramos shares nos asks, do menor preço para o maior.
@@ -694,11 +728,7 @@ export class PolymarketSource implements Source {
   private side(token: string): SideBook | null {
     const book = this.books.get(token);
     if (!book) return null;
-    const levels: DepthLevel[] = [...book.asks]
-      .map(([p, size]) => [Number(p), size] as DepthLevel)
-      .filter(([p, size]) => size > 0 && p > 0 && p < 1)
-      .sort((x, y) => x[0] - y[0])
-      .slice(0, this.opts.depthLevels);
+    const levels = bestAsks(book.asks, this.opts.depthLevels);
     const fill = depthOdds(levels, this.opts.minFillUsd);
     if (!fill || fill.filled < this.opts.minFillUsd - 1e-9) return null;
     return { odds: fill.odds, depth: levels, liquidity: levels.reduce((s, [p, size]) => s + p * size, 0) };

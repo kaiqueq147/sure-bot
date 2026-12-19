@@ -38,6 +38,12 @@ type ThreeWayGroup = { id: string; score: number; members: Array<{ key: string; 
  *
  * Mesma API de eventos do ArbitrageEngine: `opportunity` (Opportunity) e `closed` (id, reason).
  */
+/** Mesmos membros, na mesma ordem e orientação, e o mesmo score: a conta daria o mesmo. */
+function sameGroup(a: ThreeWayGroup, b: ThreeWayGroup): boolean {
+  if (a.score !== b.score || a.members.length !== b.members.length) return false;
+  return a.members.every((m, i) => m.key === b.members[i].key && m.flip === b.members[i].flip);
+}
+
 export class ThreeWayEngine extends EventEmitter {
   private readonly opps = new Map<string, Opportunity>();
   private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
@@ -48,6 +54,8 @@ export class ThreeWayEngine extends EventEmitter {
   private readonly dirty = new Set<string>();
   /** A próxima avaliação passa por todos os grupos */
   private fullPending = true;
+  /** Grupos novos, mudados ou que sumiram desde a última avaliação (ver `groups`) */
+  private readonly regrouped = new Set<string>();
   /** Casas fixadas em algum painel (variantes de casa fixa só para elas) */
   private pinBooks = new Set<BookId>();
   private evalScheduled = false;
@@ -121,6 +129,7 @@ export class ThreeWayEngine extends EventEmitter {
     const pairs = this.pairs();
     if (this.groupsFor?.pairs !== pairs) {
       const groups = this.buildThreeWayGroups(pairs);
+      const before = this.groupById;
       this.groupsFor = { pairs, groups };
       this.byKey = new Map();
       this.groupById = new Map();
@@ -131,8 +140,12 @@ export class ThreeWayEngine extends EventEmitter {
           if (list) list.push(g);
           else this.byKey.set(m.key, [g]);
         }
+        // A lista de pares muda a cada poucos segundos (mercados de todas as casas), mas quase todos
+        // os grupos continuam iguais e em dia: só o novo ou mudado faz conta; o que sumiu fecha.
+        const old = before.get(g.id);
+        if (!old || !sameGroup(old, g)) this.regrouped.add(g.id);
       }
-      this.fullPending = true;
+      for (const id of before.keys()) if (!this.groupById.has(id)) this.regrouped.add(id);
     }
     return this.groupsFor.groups;
   }
@@ -172,10 +185,15 @@ export class ThreeWayEngine extends EventEmitter {
     let scope: Set<string> | null = null;
     if (this.fullPending) {
       this.fullPending = false;
+      this.regrouped.clear();
       todo = all;
     } else {
       const set = new Set<ThreeWayGroup>();
       for (const k of this.dirty) for (const g of this.byKey.get(k) ?? []) set.add(g);
+      for (const id of this.regrouped) {
+        const g = this.groupById.get(id);
+        if (g) set.add(g);
+      }
       if (sweep) {
         for (const opp of this.opps.values()) {
           const g = this.groupById.get(opp.pairId);
@@ -183,7 +201,10 @@ export class ThreeWayEngine extends EventEmitter {
         }
       } else {
         scope = new Set([...set].map((g) => g.id));
+        // Grupo que sumiu entra no escopo para fechar as oportunidades dele.
+        for (const id of this.regrouped) scope.add(id);
       }
+      this.regrouped.clear();
       todo = set;
     }
     this.dirty.clear();

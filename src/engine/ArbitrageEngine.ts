@@ -121,8 +121,12 @@ export class ArbitrageEngine extends EventEmitter {
   private pairById = new Map<string, MatchPair>();
   /** Quotes que mudaram desde a última avaliação */
   private readonly dirty = new Set<string>();
-  /** A próxima avaliação passa por todos os pares (pareamento novo, casa voltou, limite de perda mudou). */
+  /** A próxima avaliação passa por todos os pares (casa voltou, limite de perda mudou). */
   private fullPending = true;
+  /** Pares novos ou mudados no último repareamento: entram na próxima avaliação */
+  private readonly repaired = new Set<string>();
+  /** Pares que saíram no último repareamento: as oportunidades deles fecham na próxima avaliação */
+  private readonly unpaired = new Set<string>();
   private readonly opps = new Map<string, Opportunity>();
   /** Oportunidades que acabaram de sumir: se voltarem logo, mantêm firstSeen (e a confirmação). */
   private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
@@ -253,6 +257,7 @@ export class ArbitrageEngine extends EventEmitter {
     // Pareamento igual ao anterior: mantém o mesmo array, e quem montou grupos a partir dele
     // (ValueScanner, ThreeWayEngine) não precisa refazer nada.
     if (samePairs(this.pairs, next)) return;
+    const old = this.pairById;
     this.pairs = next;
     this.byKey = new Map();
     this.pairById = new Map();
@@ -263,13 +268,16 @@ export class ArbitrageEngine extends EventEmitter {
         if (list) list.push(p);
         else this.byKey.set(k, [p]);
       }
+      // Par igual ao de antes já está em dia (odd nova e varredura cuidam dele): só o novo ou mudado faz conta.
+      const o = old.get(p.id);
+      if (!o || o.swapped !== p.swapped || o.score !== p.score) this.repaired.add(p.id);
     }
-    this.fullPending = true;
+    for (const id of old.keys()) if (!this.pairById.has(id)) this.unpaired.add(id);
     if (this.pairs.length !== before) {
       log.info(`${winners.length} eventos pareados entre ${this.left} e ${this.right} (${this.pairs.length - winners.length} mercados de handicap/total/mapa)`);
     }
     this.emit('pairs', this.pairs.length);
-    this.evaluate();
+    this.run();
   }
 
   /** Agrupa rajadas de ticks do WebSocket em uma única avaliação por ciclo do event loop. */
@@ -322,10 +330,17 @@ export class ArbitrageEngine extends EventEmitter {
     let scope: Set<string> | null = null;
     if (this.fullPending) {
       this.fullPending = false;
+      this.repaired.clear();
+      this.unpaired.clear();
       todo = this.pairs;
     } else {
       const set = new Set<MatchPair>();
       for (const k of this.dirty) for (const p of this.byKey.get(k) ?? []) set.add(p);
+      for (const id of this.repaired) {
+        const p = this.pairById.get(id);
+        if (p) set.add(p);
+      }
+      this.repaired.clear();
       if (sweep) {
         for (const opp of this.opps.values()) {
           const p = this.pairById.get(opp.pairId);
@@ -333,11 +348,15 @@ export class ArbitrageEngine extends EventEmitter {
         }
       } else {
         scope = new Set([...set].map((p) => p.id));
+        for (const id of this.unpaired) scope.add(id);
       }
+      // Na varredura (sem escopo) o par que saiu fecha do mesmo jeito: não está mais em `pairById`.
+      this.unpaired.clear();
       todo = set;
     }
     this.dirty.clear();
 
+    const c = this.opts.commissionPct;
     for (const p of todo) {
       const l = this.store.get(p.leftKey);
       const r = this.store.get(p.rightKey);
@@ -346,24 +365,13 @@ export class ArbitrageEngine extends EventEmitter {
       if (isThreeWay(l) || isThreeWay(r)) continue;
 
       // Time A da casa esquerda contra o oponente na casa direita, e vice-versa. A conta sai das
-      // odds; as pernas (objetos) só são montadas para o que entra na lista.
-      const c = this.opts.commissionPct;
+      // odds; ids e pernas (objetos) só são montados para o que entra na lista.
       const lA = effectiveOdds(l, l.oddsA as number, c);
       const lB = effectiveOdds(l, l.oddsB as number, c);
       const rA = effectiveOdds(r, r.oddsA as number, c);
       const rB = effectiveOdds(r, r.oddsB as number, c);
-      const combos: Array<[string, 'A' | 'B', 'A' | 'B', number, number]> = [
-        [`${p.id}#A`, 'A', p.swapped ? 'A' : 'B', lA, p.swapped ? rA : rB],
-        [`${p.id}#B`, 'B', p.swapped ? 'B' : 'A', lB, p.swapped ? rB : rA],
-      ];
-
-      for (const [id, sideL, sideR, effL, effR] of combos) {
-        const margin = arbMargin(effL, effR);
-        const pct = profitPct(margin);
-        if (!acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) continue;
-        alive.add(id);
-        this.upsert(id, p, l, [this.leg(l, sideL), this.leg(r, sideR)], margin, pct, now);
-      }
+      this.combo(p, l, r, 'A', p.swapped ? 'A' : 'B', lA, p.swapped ? rA : rB, now, alive);
+      this.combo(p, l, r, 'B', p.swapped ? 'B' : 'A', lB, p.swapped ? rB : rA, now, alive);
     }
 
     for (const [id, opp] of this.opps) {
@@ -375,6 +383,16 @@ export class ArbitrageEngine extends EventEmitter {
     }
     // Limpeza das recém-fechadas: 1x por segundo basta (percorrer a cada tick custava caro).
     if (!scope) for (const [id, c] of this.recentlyClosed) if (now - c.at > REOPEN_GRACE_MS) this.recentlyClosed.delete(id);
+  }
+
+  /** Uma perna de cada casa (`sideL` na esquerda contra `sideR` na direita): entra na lista se a conta fechar. */
+  private combo(p: MatchPair, l: Quote, r: Quote, sideL: 'A' | 'B', sideR: 'A' | 'B', effL: number, effR: number, now: number, alive: Set<string>): void {
+    const margin = arbMargin(effL, effR);
+    const pct = profitPct(margin);
+    if (!acceptPct(pct, this.opts.minProfitPct, this.opts.maxLossPct)) return;
+    const id = `${p.id}#${sideL}`;
+    alive.add(id);
+    this.upsert(id, p, l, [this.leg(l, sideL), this.leg(r, sideR)], margin, pct, now);
   }
 
   private closeReason(opp: Opportunity, now: number): ClosedReason {
