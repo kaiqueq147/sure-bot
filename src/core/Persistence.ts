@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
+import { prepared } from './sqlite.js';
 import { createLogger } from './logger.js';
 import type { BookId, Game } from '../types.js';
 
@@ -213,7 +214,7 @@ export class Persistence {
   /** Pares de eventos marcados como "par errado" (`a` < `b`, por `eventKey`). */
   blockedPairs(): BlockedPair[] {
     return (
-      this.db.prepare('SELECT a, b, label, blocked_at FROM blocked_pairs ORDER BY blocked_at DESC').all() as Array<{
+      prepared(this.db, 'SELECT a, b, label, blocked_at FROM blocked_pairs ORDER BY blocked_at DESC').all() as Array<{
         a: string;
         b: string;
         label: string;
@@ -223,31 +224,29 @@ export class Persistence {
   }
 
   blockPair(p: BlockedPair): void {
-    this.db
-      .prepare('INSERT OR REPLACE INTO blocked_pairs (a, b, label, blocked_at) VALUES (?, ?, ?, ?)')
+    prepared(this.db, 'INSERT OR REPLACE INTO blocked_pairs (a, b, label, blocked_at) VALUES (?, ?, ?, ?)')
       .run(p.a, p.b, p.label, p.blockedAt);
   }
 
   unblockPair(a: string, b: string): void {
-    this.db.prepare('DELETE FROM blocked_pairs WHERE a = ? AND b = ?').run(a, b);
+    prepared(this.db, 'DELETE FROM blocked_pairs WHERE a = ? AND b = ?').run(a, b);
   }
 
   takenIds(): string[] {
-    return (this.db.prepare('SELECT opp_id FROM taken').all() as Array<{ opp_id: string }>).map((r) => r.opp_id);
+    return (prepared(this.db, 'SELECT opp_id FROM taken').all() as Array<{ opp_id: string }>).map((r) => r.opp_id);
   }
 
   take(raw: unknown): { ok: true; already: boolean; oppId: string } | { error: string } {
     const input = parseTaken(raw);
     if ('error' in input) return input;
-    const existing = this.db.prepare('SELECT opp_id FROM taken WHERE opp_id = ?').get(input.oppId) as { opp_id: string } | undefined;
+    const existing = prepared(this.db, 'SELECT opp_id FROM taken WHERE opp_id = ?').get(input.oppId) as { opp_id: string } | undefined;
     if (existing) return { ok: true, already: true, oppId: input.oppId };
-    this.db
-      .prepare(
-        `INSERT INTO taken (opp_id, taken_at, game, event_name, market_label, league, start_time, books,
+    prepared(
+      this.db,
+      `INSERT INTO taken (opp_id, taken_at, game, event_name, market_label, league, start_time, books,
           profit_pct, bankroll, stake_a, stake_b, payout, profit, legs)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    ).run(
         input.oppId,
         Date.now(),
         input.game,
@@ -273,33 +272,30 @@ export class Persistence {
    * carência (mesmo firstSeen), a linha volta a ficar aberta.
    */
   recordDetected(d: DetectedInput, now = Date.now()): void {
-    this.db
-      .prepare(
-        `INSERT INTO detected (id, first_seen, last_seen, game, books, market, max_profit)
+    prepared(
+      this.db,
+      `INSERT INTO detected (id, first_seen, last_seen, game, books, market, max_profit)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id, first_seen) DO UPDATE SET
            last_seen = excluded.last_seen,
            max_profit = MAX(max_profit, excluded.max_profit),
            closed_at = NULL,
            closed_reason = NULL`,
-      )
-      .run(d.id, d.firstSeen, now, d.game, d.books, d.market, d.profitPct);
+    ).run(d.id, d.firstSeen, now, d.game, d.books, d.market, d.profitPct);
   }
 
   /** Fecha a aparição aberta da surebet (a mais recente sem `closed_at`). */
   closeDetected(id: string, reason: string, now = Date.now()): void {
-    this.db
-      .prepare(
-        `UPDATE detected SET closed_at = ?, last_seen = ?, closed_reason = ?
+    prepared(
+      this.db,
+      `UPDATE detected SET closed_at = ?, last_seen = ?, closed_reason = ?
          WHERE id = ? AND closed_at IS NULL`,
-      )
-      .run(now, now, reason, id);
+    ).run(now, now, reason, id);
   }
 
   /** `hide`: casas (texto `a×b`) que ficam de fora, as exclusivas que o usuário não vê. */
   detectedReport(fromMs: number, toMs = Date.now(), hide?: (books: string) => boolean): DetectedReport {
-    const all = this.db
-      .prepare('SELECT * FROM detected WHERE first_seen BETWEEN ? AND ?')
+    const all = prepared(this.db, 'SELECT * FROM detected WHERE first_seen BETWEEN ? AND ?')
       .all(fromMs, toMs) as unknown as DetectedRow[];
     const rows = hide ? all.filter((r) => !hide(r.books)) : all;
     const items = rows.map((r) => ({
@@ -356,8 +352,7 @@ export class Persistence {
 
   report(fromMs: number, toMs = Date.now(), hide?: (books: string) => boolean): Report {
     this.prune();
-    const rows = this.db
-      .prepare('SELECT * FROM taken WHERE taken_at BETWEEN ? AND ? ORDER BY taken_at DESC')
+    const rows = prepared(this.db, 'SELECT * FROM taken WHERE taken_at BETWEEN ? AND ? ORDER BY taken_at DESC')
       .all(fromMs, toMs) as unknown as TakenRow[];
     const items = rows.map(fromRow).filter((t) => !hide || !hide(t.books));
     const group = (key: (t: TakenTrade) => string): ReportGroup[] => {
@@ -398,8 +393,8 @@ export class Persistence {
   private prune(): void {
     try {
       const cutoff = Date.now() - this.opts.retentionDays * 86_400_000;
-      this.db.prepare('DELETE FROM taken WHERE taken_at < ?').run(cutoff);
-      this.db.prepare('DELETE FROM detected WHERE first_seen < ?').run(cutoff);
+      prepared(this.db, 'DELETE FROM taken WHERE taken_at < ?').run(cutoff);
+      prepared(this.db, 'DELETE FROM detected WHERE first_seen < ?').run(cutoff);
     } catch (err) {
       log.warn('falha na limpeza do banco', err);
     }

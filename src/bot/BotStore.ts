@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
+import { prepared } from '../core/sqlite.js';
 import type { Form, Pick, Verdict } from './boostModel.js';
 import type { LiveProgress } from './liveProgress.js';
 
@@ -412,78 +413,75 @@ export class BotStore {
   }
 
   settings(userId: number): BotSettings {
-    const r = this.db.prepare('SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
+    const r = prepared(this.db, 'SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
     return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true };
   }
 
   saveSettings(s: BotSettings): void {
-    this.db
-      .prepare(
-        `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter) VALUES (?, ?, ?, ?, ?, ?, ?)
+    prepared(
+      this.db,
+      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, target_odds = excluded.target_odds,
            terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter`,
-      )
-      .run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0);
+    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */
   activeUsers(): BotSettings[] {
-    return (this.db.prepare('SELECT * FROM bot_settings WHERE enabled = 1 AND terms_at IS NOT NULL').all() as unknown as SettingsRow[]).map(toSettings);
+    return (prepared(this.db, 'SELECT * FROM bot_settings WHERE enabled = 1 AND terms_at IS NOT NULL').all() as unknown as SettingsRow[]).map(toSettings);
   }
 
   accounts(userId: number): BotAccount[] {
-    return (this.db.prepare('SELECT * FROM bot_accounts WHERE user_id = ? ORDER BY id').all(userId) as unknown as AccountRow[]).map(toAccount);
+    return (prepared(this.db, 'SELECT * FROM bot_accounts WHERE user_id = ? ORDER BY id').all(userId) as unknown as AccountRow[]).map(toAccount);
   }
 
   account(id: number): BotAccount | undefined {
-    const r = this.db.prepare('SELECT * FROM bot_accounts WHERE id = ?').get(id) as AccountRow | undefined;
+    const r = prepared(this.db, 'SELECT * FROM bot_accounts WHERE id = ?').get(id) as AccountRow | undefined;
     return r ? toAccount(r) : undefined;
   }
 
   /** Senha da conta (decifrada só na hora de logar). */
   password(id: number): string {
-    const r = this.db.prepare('SELECT secret FROM bot_accounts WHERE id = ?').get(id) as { secret: string } | undefined;
+    const r = prepared(this.db, 'SELECT secret FROM bot_accounts WHERE id = ?').get(id) as { secret: string } | undefined;
     if (!r) throw new Error('conta não encontrada');
     return this.box.open(r.secret);
   }
 
   addAccount(userId: number, site: string, login: string, password: string, maxStake: number | null): BotAccount {
-    const r = this.db
-      .prepare('INSERT INTO bot_accounts (user_id, site, login, secret, max_stake, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *')
+    const r = prepared(this.db, 'INSERT INTO bot_accounts (user_id, site, login, secret, max_stake, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING *')
       .get(userId, site, login, this.box.seal(password), maxStake, Date.now()) as unknown as AccountRow;
     return toAccount(r);
   }
 
   updateAccount(id: number, patch: { enabled?: boolean; maxStake?: number | null; password?: string }): void {
-    if (patch.enabled !== undefined) this.db.prepare('UPDATE bot_accounts SET enabled = ? WHERE id = ?').run(patch.enabled ? 1 : 0, id);
-    if (patch.maxStake !== undefined) this.db.prepare('UPDATE bot_accounts SET max_stake = ? WHERE id = ?').run(patch.maxStake, id);
-    if (patch.password) this.db.prepare('UPDATE bot_accounts SET secret = ? WHERE id = ?').run(this.box.seal(patch.password), id);
+    if (patch.enabled !== undefined) prepared(this.db, 'UPDATE bot_accounts SET enabled = ? WHERE id = ?').run(patch.enabled ? 1 : 0, id);
+    if (patch.maxStake !== undefined) prepared(this.db, 'UPDATE bot_accounts SET max_stake = ? WHERE id = ?').run(patch.maxStake, id);
+    if (patch.password) prepared(this.db, 'UPDATE bot_accounts SET secret = ? WHERE id = ?').run(this.box.seal(patch.password), id);
   }
 
   setAccountStatus(id: number, status: string, balance?: number): void {
-    if (balance !== undefined) this.db.prepare('UPDATE bot_accounts SET status = ?, status_at = ?, balance = ? WHERE id = ?').run(status, Date.now(), balance, id);
-    else this.db.prepare('UPDATE bot_accounts SET status = ?, status_at = ? WHERE id = ?').run(status, Date.now(), id);
+    if (balance !== undefined) prepared(this.db, 'UPDATE bot_accounts SET status = ?, status_at = ?, balance = ? WHERE id = ?').run(status, Date.now(), balance, id);
+    else prepared(this.db, 'UPDATE bot_accounts SET status = ?, status_at = ? WHERE id = ?').run(status, Date.now(), id);
   }
 
   removeAccount(id: number): void {
-    this.db.prepare('DELETE FROM bot_accounts WHERE id = ?').run(id);
+    prepared(this.db, 'DELETE FROM bot_accounts WHERE id = ?').run(id);
   }
 
   bet(accountId: number, listingId: string): BotBet | undefined {
-    const r = this.db.prepare('SELECT * FROM bot_bets WHERE account_id = ? AND listing_id = ?').get(accountId, listingId) as BetRow | undefined;
+    const r = prepared(this.db, 'SELECT * FROM bot_bets WHERE account_id = ? AND listing_id = ?').get(accountId, listingId) as BetRow | undefined;
     return r ? toBet(r) : undefined;
   }
 
   /** Grava (ou atualiza) o resultado de uma aumentada numa conta; cada tentativa soma 1. */
   recordBet(b: Omit<BotBet, 'id' | 'attempts' | 'at'>): void {
-    this.db
-      .prepare(
-        `INSERT INTO bot_bets (user_id, account_id, listing_id, site, event_name, market, selection, odds, stake, status, reason, bet_id, url, start_time, attempts, at)
+    prepared(
+      this.db,
+      `INSERT INTO bot_bets (user_id, account_id, listing_id, site, event_name, market, selection, odds, stake, status, reason, bet_id, url, start_time, attempts, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
          ON CONFLICT(account_id, listing_id) DO UPDATE SET odds = excluded.odds, stake = excluded.stake, status = excluded.status,
            reason = excluded.reason, bet_id = excluded.bet_id, attempts = bot_bets.attempts + 1, at = excluded.at`,
-      )
-      .run(b.userId, b.accountId, b.listingId, b.site, b.eventName, b.market, b.selection, b.odds, b.stake, b.status, b.reason, b.betId, b.url, b.startTime, Date.now());
+    ).run(b.userId, b.accountId, b.listingId, b.site, b.eventName, b.market, b.selection, b.odds, b.stake, b.status, b.reason, b.betId, b.url, b.startTime, Date.now());
   }
 
   /**
@@ -518,12 +516,11 @@ export class BotStore {
   /** Pegas sem resultado final cujo jogo começou entre `from` e `to` (o que o ao vivo acompanha). */
   inPlay(userId: number, from: number, to: number): BotBet[] {
     return (
-      this.db
-        .prepare(
-          `SELECT * FROM bot_bets WHERE user_id = ? AND status = 'placed' AND (result IS NULL OR result = 'open')
+      prepared(
+        this.db,
+        `SELECT * FROM bot_bets WHERE user_id = ? AND status = 'placed' AND (result IS NULL OR result = 'open')
              AND start_time IS NOT NULL AND start_time > ? AND start_time <= ? ORDER BY at DESC LIMIT 500`,
-        )
-        .all(userId, from, to) as unknown as BetRow[]
+      ).all(userId, from, to) as unknown as BetRow[]
     ).map(toBet);
   }
 
@@ -545,55 +542,53 @@ export class BotStore {
 
   /** Andamento ao vivo de uma pega ainda em aberto (sem mexer no resultado nem na hora da conferência). */
   setLive(id: number, live: LiveProgress): void {
-    this.db.prepare("UPDATE bot_bets SET live = ? WHERE id = ? AND (result IS NULL OR result = 'open')").run(JSON.stringify(live), id);
+    prepared(this.db, "UPDATE bot_bets SET live = ? WHERE id = ? AND (result IS NULL OR result = 'open')").run(JSON.stringify(live), id);
   }
 
   setResult(id: number, r: { result: BetResult; payout: number | null; score: string | null; live?: LiveProgress | null }): void {
-    this.db
-      .prepare('UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ?, live = ? WHERE id = ?')
+    prepared(this.db, 'UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ?, live = ? WHERE id = ?')
       .run(r.result, r.payout, r.score, Date.now(), r.live ? JSON.stringify(r.live) : null, id);
   }
 
   /** Conferida agora sem resultado novo (a casa não respondeu): espera o próximo intervalo. */
   touchChecked(id: number): void {
-    this.db.prepare('UPDATE bot_bets SET checked_at = ? WHERE id = ?').run(Date.now(), id);
+    prepared(this.db, 'UPDATE bot_bets SET checked_at = ? WHERE id = ?').run(Date.now(), id);
   }
 
   bets(userId: number, sinceMs: number, limit = 500): BotBet[] {
-    return (this.db.prepare('SELECT * FROM bot_bets WHERE user_id = ? AND at >= ? ORDER BY at DESC LIMIT ?').all(userId, sinceMs, limit) as unknown as BetRow[]).map(toBet);
+    return (prepared(this.db, 'SELECT * FROM bot_bets WHERE user_id = ? AND at >= ? ORDER BY at DESC LIMIT ?').all(userId, sinceMs, limit) as unknown as BetRow[]).map(toBet);
   }
 
   // ---------------------------------------------------------------- escolhas manuais
 
   picks(userId: number): Set<string> {
-    return new Set((this.db.prepare('SELECT listing_id FROM bot_picks WHERE user_id = ?').all(userId) as Array<{ listing_id: string }>).map((r) => r.listing_id));
+    return new Set((prepared(this.db, 'SELECT listing_id FROM bot_picks WHERE user_id = ?').all(userId) as Array<{ listing_id: string }>).map((r) => r.listing_id));
   }
 
   setPick(userId: number, listingId: string, on: boolean): void {
-    if (on) this.db.prepare('INSERT OR IGNORE INTO bot_picks (user_id, listing_id, at) VALUES (?, ?, ?)').run(userId, listingId, Date.now());
-    else this.db.prepare('DELETE FROM bot_picks WHERE user_id = ? AND listing_id = ?').run(userId, listingId);
+    if (on) prepared(this.db, 'INSERT OR IGNORE INTO bot_picks (user_id, listing_id, at) VALUES (?, ?, ?)').run(userId, listingId, Date.now());
+    else prepared(this.db, 'DELETE FROM bot_picks WHERE user_id = ? AND listing_id = ?').run(userId, listingId);
   }
 
   /** Escolhas antigas (aumentadas que já sumiram da lista) */
   prunePicks(beforeMs: number): void {
-    this.db.prepare('DELETE FROM bot_picks WHERE at < ?').run(beforeMs);
+    prepared(this.db, 'DELETE FROM bot_picks WHERE at < ?').run(beforeMs);
   }
 
   // ---------------------------------------------------------------- modelo
 
   /** Grava a análise (atualiza enquanto o jogo não começou; o resultado fica). */
   saveModel(m: Omit<ModelRow, 'result' | 'score' | 'settleTries' | 'settledAt'>): void {
-    this.db
-      .prepare(
-        `INSERT INTO boost_model (listing_id, event_id, site, event_name, market, selection, sport, pick, odds, base_odds, p_market, p_hist, hist_games, p, ev, verdict, notes, form, lr_id, start_time, at)
+    prepared(
+      this.db,
+      `INSERT INTO boost_model (listing_id, event_id, site, event_name, market, selection, sport, pick, odds, base_odds, p_market, p_hist, hist_games, p, ev, verdict, notes, form, lr_id, start_time, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(listing_id) DO UPDATE SET sport = excluded.sport, pick = excluded.pick, odds = excluded.odds, base_odds = excluded.base_odds,
            p_market = excluded.p_market, p_hist = excluded.p_hist, hist_games = excluded.hist_games, p = excluded.p, ev = excluded.ev,
            verdict = excluded.verdict, notes = excluded.notes, form = excluded.form, lr_id = COALESCE(excluded.lr_id, boost_model.lr_id),
            start_time = excluded.start_time, at = excluded.at
          WHERE boost_model.result IS NULL`,
-      )
-      .run(
+    ).run(
         m.listingId,
         m.eventId,
         m.site,
@@ -619,7 +614,7 @@ export class BotStore {
   }
 
   model(listingId: string): ModelRow | undefined {
-    const r = this.db.prepare('SELECT * FROM boost_model WHERE listing_id = ?').get(listingId) as ModelDbRow | undefined;
+    const r = prepared(this.db, 'SELECT * FROM boost_model WHERE listing_id = ?').get(listingId) as ModelDbRow | undefined;
     return r ? toModel(r) : undefined;
   }
 
@@ -635,19 +630,18 @@ export class BotStore {
   /** Jogos já terminados (começaram há mais de `afterMs`) com aposta que dá para conferir. */
   toSettle(now: number, afterMs: number, maxTries: number, limit = 50): ModelRow[] {
     return (
-      this.db
-        .prepare('SELECT * FROM boost_model WHERE result IS NULL AND pick IS NOT NULL AND lr_id IS NOT NULL AND start_time < ? AND settle_tries < ? ORDER BY start_time LIMIT ?')
+      prepared(this.db, 'SELECT * FROM boost_model WHERE result IS NULL AND pick IS NOT NULL AND lr_id IS NOT NULL AND start_time < ? AND settle_tries < ? ORDER BY start_time LIMIT ?')
         .all(now - afterMs, maxTries, limit) as unknown as ModelDbRow[]
     ).map(toModel);
   }
 
   settleModel(listingId: string, result: boolean | null, score: string | null): void {
-    if (result === null) this.db.prepare('UPDATE boost_model SET settle_tries = settle_tries + 1, score = COALESCE(?, score) WHERE listing_id = ?').run(score, listingId);
-    else this.db.prepare('UPDATE boost_model SET result = ?, score = ?, settled_at = ? WHERE listing_id = ?').run(result ? 1 : 0, score, Date.now(), listingId);
+    if (result === null) prepared(this.db, 'UPDATE boost_model SET settle_tries = settle_tries + 1, score = COALESCE(?, score) WHERE listing_id = ?').run(score, listingId);
+    else prepared(this.db, 'UPDATE boost_model SET result = ?, score = ?, settled_at = ? WHERE listing_id = ?').run(result ? 1 : 0, score, Date.now(), listingId);
   }
 
   /** Aumentadas com resultado (backtest) */
   settled(sinceMs = 0): ModelRow[] {
-    return (this.db.prepare('SELECT * FROM boost_model WHERE result IS NOT NULL AND start_time >= ? ORDER BY start_time DESC').all(sinceMs) as unknown as ModelDbRow[]).map(toModel);
+    return (prepared(this.db, 'SELECT * FROM boost_model WHERE result IS NOT NULL AND start_time >= ? ORDER BY start_time DESC').all(sinceMs) as unknown as ModelDbRow[]).map(toModel);
   }
 }

@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
+import { prepared } from '../core/sqlite.js';
 import { randomSecret } from './crypto.js';
 
 export type Role = 'admin' | 'user';
@@ -110,50 +111,49 @@ export class AuthStore {
 
   /** Segredo das sessões guardado no banco (criado na primeira vez). */
   storedSecret(): string {
-    const row = this.db.prepare(`SELECT value FROM meta WHERE key = 'session_secret'`).get() as { value: string } | undefined;
+    const row = prepared(this.db, `SELECT value FROM meta WHERE key = 'session_secret'`).get() as { value: string } | undefined;
     if (row) return row.value;
     const secret = randomSecret();
-    this.db.prepare(`INSERT INTO meta (key, value) VALUES ('session_secret', ?)`).run(secret);
+    prepared(this.db, `INSERT INTO meta (key, value) VALUES ('session_secret', ?)`).run(secret);
     return secret;
   }
 
   count(): number {
-    return (this.db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+    return (prepared(this.db, 'SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
   }
 
   activeAdmins(): number {
-    return (this.db.prepare(`SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1`).get() as { n: number }).n;
+    return (prepared(this.db, `SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1`).get() as { n: number }).n;
   }
 
   list(): User[] {
-    return (this.db.prepare('SELECT * FROM users ORDER BY created_at').all() as unknown as UserRow[]).map(toUser);
+    return (prepared(this.db, 'SELECT * FROM users ORDER BY created_at').all() as unknown as UserRow[]).map(toUser);
   }
 
   byId(id: number): User | undefined {
-    const r = this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
+    const r = prepared(this.db, 'SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
     return r && toUser(r);
   }
 
   /** Usuário e o hash da senha (só para o login). */
   credentials(email: string): { user: User; hash: string } | undefined {
-    const r = this.db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail(email)) as UserRow | undefined;
+    const r = prepared(this.db, 'SELECT * FROM users WHERE email = ?').get(normEmail(email)) as UserRow | undefined;
     return r && { user: toUser(r), hash: r.password_hash };
   }
 
   hashOf(id: number): string | undefined {
-    return (this.db.prepare('SELECT password_hash FROM users WHERE id = ?').get(id) as { password_hash: string } | undefined)?.password_hash;
+    return (prepared(this.db, 'SELECT password_hash FROM users WHERE id = ?').get(id) as { password_hash: string } | undefined)?.password_hash;
   }
 
   create(input: { email: string; name: string; role: Role; passwordHash: string; paidUntil?: number | null }, now = Date.now()): User {
-    const r = this.db
-      .prepare('INSERT INTO users (email, name, password_hash, role, active, created_at, paid_until) VALUES (?, ?, ?, ?, 1, ?, ?) RETURNING *')
+    const r = prepared(this.db, 'INSERT INTO users (email, name, password_hash, role, active, created_at, paid_until) VALUES (?, ?, ?, ?, 1, ?, ?) RETURNING *')
       .get(normEmail(input.email), input.name.trim(), input.passwordHash, input.role, now, input.paidUntil ?? null) as unknown as UserRow;
     return toUser(r);
   }
 
   /** Acesso pago até (ms); `null` tira o prazo. */
   setPaidUntil(id: number, until: number | null): User | undefined {
-    this.db.prepare('UPDATE users SET paid_until = ? WHERE id = ?').run(until, id);
+    prepared(this.db, 'UPDATE users SET paid_until = ? WHERE id = ?').run(until, id);
     return this.byId(id);
   }
 
@@ -171,31 +171,30 @@ export class AuthStore {
     const next = { name: patch.name ?? cur.name, role: patch.role ?? cur.role, active: patch.active ?? cur.active };
     // Desativar ou rebaixar derruba as sessões abertas.
     const bump = (patch.active === false && cur.active) || (patch.role && patch.role !== cur.role) ? 1 : 0;
-    this.db
-      .prepare('UPDATE users SET name = ?, role = ?, active = ?, session_version = session_version + ? WHERE id = ?')
+    prepared(this.db, 'UPDATE users SET name = ?, role = ?, active = ?, session_version = session_version + ? WHERE id = ?')
       .run(next.name.trim(), next.role, next.active ? 1 : 0, bump, id);
     return this.byId(id);
   }
 
   /** Nova senha: todas as sessões do usuário caem. */
   setPassword(id: number, passwordHash: string): void {
-    this.db.prepare('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?').run(passwordHash, id);
+    prepared(this.db, 'UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?').run(passwordHash, id);
   }
 
   revokeSessions(id: number): void {
-    this.db.prepare('UPDATE users SET session_version = session_version + 1 WHERE id = ?').run(id);
+    prepared(this.db, 'UPDATE users SET session_version = session_version + 1 WHERE id = ?').run(id);
   }
 
   remove(id: number): boolean {
-    this.db.prepare('DELETE FROM user_books WHERE user_id = ?').run(id);
-    return Number(this.db.prepare('DELETE FROM users WHERE id = ?').run(id).changes) > 0;
+    prepared(this.db, 'DELETE FROM user_books WHERE user_id = ?').run(id);
+    return Number(prepared(this.db, 'DELETE FROM users WHERE id = ?').run(id).changes) > 0;
   }
 
   // ---- casas removidas (não consultar nem exibir) ----
 
   /** Casas desligadas pelo admin; `null` = o painel nunca salvou (vale o DISABLED_BOOKS do ambiente). */
   disabledBooks(): string[] | null {
-    const row = this.db.prepare(`SELECT value FROM meta WHERE key = 'disabled_books'`).get() as { value: string } | undefined;
+    const row = prepared(this.db, `SELECT value FROM meta WHERE key = 'disabled_books'`).get() as { value: string } | undefined;
     if (!row) return null;
     try {
       const list = JSON.parse(row.value) as unknown;
@@ -206,14 +205,14 @@ export class AuthStore {
   }
 
   setDisabledBooks(books: string[]): void {
-    this.db.prepare(`INSERT INTO meta (key, value) VALUES ('disabled_books', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify([...new Set(books)].sort()));
+    prepared(this.db, `INSERT INTO meta (key, value) VALUES ('disabled_books', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify([...new Set(books)].sort()));
   }
 
   // ---- casas exclusivas ----
 
   /** Casas que só aparecem para os usuários liberados (administradores veem todas). */
   exclusiveBooks(): string[] {
-    const row = this.db.prepare(`SELECT value FROM meta WHERE key = 'exclusive_books'`).get() as { value: string } | undefined;
+    const row = prepared(this.db, `SELECT value FROM meta WHERE key = 'exclusive_books'`).get() as { value: string } | undefined;
     try {
       const list = row ? (JSON.parse(row.value) as unknown) : [];
       return Array.isArray(list) ? list.filter((b): b is string => typeof b === 'string') : [];
@@ -223,38 +222,38 @@ export class AuthStore {
   }
 
   setExclusiveBooks(books: string[]): void {
-    this.db.prepare(`INSERT INTO meta (key, value) VALUES ('exclusive_books', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify([...new Set(books)].sort()));
+    prepared(this.db, `INSERT INTO meta (key, value) VALUES ('exclusive_books', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify([...new Set(books)].sort()));
   }
 
   /** Casas exclusivas liberadas para o usuário. */
   userBooks(id: number): string[] {
-    return (this.db.prepare('SELECT book FROM user_books WHERE user_id = ? ORDER BY book').all(id) as Array<{ book: string }>).map((r) => r.book);
+    return (prepared(this.db, 'SELECT book FROM user_books WHERE user_id = ? ORDER BY book').all(id) as Array<{ book: string }>).map((r) => r.book);
   }
 
   /** Liberações de todos os usuários: id → casas. */
   allUserBooks(): Record<number, string[]> {
     const out: Record<number, string[]> = {};
-    for (const r of this.db.prepare('SELECT user_id, book FROM user_books ORDER BY book').all() as Array<{ user_id: number; book: string }>) (out[r.user_id] ??= []).push(r.book);
+    for (const r of prepared(this.db, 'SELECT user_id, book FROM user_books ORDER BY book').all() as Array<{ user_id: number; book: string }>) (out[r.user_id] ??= []).push(r.book);
     return out;
   }
 
   setUserBooks(id: number, books: string[]): void {
-    this.db.prepare('DELETE FROM user_books WHERE user_id = ?').run(id);
-    const ins = this.db.prepare('INSERT INTO user_books (user_id, book) VALUES (?, ?)');
+    prepared(this.db, 'DELETE FROM user_books WHERE user_id = ?').run(id);
+    const ins = prepared(this.db, 'INSERT INTO user_books (user_id, book) VALUES (?, ?)');
     for (const b of new Set(books)) ins.run(id, b);
   }
 
   touchLogin(id: number, now = Date.now()): void {
-    this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now, id);
+    prepared(this.db, 'UPDATE users SET last_login_at = ? WHERE id = ?').run(now, id);
   }
 
   recordLogin(e: LoginEvent): void {
-    this.db.prepare('INSERT INTO login_events (at, email, ip, ok, reason) VALUES (?, ?, ?, ?, ?)').run(e.at, normEmail(e.email).slice(0, 200), e.ip.slice(0, 80), e.ok ? 1 : 0, e.reason);
+    prepared(this.db, 'INSERT INTO login_events (at, email, ip, ok, reason) VALUES (?, ?, ?, ?, ?)').run(e.at, normEmail(e.email).slice(0, 200), e.ip.slice(0, 80), e.ok ? 1 : 0, e.reason);
     // Guarda só os últimos 30 dias.
-    this.db.prepare('DELETE FROM login_events WHERE at < ?').run(e.at - 30 * 86_400_000);
+    prepared(this.db, 'DELETE FROM login_events WHERE at < ?').run(e.at - 30 * 86_400_000);
   }
 
   recentLogins(limit = 50): LoginEvent[] {
-    return (this.db.prepare('SELECT at, email, ip, ok, reason FROM login_events ORDER BY at DESC LIMIT ?').all(limit) as Array<{ at: number; email: string; ip: string; ok: number; reason: string | null }>).map((r) => ({ ...r, ok: !!r.ok }));
+    return (prepared(this.db, 'SELECT at, email, ip, ok, reason FROM login_events ORDER BY at DESC LIMIT ?').all(limit) as Array<{ at: number; email: string; ip: string; ok: number; reason: string | null }>).map((r) => ({ ...r, ok: !!r.ok }));
   }
 }

@@ -145,13 +145,23 @@ export class BoostBot {
     try {
       const started = Date.now();
       const done = new Set<string>();
+      // Modelo de cada aumentada, lido uma vez por rodada: `next` roda antes de cada análise (até
+      // 60) e consultava o banco para todas as aumentadas abertas a cada vez. Só as já analisadas
+      // (`done`, fora da escolha) ganham modelo novo durante a rodada.
+      const models = new Map<string, ModelRow | undefined>();
+      const modelOf = (id: string): ModelRow | undefined => {
+        if (!models.has(id)) models.set(id, this.store.model(id));
+        return models.get(id);
+      };
       const next = (): PromoListing | undefined => {
         const t = now + (Date.now() - started);
         let best: PromoListing | undefined;
         let bestRank = Infinity;
-        for (const l of this.sites.flatMap((s) => this.boostsOf(s.book, t))) {
+        // A lista de promoções sai uma vez por escolha (montá-la ordena todas as promoções).
+        const all = this.listings();
+        for (const l of this.sites.flatMap((s) => this.boostsOf(s.book, t, all))) {
           if (done.has(l.id)) continue;
-          const m = this.store.model(l.id);
+          const m = modelOf(l.id);
           const fresh = !m || Math.abs(m.odds - l.odds) > 1e-9;
           if (!fresh && t - m.at <= MODEL_TTL) continue;
           const rank = (fresh ? 0 : 2) + (isBuilder(l) ? 1 : 0);
@@ -211,20 +221,35 @@ export class BoostBot {
     return this.sites.find((s) => s.book === id);
   }
 
-  /** Aumentadas apostáveis agora num site (pré-jogo, com prazo no futuro). */
   /**
    * Análise para o alerta do Discord: a salva (com a odd de agora), 'pending' se o modelo ainda vai
    * analisar esta aumentada, ou null se não há como (casa fora do bot, criar aposta, jogo começado).
    */
-  alertAnalysis(l: PromoListing, now = Date.now()): ModelRow | 'pending' | null {
+  alertAnalysis(l: PromoListing, now = Date.now(), isOpen = (site: string, id: string) => this.boostsOf(site, now).some((b) => b.id === id)): ModelRow | 'pending' | null {
     if (!this.analyzer || !this.site(l.book) || isBuilder(l) || !listingTarget(l)) return null;
     const m = this.store.model(l.id);
     if (m && Math.abs(m.odds - l.odds) < 1e-9) return m;
-    return this.boostsOf(l.book, now).some((b) => b.id === l.id) ? 'pending' : (m ?? null);
+    return isOpen(l.book, l.id) ? 'pending' : (m ?? null);
   }
 
-  private boostsOf(site: string, now = Date.now()): PromoListing[] {
-    return this.listings().filter(
+  /**
+   * `alertAnalysis` de cada promoção, numa passada: as abertas de cada site saem uma vez (antes,
+   * cada promoção remontava e ordenava a lista inteira: quadrático, ~0,1–0,3 s a cada 20 s).
+   */
+  alertAnalyses(list: readonly PromoListing[], now = Date.now()): Array<ModelRow | 'pending' | null> {
+    const all = this.listings();
+    const open = new Map<string, Set<string>>();
+    const isOpen = (site: string, id: string) => {
+      let ids = open.get(site);
+      if (!ids) open.set(site, (ids = new Set(this.boostsOf(site, now, all).map((b) => b.id))));
+      return ids.has(id);
+    };
+    return list.map((l) => this.alertAnalysis(l, now, isOpen));
+  }
+
+  /** Aumentadas apostáveis agora num site (pré-jogo, com prazo no futuro). `all`: a lista já montada. */
+  private boostsOf(site: string, now = Date.now(), all = this.listings()): PromoListing[] {
+    return all.filter(
       (l) => l.book === site && (l.kind === 'boost' || l.kind === 'special') && (!l.endsAt || l.endsAt > now) && (!l.startTime || l.startTime > now),
     );
   }
@@ -379,8 +404,9 @@ export class BoostBot {
     const picks = this.store.picks(userId);
     const out: IgnoredBoost[] = [];
     const seen = new Set<string>();
+    const all = this.listings();
     for (const a of this.store.accounts(userId)) {
-      for (const l of this.boostsOf(a.site, now)) {
+      for (const l of this.boostsOf(a.site, now, all)) {
         if (seen.has(l.id) || this.store.bet(a.id, l.id)) continue;
         // No manual, as não escolhidas aparecem na lista de aumentadas abertas, não aqui.
         if (s.mode === 'manual' && !picks.has(l.id)) continue;
@@ -451,9 +477,10 @@ export class BoostBot {
    */
   withActivity(bets: BotBet[], now = Date.now()): Array<BotBet & { active: boolean }> {
     const open = new Map<string, Set<string>>();
+    let all: PromoListing[] | undefined;
     const isOpen = (site: string, id: string) => {
       let ids = open.get(site);
-      if (!ids) open.set(site, (ids = new Set(this.boostsOf(site, now).map((l) => l.id))));
+      if (!ids) open.set(site, (ids = new Set(this.boostsOf(site, now, (all ??= this.listings())).map((l) => l.id))));
       return ids.has(id);
     };
     return bets.map((b) => ({ ...b, active: isOpen(b.site, b.listingId) }));
@@ -463,9 +490,10 @@ export class BoostBot {
   openBoosts(userId: number, hidden: ReadonlySet<string> = new Set(), now = Date.now(), limit = 200) {
     const picks = this.store.picks(userId);
     const accounts = this.store.accounts(userId);
+    const all = this.listings();
     const list = this.sites
       .filter((s) => !hidden.has(s.book))
-      .flatMap((s) => this.boostsOf(s.book, now))
+      .flatMap((s) => this.boostsOf(s.book, now, all))
       .filter((l) => !isBuilder(l) && listingTarget(l))
       .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
       .slice(0, limit);

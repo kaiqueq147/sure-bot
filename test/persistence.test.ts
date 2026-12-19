@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { Persistence } from '../src/core/Persistence.js';
+import { prepared } from '../src/core/sqlite.js';
 
 const taken = {
   oppId: 'polymarket:1|duel:2',
@@ -134,4 +135,21 @@ test('pares bloqueados persistem e podem ser desfeitos', async () => {
       // Windows pode manter o WAL aberto por um instante depois do close
     }
   }
+});
+
+test('prepared: o mesmo SQL reaproveita a instrução compilada, um cache por banco', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const a = new DatabaseSync(':memory:');
+  const b = new DatabaseSync(':memory:');
+  for (const db of [a, b]) db.exec('CREATE TABLE t (k TEXT PRIMARY KEY, v INTEGER)');
+  const ins = 'INSERT INTO t (k, v) VALUES (?, ?)';
+  assert.equal(prepared(a, ins), prepared(a, ins));
+  assert.notEqual(prepared(a, ins), prepared(b, ins));
+  prepared(a, ins).run('x', 1);
+  prepared(a, ins).run('y', 2);
+  prepared(b, ins).run('x', 9);
+  const sel = 'SELECT v FROM t WHERE k = ?';
+  assert.deepEqual([prepared(a, sel).get('x'), prepared(a, sel).get('y'), prepared(b, sel).get('x')].map((r) => (r as { v: number }).v), [1, 2, 9]);
+  a.close();
+  b.close();
 });

@@ -318,3 +318,29 @@ test('fila do modelo: a aumentada nova passa na frente das vencidas e dos "Criar
   assert.equal(order.length, 5, 'depois de 20 min as três voltam');
   store.close();
 });
+
+test('alertAnalyses dá o mesmo que alertAnalysis promoção a promoção', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const now = Date.now();
+  const list: PromoListing[] = [
+    listing({ id: 'br365:1:1' }), // modelo com a odd de agora
+    listing({ id: 'br365:2:2', odds: 2.5 }), // modelo com outra odd: aberta, vai analisar de novo
+    listing({ id: 'br365:3:3', startTime: now - 60_000 }), // começou: fora das abertas
+    listing({ id: 'br365:4:4', market: 'Criar aposta (2 seleções)', selection: 'A vence + Mais de 2,5' }),
+    listing({ id: 'br365:5:5' }), // nunca analisada
+    listing({ id: 'outra:6:6', book: 'outra' }), // casa fora do bot
+  ];
+  const model = (l: PromoListing, odds: number) => ({
+    listingId: l.id, eventId: 1, pick: null, odds, baseOdds: null, pMarket: null, pHist: null, histGames: 0, p: 0.5, ev: 0.1, verdict: 'boa' as const,
+    notes: [], lrId: null, sport: null, at: now, form: null, site: l.book, eventName: l.eventName, market: l.market, selection: l.selection, startTime: l.startTime ?? null,
+  });
+  store.saveModel(model(list[0], list[0].odds));
+  store.saveModel(model(list[1], 2.3));
+  store.saveModel(model(list[2], 2.0));
+  const analyzer = { analyze: async () => null };
+  const bot = new BoostBot(store, [SITE], () => list, () => ({}) as HttpClient, { intervalMs: 60_000, retryMs: 300_000, maxAttempts: 3, probeStake: 10, floorOdds: 1.01, modelIntervalMs: 0 }, analyzer as unknown as BoostAnalyzer);
+  const one = list.map((l) => bot.alertAnalysis(l, now));
+  assert.deepEqual(bot.alertAnalyses(list, now), one);
+  assert.deepEqual(one.map((a) => (a === 'pending' || a === null ? a : 'modelo')), ['modelo', 'pending', 'modelo', null, 'pending', null]);
+  store.close();
+});

@@ -689,12 +689,16 @@ const server = startServer({
   internal: {
     token: config.internalToken,
     routes: {
-      promos: () => ({
-        promos: promos().map((p) => {
-          const a = bot?.alertAnalysis(p);
-          return { ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId), analysis: a === 'pending' || !a ? null : alertView(a), analyzing: a === 'pending' };
-        }),
-      }),
+      promos: () => {
+        const list = promos();
+        const analyses = bot?.alertAnalyses(list);
+        return {
+          promos: list.map((p, i) => {
+            const a = analyses?.[i];
+            return { ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId), analysis: a === 'pending' || !a ? null : alertView(a), analyzing: a === 'pending' };
+          }),
+        };
+      },
     },
   },
   publicDir: path.join(rootDir, 'public'),
