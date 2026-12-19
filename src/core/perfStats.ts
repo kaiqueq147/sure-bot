@@ -54,22 +54,38 @@ export function stopPerfStats(): void {
 
 const round = (n: number): number => Math.round(n * 10) / 10;
 
+/** Rótulos de requisição (`timed` do servidor): sempre vão inteiros, fora do corte dos maiores. */
+const REQUEST_LABEL = /^(api|internal|painel)\b/;
+/** Rótulos da fila na resposta: os que mais ocuparam (os motores somam ~270). */
+const TOP_LABELS = 25;
+
 /** Números desde a última leitura com `reset` (ms, uma casa). */
 export function perfSnapshot(reset = false): unknown {
   const h = loop;
   const late = (ns: number): number => round(Math.max(0, ns / 1e6 - RESOLUTION_MS));
   const mem = process.memoryUsage();
-  const work = workStats(reset);
+  const work = workStats(reset, Infinity);
+  const view = (l: (typeof work.labels)[number]) => ({ label: l.label, n: l.n, ms: round(l.ms), max: round(l.max), over50: l.over50 });
   const out = {
     sinceS: round((Date.now() - since) / 1000),
-    loop: h && { p50: late(h.percentile(50)), p90: late(h.percentile(90)), p99: late(h.percentile(99)), max: late(h.max), samples: h.count },
+    loop: h && {
+      p50: late(h.percentile(50)),
+      p90: late(h.percentile(90)),
+      p99: late(h.percentile(99)),
+      p999: late(h.percentile(99.9)),
+      max: late(h.max),
+      samples: h.count,
+    },
     gc: Object.fromEntries([...gc].map(([k, s]) => [k, { n: s.n, ms: round(s.ms), max: round(s.max) }])),
     queue: {
       sinceS: round(work.sinceMs / 1000),
       tasks: work.tasks,
       busyMs: round(work.busyMs),
-      labels: work.labels.map((l) => ({ label: l.label, n: l.n, ms: round(l.ms), max: round(l.max), over50: l.over50 })),
+      labels: work.labels.filter((l) => !REQUEST_LABEL.test(l.label)).slice(0, TOP_LABELS).map(view),
     },
+    // Rotas do painel e da API (parte síncrona + serialização): uma rota pouco chamada não somava o
+    // bastante para entrar entre os maiores e sumia da leitura.
+    requests: work.labels.filter((l) => REQUEST_LABEL.test(l.label)).map(view),
     memoryMB: { rss: Math.round(mem.rss / 2 ** 20), heapUsed: Math.round(mem.heapUsed / 2 ** 20), heapTotal: Math.round(mem.heapTotal / 2 ** 20) },
   };
   if (reset) {

@@ -88,11 +88,32 @@ test('perfSnapshot: atraso do event loop, memória e fila desde a última leitur
   startPerfStats();
   try {
     await new Promise((r) => setTimeout(r, 80));
-    const s = perfSnapshot(true) as { sinceS: number; loop: { samples: number; p99: number; max: number }; memoryMB: { rss: number; heapUsed: number }; queue: { tasks: number } };
+    // Rota pouco chamada (1 ms) atrás de 30 rótulos da fila maiores: ainda aparece, fora da fila.
+    for (let i = 0; i < 30; i++) recordTime(`fila teste ${i}`, 10 + i);
+    recordTime('api teste', 1);
+    recordTime('painel: teste', 2);
+    type Label = { label: string; n: number; ms: number };
+    const s = perfSnapshot(true) as {
+      sinceS: number;
+      loop: { samples: number; p99: number; p999: number; max: number };
+      memoryMB: { rss: number; heapUsed: number };
+      queue: { tasks: number; labels: Label[] };
+      requests: Label[];
+    };
     assert.ok(s.loop.samples >= 1, `${s.loop.samples} amostras`);
-    assert.ok(s.loop.max >= s.loop.p99);
+    assert.ok(s.loop.max >= s.loop.p999 && s.loop.p999 >= s.loop.p99);
     assert.ok(s.memoryMB.rss > 0 && s.memoryMB.heapUsed > 0);
     assert.equal(typeof s.queue.tasks, 'number');
+    assert.equal(s.queue.labels.length, 25);
+    assert.equal(s.queue.labels[0].label, 'fila teste 29');
+    assert.ok(!s.queue.labels.some((l) => /^(api|painel)/.test(l.label)));
+    assert.deepEqual(
+      s.requests.filter((l) => l.label.endsWith('teste')).map((l) => [l.label, l.n, l.ms]),
+      [
+        ['painel: teste', 1, 2],
+        ['api teste', 1, 1],
+      ],
+    );
   } finally {
     stopPerfStats();
   }
@@ -207,6 +228,55 @@ test('repareamento em fatias pareia todos os jogos, e mudança no meio pede outr
     await flush();
     assert.ok(engine.matchedPairs().some((p) => p.leftKey === 'polymarket:300'));
     assert.equal(engine.pairCount, 301);
+  } finally {
+    engine.stop();
+  }
+});
+
+test('repareamento reaproveita o par que não mudou (mesmo objeto) e troca os índices de uma vez', async () => {
+  const store = new OddsStore();
+  const engine = new ArbitrageEngine(store, {
+    minProfitPct: 0, maxProfitPct: 15, confirmMs: 0, matchThreshold: 0.78, maxStartDiffMs: 6 * 3600_000,
+    commissionPct: {},
+  });
+  const pairs: string[] = [];
+  engine.on('pairs', () => pairs.push('pairs'));
+  const hcp = (book: 'polymarket' | 'thunderpick', ev: string, line: number) =>
+    quote({ key: `${book}:${ev}:hcp:${line}`, eventKey: `${book}:${ev}`, book, teamA: 'T1', teamB: 'Gen.G', market: { type: 'handicap', line } });
+  store.upsert(quote({ key: 'polymarket:1', book: 'polymarket', teamA: 'T1', teamB: 'Gen.G' }));
+  store.upsert(quote({ key: 'thunderpick:9', book: 'thunderpick', teamA: 'T1', teamB: 'GenG' }));
+  for (const line of [-1.5, 1.5]) {
+    store.upsert(hcp('polymarket', '1', line));
+    store.upsert(hcp('thunderpick', '9', line));
+  }
+  const inner = engine as unknown as { byKey: Map<string, unknown[]>; pairById: Map<string, unknown> };
+  try {
+    await flush();
+    const first = engine.matchedPairs();
+    assert.deepEqual(first.map((p) => p.id), ['polymarket:1|thunderpick:9', 'polymarket:1:hcp:-1.5|thunderpick:9:hcp:-1.5', 'polymarket:1:hcp:1.5|thunderpick:9:hcp:1.5']);
+    // Linha nova dos dois lados: os pares de antes saem os mesmos objetos, só o novo é criado.
+    store.upsert(hcp('polymarket', '1', 2.5));
+    store.upsert(hcp('thunderpick', '9', 2.5));
+    await flush();
+    const second = engine.matchedPairs();
+    assert.notEqual(second, first);
+    assert.equal(second.length, 4);
+    for (const p of first) assert.ok(second.includes(p), `${p.id} reaproveitado`);
+    const added = second.find((p) => p.id === 'polymarket:1:hcp:2.5|thunderpick:9:hcp:2.5');
+    assert.ok(added && !first.includes(added));
+    // Índices batem com a lista nova (o de chave tem cada par pelas duas chaves).
+    assert.equal(inner.pairById.size, 4);
+    for (const p of second) {
+      assert.equal(inner.pairById.get(p.id), p);
+      assert.ok(inner.byKey.get(p.leftKey)?.includes(p) && inner.byKey.get(p.rightKey)?.includes(p));
+    }
+    // Linha que sai: o par some dos dois índices.
+    store.remove('thunderpick:9:hcp:-1.5');
+    await flush();
+    assert.deepEqual(engine.matchedPairs().map((p) => p.id), ['polymarket:1|thunderpick:9', 'polymarket:1:hcp:1.5|thunderpick:9:hcp:1.5', 'polymarket:1:hcp:2.5|thunderpick:9:hcp:2.5']);
+    assert.ok(!inner.pairById.has('polymarket:1:hcp:-1.5|thunderpick:9:hcp:-1.5'));
+    assert.ok(!inner.byKey.get('polymarket:1:hcp:-1.5'));
+    assert.equal(pairs.length, 3);
   } finally {
     engine.stop();
   }

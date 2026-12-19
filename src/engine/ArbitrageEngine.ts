@@ -28,13 +28,32 @@ export interface EngineOptions {
   rematchGapMs?: number;
 }
 
-/** Mesmos pares, na mesma ordem, com a mesma orientação e score. */
-function samePairs(a: readonly MatchPair[], b: readonly MatchPair[]): boolean {
+/** Itens entre um `yield` e outro nas etapas finais do repareamento (comparar e indexar os pares). */
+const PAIR_STEP = 2048;
+
+/**
+ * Mesmos pares, na mesma ordem, com a mesma orientação e score. Em etapas: casas com milhares de
+ * jogos têm 15 mil pares ou mais. O par reaproveitado (`samePair`) é o mesmo objeto.
+ */
+function* samePairsSteps(a: readonly MatchPair[], b: readonly MatchPair[]): Generator<void, boolean, void> {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].swapped !== b[i].swapped || a[i].score !== b[i].score) return false;
+    const x = a[i];
+    const y = b[i];
+    if (x !== y && (x.id !== y.id || x.swapped !== y.swapped || x.score !== y.score)) return false;
+    if (i % PAIR_STEP === PAIR_STEP - 1) yield;
   }
   return true;
+}
+
+/**
+ * O par que já existe com as mesmas chaves, orientação e score (`prev`: pares de uma das chaves),
+ * ou undefined. Repareamento a cada poucos segundos recriava todos os pares e os ids: objetos que
+ * duravam até o próximo e iam para a geração velha do GC, que depois tinha que limpá-los.
+ */
+function samePair(prev: readonly MatchPair[] | undefined, leftKey: string, rightKey: string, swapped: boolean, score: number): MatchPair | undefined {
+  if (prev) for (const x of prev) if (x.leftKey === leftKey && x.rightKey === rightKey && x.swapped === swapped && x.score === score) return x;
+  return undefined;
 }
 
 const DEFAULT_FROZEN_MS = 30_000;
@@ -94,8 +113,16 @@ export function derivedPairs(winners: readonly MatchPair[], left: readonly Quote
   }
 }
 
-/** `derivedPairs` em etapas (`yield` a cada 64 jogos pareados), para o repareamento em fatias. */
-function* derivedSteps(winners: readonly MatchPair[], left: readonly Quote[] | DerivedIndex, right: readonly Quote[] | DerivedIndex): Generator<void, MatchPair[], void> {
+/**
+ * `derivedPairs` em etapas (`yield` a cada 64 jogos pareados), para o repareamento em fatias.
+ * `prev`: pares atuais do motor por chave; o par que não mudou sai o mesmo objeto (ver `samePair`).
+ */
+function* derivedSteps(
+  winners: readonly MatchPair[],
+  left: readonly Quote[] | DerivedIndex,
+  right: readonly Quote[] | DerivedIndex,
+  prev?: (key: string) => readonly MatchPair[] | undefined,
+): Generator<void, MatchPair[], void> {
   const leftBy = indexOf(left);
   const rightBy = indexOf(right);
   const out: MatchPair[] = [];
@@ -115,7 +142,9 @@ function* derivedSteps(winners: readonly MatchPair[], left: readonly Quote[] | D
       // Linha que não é número (handicap sem linha) não casa com nada, como no `sameMarket`.
       if (line !== undefined && Number.isNaN(line)) continue;
       const dr = markets.get(marketSig(m.type, line, m.map, m.period));
-      if (dr) out.push({ id: `${dl.key}|${dr.key}`, leftKey: dl.key, rightKey: dr.key, swapped, score: p.score });
+      if (!dr) continue;
+      const same = prev && samePair(prev(dl.key), dl.key, dr.key, swapped, p.score);
+      out.push(same || { id: `${dl.key}|${dr.key}`, leftKey: dl.key, rightKey: dr.key, swapped, score: p.score });
     }
   }
   return out;
@@ -319,33 +348,52 @@ export class ArbitrageEngine extends EventEmitter {
     if (matchAgain) {
       // Antes de parear: lista de bloqueio que mudar no meio pede outro repareamento depois.
       this.forceMatch = false;
-      this.winners = yield* matchSteps(s.anchors(this.left), indexRight(s.anchors(this.right)), {
+      const fresh = yield* matchSteps(s.anchors(this.left), indexRight(s.anchors(this.right)), {
         threshold: this.opts.matchThreshold,
         maxStartDiffMs: this.opts.maxStartDiffMs,
       });
+      this.winners = fresh.map((p) => samePair(this.byKey.get(p.leftKey), p.leftKey, p.rightKey, p.swapped, p.score) ?? p);
     }
     this.seen = now;
     const winners = this.winners;
-    const next = [...winners, ...(yield* derivedSteps(winners, s.derivedIndex(this.left), s.derivedIndex(this.right)))];
+    const derived = yield* derivedSteps(winners, s.derivedIndex(this.left), s.derivedIndex(this.right), (k) => this.byKey.get(k));
+    yield;
+    const next = winners.concat(derived);
     // Pareamento igual ao anterior: mantém o mesmo array, e quem montou grupos a partir dele
     // (ValueScanner, ThreeWayEngine) não precisa refazer nada.
-    if (samePairs(this.pairs, next)) return;
+    if (yield* samePairsSteps(this.pairs, next)) return;
+    // Índices novos em etapas (15 mil pares de uma vez levavam 20–60 ms): até a troca, as avaliações
+    // seguem com os de agora, que batem com `this.pairs`.
     const old = this.pairById;
-    this.pairs = next;
-    this.byKey = new Map();
-    this.pairById = new Map();
-    for (const p of next) {
-      this.pairById.set(p.id, p);
-      for (const k of [p.leftKey, p.rightKey]) {
-        const list = this.byKey.get(k);
-        if (list) list.push(p);
-        else this.byKey.set(k, [p]);
-      }
+    const byKey = new Map<string, MatchPair[]>();
+    const pairById = new Map<string, MatchPair>();
+    const add = (k: string, p: MatchPair) => {
+      const list = byKey.get(k);
+      if (list) list.push(p);
+      else byKey.set(k, [p]);
+    };
+    const repaired: string[] = [];
+    for (let i = 0; i < next.length; i++) {
+      const p = next[i];
+      pairById.set(p.id, p);
+      add(p.leftKey, p);
+      add(p.rightKey, p);
       // Par igual ao de antes já está em dia (odd nova e varredura cuidam dele): só o novo ou mudado faz conta.
       const o = old.get(p.id);
-      if (!o || o.swapped !== p.swapped || o.score !== p.score) this.repaired.add(p.id);
+      if (o !== p && (!o || o.swapped !== p.swapped || o.score !== p.score)) repaired.push(p.id);
+      if (i % PAIR_STEP === PAIR_STEP - 1) yield;
     }
-    for (const id of old.keys()) if (!this.pairById.has(id)) this.unpaired.add(id);
+    const unpaired: string[] = [];
+    let n = 0;
+    for (const id of old.keys()) {
+      if (!pairById.has(id)) unpaired.push(id);
+      if (++n % PAIR_STEP === 0) yield;
+    }
+    this.pairs = next;
+    this.byKey = byKey;
+    this.pairById = pairById;
+    for (const id of repaired) this.repaired.add(id);
+    for (const id of unpaired) this.unpaired.add(id);
     if (this.pairs.length !== before) {
       log.info(`${winners.length} eventos pareados entre ${this.left} e ${this.right} (${this.pairs.length - winners.length} mercados de handicap/total/mapa)`);
     }

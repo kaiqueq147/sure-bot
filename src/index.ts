@@ -1165,6 +1165,8 @@ if (config.llm.pairCheck && config.llm.apiKey) {
 }
 
 setInterval(() => {
+  // Sem painel aberto não há para quem mandar (a contagem de pares percorria todos os motores).
+  if (!server.clientCount()) return;
   const base = { type: 'sources', sources: sourceStatus(), health: health.list(), pairs: pairCount(), fx: fx.get() };
   let all: Record<string, [number, number]> | undefined;
   const counts = new Map<string, Record<string, number>>();
