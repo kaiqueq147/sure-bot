@@ -643,6 +643,13 @@
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
+  /** Selo do jogador de basquete: em quadra (verde, pulsando) ou no banco. */
+  const courtHtml = (l) =>
+    l?.court ? `<span class="ri-court ${l.court}" role="status"><i aria-hidden="true"></i>${l.court === 'on' ? 'Em quadra' : 'No banco'}</span>` : '';
+
+  /** "Jalen Suggs (ORL) mais 3,5" -> "Jalen Suggs" */
+  const playerName = (g) => String(g.selection ?? g.label ?? '').replace(/\s*\(.*$/, '').replace(/\s+(mais|menos)\b.*$/i, '').trim();
+
   function liveStatusHtml(g, now) {
     const l = g.live;
     if (l && (l.text || l.score)) {
@@ -651,7 +658,7 @@
         l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
           ? `<span class="live-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
           : '';
-      return `<div class="ri-live ${esc(l.state)}"><span class="ri-live-text">${esc(l.text)}</span>${bar}</div>`;
+      return `<div class="ri-live ${esc(l.state)}">${courtHtml(l)}<span class="ri-live-text">${esc(l.text)}</span>${bar}</div>`;
     }
     const msg =
       g.startTime && g.startTime > now
@@ -762,6 +769,19 @@
       if (l.current != null && prev.current != null && l.current !== prev.current) {
         pulse(el.querySelector('.ri-live-text'), 'bump');
         popDelta(el.querySelector('.ri-live-text'), l.current - prev.current);
+      }
+      // Jogador entrou ou saiu da quadra: pisca o selo e avisa na tela.
+      if (prev.court && l.court && prev.court !== l.court) {
+        pulse(el.querySelector('.ri-court'), 'swap');
+        pulse(el, l.court === 'on' ? 'flash-good' : 'flash-bad');
+        window.HeroToast?.({
+          good: l.court === 'on',
+          icon: l.court === 'on' ? 'activity' : 'arrow-left-right',
+          title: `${playerName(g)} ${l.court === 'on' ? 'entrou em quadra' : 'foi para o banco'}`,
+          body: `${g.label} · ${vsName(g.eventName)}${l.score ? ` · ${scoreText(l.score)}` : ''}`,
+          badge: l.court === 'on' ? 'Em quadra' : 'No banco',
+          sound: false,
+        });
       }
       if (prev.state !== l.state) {
         if (l.state === 'won' || (l.state === 'ahead' && prev.state !== 'won')) pulse(el, 'flash-good');

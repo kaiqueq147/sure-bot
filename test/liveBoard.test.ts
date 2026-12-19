@@ -181,3 +181,54 @@ test('quadro ao vivo: escanteio do time de 0:00 a 14:59 pela narração (bateu =
   assert.equal(pushed.filter((i) => i.listingId === 'c2').at(-1)?.live?.text, '0 escanteios do Barcelona · a janela acabou');
   board2.watch(new Set());
 });
+
+test('basquete: aposta de jogador avisa quando ele entra e sai da quadra (inPlay do Sofascore)', async () => {
+  const ev: SofaEvent & Record<string, unknown> = {
+    id: 60,
+    startTimestamp: 0,
+    homeTeam: { id: 1, name: 'Toronto Raptors' },
+    awayTeam: { id: 2, name: 'Golden State Warriors' },
+    homeScore: { current: 50 },
+    awayScore: { current: 48 },
+    status: { type: 'inprogress', description: '2nd quarter' },
+  };
+  const p = { player: { name: 'Jakob Poeltl' }, inPlay: false as boolean | undefined, statistics: { secondsPlayed: 600, points: 8, rebounds: 9, assists: 2 } };
+  const lineups = { home: { players: [p] }, away: { players: [] } };
+  const sofa = { get: async (path: string) => (path.includes('events/live') ? { events: [ev] } : path.includes('lineups') ? lineups : null) } as unknown as Sofascore;
+  const feed = new SofaLive('ws://nunca');
+  feed.watchSports = () => undefined;
+  const bets: LiveBet[] = [{ listingId: 'p', eventName: 'Toronto Raptors vs. Golden State Warriors', market: 'Reb.-Ast', selection: 'Jakob Poeltl (TOR) mais 12,5', score: null, sport: 'Basquete', pick: null }];
+  const pushed: LiveItem[][] = [];
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0 });
+  board.watch(new Set([1]));
+  const last = () => pushed.flat().filter((i) => i.listingId === 'p').at(-1)?.live?.court;
+  const settle = () => new Promise((r) => setTimeout(r, 25));
+  for (let i = 0; i < 100 && last() === undefined; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(last(), 'off', 'no banco');
+
+  // Entrou em quadra: o Sofascore marca inPlay e a próxima busca de lineups manda a mudança.
+  pushed.length = 0;
+  p.inPlay = true;
+  feed.apply({ id: 60, 'homeScore.current': 52 });
+  await settle();
+  assert.equal(last(), 'on');
+
+  // Sem mudança nenhuma: não manda de novo.
+  pushed.length = 0;
+  feed.apply({ id: 60, 'changes.changeTimestamp': 1 });
+  await settle();
+  assert.equal(pushed.length, 0);
+
+  // Saiu: avisa.
+  p.inPlay = false;
+  feed.apply({ id: 60, 'homeScore.current': 54 });
+  await settle();
+  assert.equal(last(), 'off');
+
+  // Intervalo: a informação deixa de valer e o selo some.
+  p.inPlay = true;
+  feed.apply({ id: 60, 'status.description': 'Halftime' });
+  await settle();
+  assert.equal(last(), undefined);
+  board.watch(new Set());
+});

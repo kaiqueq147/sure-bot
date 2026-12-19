@@ -320,6 +320,13 @@
 .bot-tab .ri-live.lost { --c: var(--b-red); }
 .bot-tab .ri-live.behind { --c: var(--b-amber); }
 .bot-tab .ri-live.wait { font-weight: 400; }
+/* Basquete: em quadra (verde, pulsando) ou no banco (apagado) */
+.bot-tab .ri-court { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--b-muted); background: rgba(160, 175, 200, .14); }
+.bot-tab .ri-court i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .7; }
+.bot-tab .ri-court.on { color: var(--b-green); background: rgba(112, 221, 180, .16); }
+.bot-tab .ri-court.on i { opacity: 1; animation: live-dot 1.4s ease-in-out infinite; }
+.bot-tab .ri-court.swap { animation: ri-bump .8s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { .bot-tab .ri-court :is(i, &.swap) { animation: none; } .bot-tab .ri-court.swap { animation: none; } }
 .bot-tab .live-bar { display: block; height: 6px; border-radius: 99px; background: var(--b-line); overflow: hidden; }
 .bot-tab .live-bar i { display: block; height: 100%; border-radius: inherit; background: var(--c); transition: width .7s cubic-bezier(.2, .8, .2, 1); }
 /* Ao vivo em tempo real: placar e cronômetro, animação quando sobe ponto e quando a aposta vira */

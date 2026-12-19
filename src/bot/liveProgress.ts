@@ -17,6 +17,8 @@ export interface LiveProgress {
   clock?: string;
   /** Placar "97:108" */
   score?: string;
+  /** Basquete, aposta de jogador: 'on' em quadra agora, 'off' no banco (some com o jogo parado ou fora do ar) */
+  court?: 'on' | 'off';
   /** Cronômetro do jogo para o painel rodar sozinho (sem ele, só o `clock` em texto) */
   timer?: LiveTimer;
   at: number;
@@ -205,13 +207,19 @@ export function findLiveEvent(events: SofaEvent[], home: string, away: string): 
   return events.find((e) => sameTeam(e.homeTeam.name, home) && sameTeam(e.awayTeam.name, away)) ?? events.find((e) => sameTeam(e.homeTeam.name, away) && sameTeam(e.awayTeam.name, home));
 }
 
+export interface SofaLineupPlayer {
+  player: { name: string; shortName?: string };
+  statistics?: Record<string, number>;
+  /** Basquete: está em quadra agora (cinco por time; muda a cada substituição) */
+  inPlay?: boolean;
+}
 export interface SofaLineups {
-  home?: { players?: Array<{ player: { name: string; shortName?: string }; statistics?: Record<string, number> }> };
-  away?: { players?: Array<{ player: { name: string; shortName?: string }; statistics?: Record<string, number> }> };
+  home?: { players?: SofaLineupPlayer[] };
+  away?: { players?: SofaLineupPlayer[] };
 }
 
 /** Estatística do jogador no jogo ao vivo (null se ainda não jogou; undefined se não achou). */
-export function lineupValue(lu: SofaLineups, e: SofaEvent, pick: PlayerPick): { name: string; value: number | null } | undefined {
+export function lineupValue(lu: SofaLineups, e: SofaEvent, pick: PlayerPick): { name: string; value: number | null; court?: 'on' | 'off' } | undefined {
   const want = norm(pick.player);
   const last = want.split(' ').pop() ?? want;
   const homeFirst = !pick.team || e.homeTeam.nameCode === pick.team || e.awayTeam.nameCode !== pick.team;
@@ -222,7 +230,7 @@ export function lineupValue(lu: SofaLineups, e: SofaEvent, pick: PlayerPick): { 
         const n = norm(x.player.name);
         return exact ? n === want : n.split(' ').pop() === last && n[0] === want[0];
       });
-      if (p) return { name: p.player.shortName ?? p.player.name, value: sofaPlayed(p.statistics) ? sofaValue(p.statistics!, pick.stat) : null };
+      if (p) return { name: p.player.shortName ?? p.player.name, value: sofaPlayed(p.statistics) ? sofaValue(p.statistics!, pick.stat) : null, ...(typeof p.inPlay === 'boolean' ? { court: p.inPlay ? ('on' as const) : ('off' as const) } : {}) };
     }
   }
   return undefined;

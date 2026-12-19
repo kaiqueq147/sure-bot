@@ -403,9 +403,9 @@ function sendPrefs(delay = 250) {
 // O bot.js avisa quando a aba Resultados abre ou fecha (muda a preferência `botLive`).
 window.HeroPrefs = () => sendPrefs(0);
 /** Aviso do bot (green/red de aposta pega): toque de moedas no green e o aviso na tela, que abre a aba do bot. */
-window.HeroToast = ({ good, title, body, badge }) => {
-  if (state.sound && good) playSound('cash');
-  showToast({ label: 'Bot', icon: good ? 'circle-check' : 'circle-x', color: good ? '#70ddb4' : '#ff8f9b' }, { title, body, badge, go: () => state.tab !== 'bot' && setTab('bot') });
+window.HeroToast = ({ good, title, body, badge, icon, sound = true }) => {
+  if (state.sound && good && sound) playSound('cash');
+  showToast({ label: 'Bot', icon: icon ?? (good ? 'circle-check' : 'circle-x'), color: good ? '#70ddb4' : '#ff8f9b' }, { title, body, badge, go: () => state.tab !== 'bot' && setTab('bot') });
 };
 
 function connect() {

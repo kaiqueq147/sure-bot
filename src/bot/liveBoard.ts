@@ -224,7 +224,12 @@ export class LiveBoard {
     if (w.player) {
       const lu = this.lineups.get(e.id)?.value;
       const hit = lu ? lineupValue(lu, e, w.player) : undefined;
+      // Em quadra ou no banco: só no basquete, com a bola rolando (no intervalo e depois do jogo a informação não vale).
+      const playing = w.slug === 'basketball' && e.status?.type === 'inprogress' && !/half|pause|break|interval/i.test(e.status.description ?? '');
+      const court = playing ? (hit ? hit.court : w.live?.court) : undefined;
       w.live = hit ? { ...playerProgress(hit.value, w.player), ...base } : (w.live ? { ...w.live, ...base } : { state: 'even', text: '', ...base });
+      if (court) w.live.court = court;
+      else delete w.live.court;
       return;
     }
     if (w.cond) {
@@ -355,7 +360,7 @@ export class LiveBoard {
     const byUser = new Map<number, LiveItem[]>();
     for (const w of this.watched.values()) {
       const l = w.live;
-      const sig = l ? JSON.stringify([l.state, l.text, l.current, l.target, l.clock, l.score, l.timer?.running, l.timer?.mode]) : 'null';
+      const sig = l ? JSON.stringify([l.state, l.text, l.current, l.target, l.clock, l.score, l.timer?.running, l.timer?.mode, l.court]) : 'null';
       if (sig === w.sent) continue;
       w.sent = sig;
       for (const u of w.users) {
