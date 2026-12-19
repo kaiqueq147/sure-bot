@@ -1289,17 +1289,23 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
 .feed .quote-card > .bet-lines .line-status td { display: flex; justify-content: flex-start; gap: 4px; padding: 0; overflow: hidden; }
 .feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) { display: none; }
 .feed .quote-card > .bet-lines .line-status td > :is(.odds-age.stale, .liq:not([hidden])) {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 20px; padding: 0 7px;
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 9px 0 7px; box-sizing: border-box;
   border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: help;
+  font-variant-numeric: tabular-nums;
   color: #ffd98a; background: rgba(255, 184, 77, .12); border: 1px solid rgba(255, 184, 77, .35);
 }
-.feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) > span { overflow: hidden; text-overflow: ellipsis; }
+/* O tempo nunca encolhe; a liquidez (mais longa) é a que corta, com reticências. */
+.feed .quote-card > .bet-lines .line-status td > .odds-age.stale { flex: none; }
+.feed .quote-card > .bet-lines .line-status td > .liq:not([hidden]) { flex: 0 1 auto; }
+/* Texto com a mesma caixa do ícone (line-height = altura do ícone) para os dois ficarem no mesmo centro. */
+.feed .quote-card > .bet-lines .line-status td > :is(.odds-age, .liq) > span { overflow: hidden; text-overflow: ellipsis; line-height: 13px; }
 .feed .quote-card > .bet-lines .line-status td > :is(.odds-age.stale, .liq:not([hidden]))::before {
-  content: ""; flex: none; width: 11px; height: 11px; background: currentColor;
+  content: ""; flex: none; width: 13px; height: 13px; background: currentColor;
   -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat;
 }
 .feed .quote-card > .bet-lines .line-status .odds-age { --ico: url(/icons/ui/clock.svg); }
-.feed .quote-card > .bet-lines .line-status .liq { --ico: url(/icons/ui/triangle-alert.svg); color: #ffb3ba; background: rgba(255, 93, 108, .12); border-color: rgba(255, 93, 108, .35); }
+.feed .quote-card > .bet-lines .line-status .liq { --ico: url(/icons/ui/triangle-alert.svg); }
+.feed .quote-card > .bet-lines .line-status td > .liq:not([hidden]) { color: #ffb3ba; background: rgba(255, 93, 108, .12); border-color: rgba(255, 93, 108, .35); }
 .feed .quote-card > .bet-lines:has(> tbody:nth-of-type(3):not([hidden])) .line-status { left: 9px; right: 9px; bottom: 7px; }
 .feed .quote-card > .card-detail { flex: none; margin-top: auto; }
 /* 1X2 (três casas lado a lado): coluna estreita, odd e valor em linhas separadas; altura fixa maior,

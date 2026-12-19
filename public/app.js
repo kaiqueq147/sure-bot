@@ -1260,7 +1260,8 @@ function renderCalc(entry) {
     if (leg.maxStake != null) {
       const low = stake > leg.maxStake;
       liq.hidden = !low;
-      $('.liq-text', liq).textContent = low ? `máx ${fmtMoney(leg.maxStake)}` : '';
+      // Selo curto (valor inteiro, para caber ao lado do "há 2min"); o valor exato fica no title.
+      $('.liq-text', liq).textContent = low ? `máx $ ${Math.floor(leg.maxStake).toLocaleString('pt-BR')}` : '';
       liq.title = low ? `Liquidez insuficiente: o livro aceita até ${fmtMoney(leg.maxStake)}` : '';
       $('.audit-liquidity', audit).textContent = `Liquidez no livro: ${fmtMoney(leg.maxStake)}`;
     } else {
