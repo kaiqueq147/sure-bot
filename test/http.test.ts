@@ -211,3 +211,24 @@ test('servidor: HTML aponta CSS/JS com ?v= da versão e essas URLs ficam em cach
 test('wireJson: números quebrados com 6 casas, inteiros e textos intactos', () => {
   assert.equal(wireJson({ odds: 27.77777777777778, at: 1796800731058, p: 0.03594546205756783, s: 'x' }), '{"odds":27.777778,"at":1796800731058,"p":0.035945,"s":"x"}');
 });
+
+test('HttpClient com concurrency: até N requisições juntas, as outras esperam a vez', async () => {
+  const { HttpClient } = await import('../src/sources/impit.js');
+  const h = new HttpClient({ concurrency: 3 });
+  let active = 0;
+  let peak = 0;
+  (h as unknown as { ensure: () => Promise<unknown> }).ensure = async () => ({
+    fetch: async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 15));
+      active--;
+      return { status: 200, headers: { get: () => null }, text: async () => 'ok' };
+    },
+  });
+  const t = Date.now();
+  const rs = await Promise.all(Array.from({ length: 9 }, (_, i) => h.get(`https://x/${i}`)));
+  assert.equal(rs.every((r) => r.status === 200), true);
+  assert.equal(peak, 3);
+  assert.ok(Date.now() - t < 9 * 15, 'em paralelo, não uma por vez');
+});

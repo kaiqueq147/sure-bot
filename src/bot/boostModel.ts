@@ -560,8 +560,12 @@ export class BoostAnalyzer {
       .sort((a, b) => b.startTimestamp - a.startTimestamp)
       .slice(0, 20);
     const games: PlayerGame[] = [];
-    for (const e of events) {
-      const st = sofaNeedsDetail(pick) ? await sofa.playerEventStats(e.id, who.id) : ev?.statisticsMap?.[String(e.id)];
+    // Estatística de cada jogo em paralelo (o cliente do Sofascore limita quantas saem juntas).
+    const stats = await Promise.all(
+      events.map((e) => (sofaNeedsDetail(pick) ? sofa.playerEventStats(e.id, who.id).catch(() => null) : Promise.resolve(ev?.statisticsMap?.[String(e.id)]))),
+    );
+    for (const [i, e] of events.entries()) {
+      const st = stats[i];
       if (!st) continue;
       const teamId = ev?.playedForTeamMap?.[String(e.id)];
       const home = teamId ? e.homeTeam.id === teamId : true;
@@ -680,8 +684,10 @@ export class BoostAnalyzer {
         }
       }
     }
-    for (const { pick, text } of q.players) {
-      const ph = await this.player(pick).catch(() => null);
+    // Jogadores do combo em paralelo.
+    const phs = await Promise.all(q.players.map(({ pick }) => this.player(pick).catch(() => null)));
+    for (const [i, { pick, text }] of q.players.entries()) {
+      const ph = phs[i]!;
       if (!ph || ph.n < MIN_GAMES) return { hist: null, notes: [`${pick.player}: ${ph ? `só ${ph.n} jogos` : 'sem histórico'}`] };
       p *= rate(ph.hits, ph.n);
       n = Math.min(n, ph.n);

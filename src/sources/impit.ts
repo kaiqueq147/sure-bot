@@ -40,6 +40,8 @@ export interface HttpClientOptions {
   headers?: Record<string, string>;
   /** Sem fila: as requisições saem juntas (API sem WAF sensível a rajada, ex.: Sofascore ao vivo) */
   parallel?: boolean;
+  /** Até N requisições ao mesmo tempo (as outras esperam a vez); sem isso, uma por vez */
+  concurrency?: number;
 }
 
 export interface HttpResponse {
@@ -55,6 +57,8 @@ export class HttpClient {
   private creating?: Promise<ImpitLike>;
   private queue: Promise<unknown> = Promise.resolve();
   private lastAt = 0;
+  private active = 0;
+  private waiting: Array<() => void> = [];
   private readonly logger;
 
   constructor(private readonly opts: HttpClientOptions, label = "http") {
@@ -101,9 +105,23 @@ export class HttpClient {
       }
     };
     if (this.opts.parallel) return run();
+    const n = this.opts.concurrency ?? 1;
+    if (n > 1) return this.slot(n, run);
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => undefined);
     return p;
+  }
+
+  /** Roda `fn` quando houver vaga entre as `n` simultâneas. */
+  private async slot<T>(n: number, fn: () => Promise<T>): Promise<T> {
+    if (this.active >= n) await new Promise<void>((r) => this.waiting.push(r));
+    this.active++;
+    try {
+      return await fn();
+    } finally {
+      this.active--;
+      this.waiting.shift()?.();
+    }
   }
 
   get(url: string, headers?: Record<string, string>): Promise<HttpResponse> {

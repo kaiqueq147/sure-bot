@@ -640,7 +640,8 @@ if (config.bot.enabled) {
             },
             // O token do Sofascore fica preso à sessão: um cliente só para ele.
             config.bot.captchaKey
-              ? (sofaClient = new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 400 }, 'sofascore'), config.bot.captchaKey))
+              ? // Até 6 juntas (o histórico de um jogo pede ~50: estatísticas dos últimos 10 jogos de cada time).
+                (sofaClient = new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, concurrency: 6, minGapMs: 60 }, 'sofascore'), config.bot.captchaKey))
               : undefined,
           )
         : undefined,

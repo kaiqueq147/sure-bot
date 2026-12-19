@@ -129,6 +129,7 @@ export class BoostBot {
   stop(): void {
     clearInterval(this.timer);
     clearInterval(this.modelTimer);
+    this.modelTimer = undefined;
     clearInterval(this.resultTimer);
   }
 
@@ -162,9 +163,15 @@ export class BoostBot {
         return best;
       };
       let changed = false;
-      for (let i = 0; i < max && Date.now() - started < budgetMs; i++) {
+      let more = false;
+      for (let i = 0; ; i++) {
         const l = next();
         if (!l) break;
+        // Acabou o tempo desta rodada com fila: a próxima começa logo (não espera o intervalo).
+        if (i >= max || Date.now() - started >= budgetMs) {
+          more = true;
+          break;
+        }
         done.add(l.id);
         const a = await this.analyzer.analyze(l).catch((err) => {
           log.warn(`modelo: análise de ${l.eventName} falhou`, err);
@@ -176,6 +183,7 @@ export class BoostBot {
       }
       // Filtro do modelo ligado: as aumentadas que ficaram boas entram agora.
       if (changed) this.kick();
+      if (more && this.modelTimer) setTimeout(() => void this.modelTick(), 1_000).unref?.();
     } finally {
       this.modelRunning = false;
     }
