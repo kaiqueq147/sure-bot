@@ -33,7 +33,10 @@ delas.
 - event loop: p50 0,2–0,3 ms · p99 20–25 · p99.9 85–160 · máx 215–375;
 - fila ocupada 29–35 s; GC ~4–5% do tempo;
 - maiores rótulos: `EV (grupos)` 4–5 s, `EV` 3,5–4,4 s, `grupos 3 vias` 2,6–3,5 s, `varredura 3 vias` ~3 s;
-- rotas: `/api/bot` 43–46 ms, `/api/bot-results` 20 ms, `/internal/promos` p50 ~46 ms.
+- rotas: `/api/bot` 43–46 ms, `/api/bot-results` 20 ms, `/internal/promos` p50 ~46 ms;
+- thread principal em ~58% de um núcleo (processo inteiro ~75–85%) e `/health` de dentro do
+  container com p50 ~1,5 ms e p99 23–34 ms (`sonda.js` da `otimizar-node`, via
+  `~/.claude/skills/otimizar-node/scripts/no-railway.sh hero-sures …/sonda.js SECS=15`).
 
 Mudança que piore esses números não sobe.
 
@@ -118,6 +121,12 @@ Vale para fonte (casa), motor, varredura e rota. Os moldes são código que já 
   Dockerfile já tem `--max-semi-space-size=64`. O WS da Polymarket manda ~1.900 mensagens/s, a
   maior com 0,22 MB.
 - **Ruído:** Cloudbet com 403 é bloqueio de região (o servidor sai por Amsterdã), esperado.
+- **Scripts pelo ssh:**
+  - No Windows o `npx` passa pelo `cmd.exe`, que corta a linha em ~8 KB ("Linha de comando muito
+    longa"). O `no-railway.sh` sobe em pedaços o que passa de ~6 KB de base64.
+  - O ssh às vezes corta uma saída grande no meio. O `baixar-dump.sh` confere o gzip e tenta de
+    novo.
+  - Cada dump (`/internal/quotes`, ~24 MB de JSON) segura o event loop ~160 ms.
 - **Próximos candidatos (não feitos):**
   - montar os grupos do EV e do 3 vias de forma incremental (hoje refazem tudo a cada ~2–3 s,
     ~9% do thread principal);
