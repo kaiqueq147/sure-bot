@@ -54,6 +54,31 @@ const maxUnder = (line: number) => Math.ceil(line) - 1;
 
 const left = (n: number) => (n === 1 ? 'falta 1' : `faltam ${n}`);
 
+const SINGULAR: Record<string, string> = { escanteios: 'escanteio', 'cartões': 'cartão', gols: 'gol', impedimentos: 'impedimento', chutes: 'chute', 'chutes a gol': 'chute a gol', faltas: 'falta' };
+const qty = (n: number, label: string) => `${n} ${n === 1 ? (SINGULAR[label] ?? label) : label}`;
+
+/**
+ * Aposta de time sobre um número do jogo (escanteios, cartões, gols; no jogo, num tempo ou numa
+ * janela de minutos). `whose` = "do Barcelona" / "no jogo"; `when` = "até 14:59"; `ended` = essa
+ * parte do jogo já acabou (o número é o final). Over que bateu = won; under que estourou = lost.
+ */
+export function condProgress(c: { op: 'gt' | 'lt' | 'eq'; v: number }, value: number, label: string, whose: string, when: string, ended: boolean): Progress | undefined {
+  const tail = [whose, when].filter(Boolean).join(' ');
+  if (c.op === 'gt') {
+    const need = needOver(c.v);
+    if (value >= need) return { state: 'won', text: `${qty(value, label)} ${whose} · já bateu`.trim(), current: value, target: need };
+    if (ended) return { state: 'lost', text: `${qty(value, label)} ${whose} · ${when ? 'a janela' : 'o jogo'} acabou`.trim(), current: value, target: need };
+    return { state: 'behind', text: `${value} de ${qty(need, label)} ${tail} · ${left(need - value)}`, current: value, target: need };
+  }
+  if (c.op === 'lt') {
+    const max = maxUnder(c.v);
+    if (value > max) return { state: 'lost', text: `${qty(value, label)} ${whose} · passou do limite de ${max}`.trim(), current: value, target: max };
+    if (ended) return { state: 'won', text: `${qty(value, label)} ${whose} · terminou dentro do limite`.trim(), current: value, target: max };
+    return { state: 'ahead', text: `${qty(value, label)} ${tail} · pode até ${max}`, current: value, target: max };
+  }
+  return undefined;
+}
+
 /**
  * Aposta de jogador: valor atual da estatística contra a linha (`value` null = ainda não jogou).
  * O texto não repete o nome: o painel já mostra a aposta no título.

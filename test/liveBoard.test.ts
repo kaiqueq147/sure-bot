@@ -126,3 +126,58 @@ test('Sofascore: pede com If-None-Match e o 304 reaproveita o que já tinha', as
   assert.deepEqual(await s.get('event/1/lineups', 0), { v: 1 });
   assert.equal(sent[1]?.['if-none-match'], 'W/"a"');
 });
+
+test('quadro ao vivo: escanteio do time de 0:00 a 14:59 pela narração (bateu = green na hora; janela passou = red)', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const ev: SofaEvent & Record<string, unknown> = {
+    id: 70,
+    startTimestamp: now - 600,
+    homeTeam: { id: 1, name: 'FC Barcelona' },
+    awayTeam: { id: 2, name: 'Villarreal' },
+    homeScore: { current: 0 },
+    awayScore: { current: 0 },
+    status: { type: 'inprogress', description: '1st half' },
+    time: { currentPeriodStartTimestamp: now - 600, initial: 0 },
+  };
+  let comments: unknown[] = [{ type: 'cornerKick', isHome: true, time: 4, periodName: '1ST', id: 1 }]; // do Villarreal
+  const sofa = {
+    get: async (path: string) => (path.includes('events/live') ? { events: [ev] } : null),
+    eventComments: async () => comments,
+    eventIncidents: async () => [],
+  } as unknown as Sofascore;
+  const feed = new SofaLive('ws://nunca');
+  feed.watchSports = () => undefined;
+  const bets: LiveBet[] = [
+    { listingId: 'c', eventName: 'Barcelona vs. Villarreal', market: '15 minutos - Barcelona total de escanteios batidos de 0:00 a 14:59', selection: 'Mais de 0,5', score: null, sport: 'Futebol', pick: null },
+  ];
+  const pushed: LiveItem[] = [];
+  const decided: string[] = [];
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(...items), { refreshMs: 3_600_000, statsMs: 0, lineupsMs: 0, onDecided: (it) => decided.push(...it.map((i) => `${i.listingId}:${i.live?.state}`)) });
+  const last = () => pushed.filter((i) => i.listingId === 'c').at(-1)?.live;
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 5));
+  };
+  board.watch(new Set([1]));
+  await until(() => !!last()?.text);
+  assert.equal(last()?.text, '0 de 1 escanteio do Barcelona até 14:59 · falta 1');
+  assert.equal(last()?.state, 'behind');
+
+  // A narração traz o escanteio do Barcelona aos 11:xx: green na hora.
+  comments = [{ type: 'cornerKick', isHome: false, time: 12, periodName: '1ST', id: 2 }, ...comments];
+  feed.apply({ id: 70, 'changes.changeTimestamp': 1 });
+  await until(() => last()?.state === 'won');
+  assert.equal(last()?.text, '1 escanteio do Barcelona · já bateu');
+  assert.deepEqual(decided, ['c:won']);
+  board.watch(new Set());
+
+  // Outra aposta (mesmo mercado), mas a narração já passou dos 15 minutos sem escanteio do Barcelona: red.
+  comments = [{ type: 'freeKickWon', isHome: true, time: 17, periodName: '1ST', id: 3 }, { type: 'cornerKick', isHome: true, time: 4, periodName: '1ST', id: 1 }];
+  bets[0] = { ...bets[0]!, listingId: 'c2' };
+  pushed.length = 0;
+  const board2 = new LiveBoard(() => bets, sofa, new SofaLive('ws://nunca'), (_u, items) => pushed.push(...items), { refreshMs: 3_600_000, statsMs: 0, lineupsMs: 0 });
+  (board2 as unknown as { feed: SofaLive }).feed.watchSports = () => undefined;
+  board2.watch(new Set([1]));
+  await until(() => pushed.some((i) => i.live?.state === 'lost'));
+  assert.equal(pushed.filter((i) => i.listingId === 'c2').at(-1)?.live?.text, '0 escanteios do Barcelona · a janela acabou');
+  board2.watch(new Set());
+});

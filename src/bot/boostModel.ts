@@ -4,7 +4,7 @@ import type { Game, PromoListing } from '../types.js';
 import { isSport } from '../core/sports.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
-import { average, count, gameRec, parseQuery, pickSofaTeams, STAT_NAME, statsOf, type Cond, type GameRec, type TeamLeg } from './marketHistory.js';
+import { average, count, gameRec, isWin, parseQuery, perLabel, pickSofaTeams, STAT_NAME, statsOf, timelineNeeds, type Cond, type GameRec, type SofaComment, type SofaIncident, type TeamLeg } from './marketHistory.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, sofaTimer, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
 import {
   ESPN_COMMON,
@@ -594,17 +594,33 @@ export class BoostAnalyzer {
     return null;
   }
 
-  /** Últimos jogos do time no Sofascore; `withStats` traz chutes, escanteios e cartões (10 jogos). */
-  private async sofaGames(name: string, sport: string, game: string | null, withStats: boolean): Promise<{ name: string; games: GameRec[] } | null> {
+  /**
+   * Últimos jogos do time no Sofascore; `withStats` traz chutes, escanteios e cartões (10 jogos) e
+   * `timeline` os lances com minuto (mercados de janela, "de 0:00 a 14:59").
+   */
+  private async sofaGames(
+    name: string,
+    sport: string,
+    game: string | null,
+    withStats: boolean,
+    timeline: { comments: boolean; incidents: boolean } = { comments: false, incidents: false },
+  ): Promise<{ name: string; games: GameRec[] } | null> {
     const t = await this.sofaTeam(name, sport, game);
     if (!t) return null;
-    const games: GameRec[] = [];
-    for (const e of t.events.slice(0, withStats ? 10 : 20)) {
-      const st = withStats ? await this.sofa!.eventStats(e.id).catch(() => null) : null;
-      const g = gameRec(e, t.id, sport, st);
-      if (g) games.push(g);
-    }
-    return { name: t.name, games };
+    const sofa = this.sofa!;
+    const list = t.events.slice(0, withStats || timeline.comments || timeline.incidents ? 10 : 20);
+    // Os jogos em paralelo (cada um: estatísticas, narração e lances, conforme o mercado pede).
+    const games = await Promise.all(
+      list.map(async (e) => {
+        const [st, comments, incidents] = await Promise.all([
+          withStats ? sofa.eventStats(e.id).catch(() => null) : null,
+          timeline.comments ? sofa.eventComments<SofaComment>(e.id).catch(() => null) : null,
+          timeline.incidents ? sofa.eventIncidents<SofaIncident>(e.id).catch(() => null) : null,
+        ]);
+        return gameRec(e, t.id, sport, st, timeline.comments || timeline.incidents ? { comments, incidents } : null);
+      }),
+    );
+    return { name: t.name, games: games.filter((g): g is GameRec => !!g) };
   }
 
   /**
@@ -621,9 +637,9 @@ export class BoostAnalyzer {
     if (!q || (!q.team.length && !q.players.length && !q.unknown.length)) return null;
     if (q.unknown.length) return { hist: null, notes: [`sem histórico para: ${q.unknown.join(' + ')}`.slice(0, 300)] };
     const cache = new Map<string, Promise<{ name: string; games: GameRec[] } | null>>();
-    const load = (name: string, withStats: boolean) => {
-      const key = `${norm(name)}|${withStats}`;
-      if (!cache.has(key)) cache.set(key, this.sofaGames(name, sport, game, withStats));
+    const load = (name: string, withStats: boolean, tl = { comments: false, incidents: false }) => {
+      const key = `${norm(name)}|${withStats}|${tl.comments}|${tl.incidents}`;
+      if (!cache.has(key)) cache.set(key, this.sofaGames(name, sport, game, withStats, tl));
       return cache.get(key)!;
     };
     const groups = new Map<string, TeamLeg[]>();
@@ -637,15 +653,16 @@ export class BoostAnalyzer {
       const [hn, an] = legs[0]!.teams;
       const cond: Cond = legs.length === 1 ? legs[0]!.cond : { k: 'and', c: legs.map((x) => x.cond) };
       const withStats = [...statsOf(cond)].some((st) => st !== 'score');
-      const H = await load(hn, withStats);
-      const A = an ? await load(an, withStats) : null;
+      const tl = timelineNeeds(cond);
+      const [H, A] = await Promise.all([load(hn, withStats, tl), an ? load(an, withStats, tl) : null]);
       if (!H || (an && !A)) return { hist: null, notes: [`sem histórico de ${!H ? hn : an} no Sofascore`] };
       const ch = count(cond, H.games);
       const ca = A ? count(cond, A.games, true) : null;
       const few = ch.n < MIN_GAMES ? H.name : ca && ca.n < MIN_GAMES ? A!.name : null;
       if (few) {
         const st = [...statsOf(cond)].find((x) => x !== 'score');
-        return { hist: null, notes: [`${few}: poucos jogos${st ? ` com ${STAT_NAME[st]}` : ''} no histórico`] };
+        const byMinute = tl.comments ? ' por minuto (a liga não tem narração no Sofascore)' : tl.incidents ? ' por minuto' : '';
+        return { hist: null, notes: [`${few}: poucos jogos${st ? ` com ${STAT_NAME[st]}` : ''}${byMinute} no histórico`] };
       }
       p *= ca ? (rate(ch.k, ch.n) + rate(ca.k, ca.n)) / 2 : rate(ch.k, ch.n);
       n = Math.min(n, ch.n, ca?.n ?? Infinity);
@@ -655,7 +672,7 @@ export class BoostAnalyzer {
       // Média do número apostado (chutes, escanteios, gols do time...)
       if (cond.k === 'cmp' && cond.who !== 'diff' && (cond.stat !== 'score' || cond.who !== 'sum')) {
         const fmt = (v: number | null) => (v == null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }));
-        const what = STAT_NAME[cond.stat];
+        const what = `${STAT_NAME[cond.stat]}${isWin(cond.per) ? ` ${perLabel(cond.per)}` : ''}`;
         if (cond.who === 'sum') notes.push(`média de ${what} por jogo: ${H.name} ${fmt(average(cond, H.games))}${A ? ` · ${A.name} ${fmt(average(cond, A.games, true))}` : ''}`);
         else {
           const [mine, other, mineAway] = cond.who === 'h' ? [H, A, false] : [A, H, true];

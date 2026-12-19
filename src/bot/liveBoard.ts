@@ -11,10 +11,11 @@
  *  - Aposta decidida (bateu, estourou ou o jogo acabou): avisa `onDecided` para conferir na casa.
  */
 import { createLogger } from '../core/logger.js';
-import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
+import type { Sofascore, SofaEvent, SofaEventStats } from '../sources/sofascore.js';
 import type { SofaLive } from '../sources/sofaLive.js';
 import { sofaSport, splitTeams, type Pick } from './boostModel.js';
-import { findLiveEvent, lineupValue, playerProgress, sofaClock, sofaTimer, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
+import { condProgress, findLiveEvent, lineupValue, playerProgress, sofaClock, sofaTimer, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
+import { condValue, gameRec, isWin, mentioned, parseQuery, perLabel, STAT_NAME, timelineNeeds, winOf, type Cond, type SofaComment, type SofaIncident } from './marketHistory.js';
 import { parsePlayerPick, type PlayerPick } from './playerStats.js';
 
 const log = createLogger('ao-vivo');
@@ -34,9 +35,25 @@ export interface LiveItem {
   live: LiveProgress | null;
 }
 
+type CmpCond = Extract<Cond, { k: 'cmp' }>;
+
+/** Números do jogo além do placar (estatísticas, narração, lances), buscados no ritmo de `statsMs`. */
+interface Extra {
+  at: number;
+  busy?: boolean;
+  again?: boolean;
+  timer?: NodeJS.Timeout;
+  stats?: SofaEventStats | null;
+  comments?: SofaComment[] | null;
+  incidents?: SofaIncident[] | null;
+}
+
 interface Watched {
   bet: LiveBet;
   player: PlayerPick | null;
+  /** Aposta de time num número do jogo (escanteios, cartões, gols numa janela de minutos...) */
+  cond?: CmpCond;
+  teams?: [string, string];
   slug: string | null;
   eventId?: number;
   users: Set<number>;
@@ -50,6 +67,8 @@ interface Watched {
 export interface LiveBoardOptions {
   refreshMs?: number;
   lineupsMs?: number;
+  /** Estatísticas, narração e lances do jogo (mercados de escanteio, cartão, janela de minutos) (ms) */
+  statsMs?: number;
   /** De quanto em quanto tempo relê a lista ao vivo inteira para corrigir o estado (ms) */
   reseedMs?: number;
   /** Aposta decidida no jogo (bateu, estourou) ou o jogo acabou: hora de pedir o resultado à casa */
@@ -68,6 +87,8 @@ export class LiveBoard {
   private pullTimer?: NodeJS.Timeout;
   private readonly refreshMs: number;
   private readonly lineupsMs: number;
+  private readonly statsMs: number;
+  private extras = new Map<number, Extra>();
   private readonly onDecided?: (items: LiveItem[]) => void;
 
   constructor(
@@ -80,6 +101,7 @@ export class LiveBoard {
   ) {
     this.refreshMs = opts.refreshMs ?? 15_000;
     this.lineupsMs = opts.lineupsMs ?? 2_000;
+    this.statsMs = opts.statsMs ?? 4_000;
     this.onDecided = opts.onDecided;
     this.reseedMs = opts.reseedMs ?? 120_000;
     feed.onChange((id) => this.changed(id));
@@ -133,7 +155,7 @@ export class LiveBoard {
           const w = next.get(bet.listingId) ?? this.watched.get(bet.listingId);
           const player = parsePlayerPick(bet.market, bet.selection, bet.sport);
           const slug = player ? (player.sport === 'soccer' ? 'football' : 'basketball') : sofaSport(bet.sport);
-          const item: Watched = w ? { ...w, bet, users: next.has(bet.listingId) ? w.users : new Set() } : { bet, player, slug, users: new Set(), live: null };
+          const item: Watched = w ? { ...w, bet, users: next.has(bet.listingId) ? w.users : new Set() } : { bet, player, slug, users: new Set(), live: null, ...condOf(bet, player, slug) };
           item.users.add(u);
           next.set(bet.listingId, item);
         }
@@ -165,6 +187,8 @@ export class LiveBoard {
       for (const w of next.values()) this.recompute(w, now);
       this.flush();
       for (const id of new Set([...next.values()].filter((w) => w.player && w.eventId).map((w) => w.eventId!))) this.pullLineups(id);
+      for (const id of new Set([...next.values()].filter((w) => w.cond && w.eventId).map((w) => w.eventId!))) this.pullExtra(id);
+      for (const id of this.extras.keys()) if (![...next.values()].some((w) => w.eventId === id)) this.extras.delete(id);
     } catch (err) {
       log.warn('não consegui atualizar o ao vivo', err);
     } finally {
@@ -183,6 +207,7 @@ export class LiveBoard {
     for (const w of list) this.recompute(w, now);
     this.flush();
     if (list.some((w) => w.player)) this.pullLineups(eventId);
+    if (list.some((w) => w.cond && !decided(w))) this.pullExtra(eventId);
   }
 
   /** Recalcula o andamento de uma aposta com o estado atual do jogo (estatísticas do último lineups). */
@@ -202,6 +227,13 @@ export class LiveBoard {
       w.live = hit ? { ...playerProgress(hit.value, w.player), ...base } : (w.live ? { ...w.live, ...base } : { state: 'even', text: '', ...base });
       return;
     }
+    if (w.cond) {
+      const p = this.condLive(w, w.cond, e as unknown as SofaEvent, now);
+      if (p) {
+        w.live = { ...p, ...base };
+        return;
+      }
+    }
     if (w.bet.pick && hs != null && as != null) {
       w.live = { ...teamProgress(w.bet.pick, hs, as, w.slug === 'football' ? 'gols' : 'pontos'), ...base };
       return;
@@ -210,16 +242,77 @@ export class LiveBoard {
     w.live = { state: 'even', text: '', ...base };
   }
 
-  /** Jogos com aposta de jogador rolando agora (fora do intervalo): pede as estatísticas. */
+  /** Jogos com aposta de jogador ou de número do jogo rolando agora (fora do intervalo): pede os números. */
   private pullPlaying(): void {
-    const ids = new Set<number>();
+    const lineups = new Set<number>();
+    const extra = new Set<number>();
     for (const w of this.watched.values()) {
-      if (!w.player || !w.eventId) continue;
+      if ((!w.player && !w.cond) || !w.eventId) continue;
       const e = this.feed.event(w.eventId);
       if (!e || e.status?.type !== 'inprogress' || /half|pause|break|interval/i.test(e.status.description ?? '')) continue;
-      ids.add(w.eventId);
+      if (w.player) lineups.add(w.eventId);
+      if (w.cond && !decided(w)) extra.add(w.eventId);
     }
-    for (const id of ids) this.pullLineups(id);
+    for (const id of lineups) this.pullLineups(id);
+    for (const id of extra) this.pullExtra(id);
+  }
+
+  /**
+   * Andamento da aposta num número do jogo: monta o jogo como no histórico (estatísticas, narração,
+   * lances) e confere a condição. undefined = os números ainda não chegaram.
+   */
+  private condLive(w: Watched, c: CmpCond, e: SofaEvent, now: number) {
+    const x = this.extras.get(e.id);
+    if (!x || !w.teams) return undefined;
+    const need = timelineNeeds(c);
+    const g = gameRec(e, e.homeTeam.id, 'football', x.stats ?? null, need.comments || need.incidents ? { comments: x.comments, incidents: x.incidents } : null);
+    if (!g) return undefined;
+    // Ordem da casa trocada no Sofascore: o "casa" da aposta é o visitante lá.
+    const flip = mentioned(e.homeTeam.name, w.teams) === 1;
+    const value = condValue(c, g, flip);
+    if (value === undefined) return undefined;
+    const whose = c.who === 'sum' ? 'no jogo' : `do ${c.who === 'h' ? w.teams[0] : w.teams[1]}`;
+    const when = isWin(c.per) ? (winOf(c.per)[0] === 0 ? `até ${winOf(c.per)[1] - 1}:59` : perLabel(c.per)) : c.per === 'ft' ? '' : perLabel(c.per);
+    return condProgress(c, value, STAT_NAME[c.stat], whose, when, perEnded(c, e, now, x));
+  }
+
+  /** Estatísticas, narração e lances do jogo: uma busca por vez, no máximo a cada `statsMs`. */
+  private pullExtra(eventId: number): void {
+    const x = this.extras.get(eventId) ?? { at: 0 };
+    this.extras.set(eventId, x);
+    if (x.busy) return void (x.again = true);
+    const wait = this.statsMs - (Date.now() - x.at);
+    if (wait > 0) {
+      if (!x.timer) x.timer = setTimeout(() => ((x.timer = undefined), this.pullExtra(eventId)), wait);
+      return;
+    }
+    const conds = [...this.watched.values()].filter((w) => w.eventId === eventId && w.cond).map((w) => w.cond!);
+    if (!conds.length) return;
+    const stats = conds.some((c) => !isWin(c.per) && c.stat !== 'score');
+    const need = conds.map(timelineNeeds).reduce((a, b) => ({ comments: a.comments || b.comments, incidents: a.incidents || b.incidents }), { comments: false, incidents: false });
+    x.busy = true;
+    x.at = Date.now();
+    const ttl = Math.max(500, this.statsMs - 200);
+    void Promise.all([
+      stats ? this.sofa.get<SofaEventStats>(`event/${eventId}/statistics`, ttl).catch(() => null) : undefined,
+      need.comments ? this.sofa.eventComments<SofaComment>(eventId, ttl).catch(() => null) : undefined,
+      need.incidents ? this.sofa.eventIncidents<SofaIncident>(eventId, ttl).catch(() => null) : undefined,
+    ]).then(([st, comments, incidents]) => {
+      x.busy = false;
+      if (st) x.stats = st;
+      if (comments) x.comments = comments;
+      if (incidents) x.incidents = incidents;
+      const list = [...this.watched.values()].filter((w) => w.eventId === eventId && w.cond);
+      if (list.length) {
+        const now = Date.now();
+        for (const w of list) this.recompute(w, now);
+        this.flush();
+      }
+      if (x.again) {
+        x.again = false;
+        this.pullExtra(eventId);
+      }
+    });
   }
 
   /**
@@ -287,4 +380,37 @@ export class LiveBoard {
     }
     if (decided.length) this.onDecided?.(decided);
   }
+}
+
+const decided = (w: Watched) => w.live?.state === 'won' || w.live?.state === 'lost';
+
+/** Aposta de time num número do jogo que o ao vivo sabe acompanhar (futebol, sem ser de jogador). */
+function condOf(bet: LiveBet, player: PlayerPick | null, slug: string | null): { cond?: CmpCond; teams?: [string, string] } {
+  if (player || slug !== 'football') return {};
+  const teams = splitTeams(bet.eventName);
+  const q = teams ? parseQuery(bet.market, bet.selection, bet.eventName, 'football') : null;
+  const c = q && q.team.length === 1 && !q.players.length && !q.unknown.length ? q.team[0]!.cond : null;
+  if (!c || c.k !== 'cmp' || c.who === 'diff' || c.op === 'eq') return {};
+  // Gols no jogo/tempo: o andamento pelo placar (pick do modelo) já cobre.
+  if (c.stat === 'score' && !isWin(c.per) && bet.pick) return {};
+  return { cond: c, teams: teams! };
+}
+
+/**
+ * A parte do jogo da aposta já acabou? Tempo: intervalo/fim de jogo. Janela: o tempo dela acabou, a
+ * narração já passou do último minuto dela (chega em lotes, até ~1,5 min atrasada; antes disso um
+ * escanteio aos 14:50 ainda pode aparecer) ou, sem narração, o relógio passou 3 min do fim.
+ */
+function perEnded(c: CmpCond, e: SofaEvent, now: number, x?: Extra): boolean {
+  const d = e.status?.description ?? '';
+  if (e.status?.type === 'finished') return true;
+  const half = /halftime|half time|intervalo/i.test(d);
+  const second = /2nd half|second half|2º tempo/i.test(d);
+  if (c.per === 'ft' || c.per === 'h2') return false;
+  if (c.per === 'h1') return half || second;
+  const [, b] = winOf(c.per);
+  if (b <= 45 && (half || second)) return true;
+  if (timelineNeeds(c).comments && x?.comments?.some((m) => m.time != null && m.time > b && (b <= 45 || m.periodName === '2ND'))) return true;
+  const t = sofaTimer(e as never, now);
+  return !!t && t.secs >= b * 60 + (timelineNeeds(c).comments ? 180 : 90);
 }

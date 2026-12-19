@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { check, count, gameRec, mentioned, parseLeg, parseQuery, pickSofaTeams, type Cond, type GameRec } from '../src/bot/marketHistory.js';
+import { check, condValue, count, gameRec, mentioned, parseLeg, parseQuery, pickSofaTeams, type Cond, type GameRec, type SofaComment, type SofaIncident } from '../src/bot/marketHistory.js';
 import { parsePlayerPick, pickSofaPlayer } from '../src/bot/playerStats.js';
 import type { SofaEvent, SofaEventStats } from '../src/sources/sofascore.js';
 
@@ -161,4 +161,44 @@ test('busca do Sofascore: time principal masculino, nome igual só se relevante,
   assert.deepEqual(pickSofaPlayer(hits, soccer('Rodrigo Muniz Carvalho')), { id: 13, name: 'Rodrigo Muniz', rank: 1 });
   assert.equal(pickSofaPlayer([player('Noni Madueke')], soccer('Chukwunonso Madueke'))?.rank, 2);
   assert.equal(pickSofaPlayer([player('Kai Havertz')], soccer('Chukwunonso Madueke')), null);
+});
+
+test('janela de minutos: lê "de 0:00 a 14:59" e conta escanteio (narração), gol e cartão (lances) pelo minuto', () => {
+  const T2: [string, string] = ['Barcelona', 'Villarreal'];
+  assert.deepEqual(leg('15 minutos - Barcelona total de escanteios batidos de 0:00 a 14:59', 'Mais de 0,5', T2), { k: 'cmp', stat: 'corners', per: 'w0-15', who: 'h', op: 'gt', v: 0.5 });
+  assert.deepEqual(leg('15 minutos - Total de escanteios de 15:00 a 29:59', 'Menos de 1,5', T2), { k: 'cmp', stat: 'corners', per: 'w15-30', who: 'sum', op: 'lt', v: 1.5 });
+  assert.deepEqual(leg('Escanteios 1-15 min', 'Mais de 1,5', T2), { k: 'cmp', stat: 'corners', per: 'w0-15', who: 'sum', op: 'gt', v: 1.5 });
+  assert.deepEqual(leg('10 minutos - Total de gols de 0:00 a 9:59', 'Mais de 0,5', T2), { k: 'cmp', stat: 'score', per: 'w0-10', who: 'sum', op: 'gt', v: 0.5 });
+  assert.equal(leg('15 minutos - Total de chutes de 0:00 a 14:59', 'Mais de 1,5', T2), null, 'chute não tem minuto no Sofascore');
+  assert.equal(leg('Próximo escanteio', 'Barcelona', T2), null);
+
+  // Barcelona visitante. Narração: o isHome do escanteio é de quem CEDEU.
+  const comments: SofaComment[] = [
+    { type: 'cornerKick', isHome: true, time: 14, periodName: '1ST' }, // escanteio do Barcelona (visitante) aos 13:xx
+    { type: 'cornerKick', isHome: false, time: 3, periodName: '1ST' }, // do mandante
+    { type: 'cornerKick', isHome: true, time: 16, periodName: '1ST' }, // do Barcelona, fora da janela
+    { type: 'cornerKick', isHome: true, time: 47, periodName: '1ST' }, // acréscimo do 1º tempo: fora
+    { type: 'offside', isHome: false, time: 5, periodName: '1ST' },
+  ];
+  // Lances vêm do fim para o começo; o gol contra do mandante conta para o Barcelona pelo placar.
+  const incidents: SofaIncident[] = [
+    { incidentType: 'card', incidentClass: 'yellow', isHome: true, time: 20 },
+    { incidentType: 'goal', incidentClass: 'ownGoal', isHome: true, time: 9, homeScore: 0, awayScore: 1 },
+    { incidentType: 'period', time: 45 },
+  ];
+  const ev = {
+    id: 1, startTimestamp: 0, homeTeam: { id: 10, name: 'Villarreal' }, awayTeam: { id: 20, name: 'FC Barcelona' },
+    homeScore: { current: 0 }, awayScore: { current: 1 }, status: { type: 'finished' },
+  } as SofaEvent;
+  const g = gameRec(ev, 20, 'football', null, { comments, incidents })!;
+  assert.deepEqual(g.tl?.corners, [[14, 0], [3, 1], [16, 0]]);
+  assert.deepEqual(g.tl?.offsides, [[5, 0]], 'impedimento: isHome é do time que fez');
+  assert.deepEqual(g.tl?.score, [[9, 0]]);
+  assert.deepEqual(g.tl?.cards, [[20, 1]]);
+  const barcaCorner15 = leg('15 minutos - Barcelona total de escanteios batidos de 0:00 a 14:59', 'Mais de 0,5', T2)!;
+  assert.equal(check(barcaCorner15, g), true, 'o 14 (13:xx) entra; o 16 não');
+  assert.equal(condValue(leg('15 minutos - Total de escanteios de 0:00 a 14:59', 'Mais de 0,5', T2) as never, g), 2);
+  assert.equal(check(leg('10 minutos - Barcelona total de gols de 0:00 a 9:59', 'Mais de 0,5', T2)!, g), true);
+  // Jogo sem narração (liga sem narração no Sofascore): não entra na conta de escanteio por minuto.
+  assert.equal(check(barcaCorner15, gameRec(ev, 20, 'football', null, { comments: [], incidents })!), undefined);
 });

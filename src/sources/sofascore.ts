@@ -185,6 +185,18 @@ export class Sofascore {
     return this.get<SofaEventStats>(`event/${eventId}/statistics`, 7 * 86_400_000);
   }
 
+  /** Narração lance a lance (escanteios, impedimentos com o minuto). Só nas ligas com narração; jogo terminado não muda. */
+  async eventComments<T = unknown>(eventId: number, ttl = 7 * 86_400_000): Promise<T[] | null> {
+    const r = await this.get<{ comments?: T[] }>(`event/${eventId}/comments`, ttl);
+    return r?.comments ?? null;
+  }
+
+  /** Lances do jogo (gols com o placar depois, cartões) com o minuto. */
+  async eventIncidents<T = unknown>(eventId: number, ttl = 7 * 86_400_000): Promise<T[] | null> {
+    const r = await this.get<{ incidents?: T[] }>(`event/${eventId}/incidents`, ttl);
+    return r?.incidents ?? null;
+  }
+
   async playerEvents(playerId: number): Promise<SofaPlayerEvents | null> {
     return this.get<SofaPlayerEvents>(`player/${playerId}/events/last/0`, 3 * 3_600_000);
   }

@@ -16,7 +16,16 @@ import type { SofaEvent, SofaEventStats } from '../sources/sofascore.js';
 import { parsePlayerPick, type PlayerPick } from './playerStats.js';
 
 export type Stat = 'score' | 'shots' | 'sot' | 'corners' | 'cards' | 'fouls' | 'offsides';
-export type Per = 'ft' | 'h1' | 'h2';
+/** Janela de minutos do relógio: `w0-15` = de 0:00 a 14:59 (o lance do minuto "15'" do Sofascore entra). */
+export type Win = `w${number}-${number}`;
+export type Per = 'ft' | 'h1' | 'h2' | Win;
+/** O que dá para contar por minuto: escanteio e impedimento (narração), gol e cartão (lances). */
+export const WIN_STATS: ReadonlySet<Stat> = new Set(['corners', 'offsides', 'score', 'cards']);
+export const isWin = (per: Per): per is Win => per.startsWith('w');
+export const winOf = (per: Win): [number, number] => per.slice(1).split('-').map(Number) as [number, number];
+/** "de 0:00 a 14:59" */
+export const perLabel = (per: Per): string =>
+  isWin(per) ? `de ${winOf(per)[0]}:00 a ${winOf(per)[1] - 1}:59` : per === 'h1' ? 'no 1º tempo' : per === 'h2' ? 'no 2º tempo' : '';
 /** h = time da casa, a = visitante, sum = os dois, diff = casa − visitante */
 export type Who = 'h' | 'a' | 'sum' | 'diff';
 
@@ -45,6 +54,34 @@ export interface GameRec {
   home: boolean;
   opp: string;
   v: Partial<Record<`${Stat}:${Per}`, [number, number]>>;
+  /**
+   * Lances com o minuto (só nos mercados de janela de minutos): [minuto do Sofascore, 0 = do time /
+   * 1 = do adversário]. Acréscimo do 1º tempo fica fora (não é de nenhuma janela do relógio).
+   */
+  tl?: Partial<Record<Stat, Array<[number, 0 | 1]>>>;
+}
+
+/** Narração do jogo no Sofascore (`event/{id}/comments`). */
+export interface SofaComment {
+  type: string;
+  isHome?: boolean;
+  time?: number;
+  periodName?: string;
+}
+/** Lance do jogo no Sofascore (`event/{id}/incidents`). */
+export interface SofaIncident {
+  incidentType: string;
+  incidentClass?: string;
+  isHome?: boolean;
+  time?: number;
+  addedTime?: number;
+  homeScore?: number;
+  awayScore?: number;
+}
+/** Lances por minuto de um jogo, como o Sofascore manda (narração e/ou lances). */
+export interface Timeline {
+  comments?: SofaComment[] | null;
+  incidents?: SofaIncident[] | null;
 }
 
 export const STAT_NAME: Record<Stat, string> = {
@@ -145,8 +182,35 @@ function statOf(m: string): Stat | null {
   return 'score';
 }
 
+/**
+ * Janela de minutos citada: "de 0:00 a 14:59", "15:00 - 29:59", "1-15 min", "primeiros 10 minutos".
+ * Só no tempo normal (até 90) e com o fim depois do começo.
+ */
+function winIn(m: string): Win | undefined {
+  let a: number | undefined;
+  let b: number | undefined;
+  const clock = /(\d{1,2}):(\d{2})\s*(?:a|ate|-|–|to)\s*(\d{1,2}):(\d{2})/.exec(m);
+  const range = /(?:^|[^\d:])(\d{1,2})\s*(?:-|–|a|ate)\s*(\d{1,2})\s*(?:min|minutos)\b/.exec(m);
+  const first = /primeiros (\d{1,2}) min(?:utos)?/.exec(m);
+  if (clock) {
+    a = Number(clock[1]);
+    b = Number(clock[3]) + (Number(clock[4]) >= 59 ? 1 : 0);
+  } else if (range) {
+    a = Number(range[1]);
+    b = Number(range[2]);
+    if (a % 5 === 1) a -= 1; // "1-15", "16-30": começa no minuto 0, 15...
+  } else if (first) {
+    a = 0;
+    b = Number(first[1]);
+  }
+  if (a === undefined || b === undefined || !(b > a) || b > 90) return undefined;
+  return `w${a}-${b}`;
+}
+
 /** Período citado; `undefined` = parte do jogo que o histórico não tem (quarto, set, minutos...). */
 function perOf(m: string): Per | undefined {
+  const w = winIn(m);
+  if (w) return w;
   const t = m.replace(/(ambos|os dois|um dos|cada um dos|cada|qualquer um dos|pelo menos um dos) (os )?tempos/g, ' ');
   if (/(1[ºo°]?|primeiro) tempo|(1[ºo°]?|primeira) metade|1st half|^intervalo$|resultado (ao|no) intervalo|intervalo -|- intervalo/.test(t)) return 'h1';
   if (/(2[ºo°]?|segundo) tempo|(2[ºo°]?|segunda) metade|2nd half/.test(t)) return 'h2';
@@ -171,6 +235,7 @@ export function parseLeg(marketRaw: string, selectionRaw: string, teams: readonl
   const per = perOf(m);
   if (!per) return null;
   if (per !== 'ft' && !football && sport !== 'basketball') return null;
+  if (isWin(per) && (!football || !WIN_STATS.has(stat))) return null;
   const sideOf = (text: string): 0 | 1 | null => {
     const i = mentioned(text, teams);
     if (i === 0 || i === 1) return i;
@@ -287,7 +352,7 @@ export function parseLeg(marketRaw: string, selectionRaw: string, teams: readonl
     return i === 0 || i === 1 ? i : /time da casa|mandante/.test(text) ? 0 : /visitante|time de fora/.test(text) ? 1 : null;
   };
   // (o número que sobra, como em "Total (mais/menos) Chutes 1", não é o time: a odd normal mostra que é o jogo todo)
-  const teamSide = named(m.replace(/\(?mais\/menos\)?|\btotal\b|\bde\b|\bgols?\b|\bchutes?\b|\b(a|ao|no) gol\b|escanteios|cart(ao|oes)|faltas|impedimentos|[()\-]/g, ' ').replace(/\s+/g, ' ').trim());
+  const teamSide = named(m.replace(/\d{1,2}:\d{2}|\d+ ?minutos?|\bbatidos?\b|\bmin\b/g, ' ').replace(/\(?mais\/menos\)?|\btotal\b|\bde\b|\bgols?\b|\bchutes?\b|\b(a|ao|no) gol\b|escanteios|cart(ao|oes)|faltas|impedimentos|[()\-]/g, ' ').replace(/\s+/g, ' ').trim());
   if (teamSide !== null && ou) return ou.over ? cmp(stat, per, who(teamSide), 'gt', ou.line) : cmp(stat, per, who(teamSide), 'lt', ou.line);
   if (teamSide !== null && /marca(r)?\b|para marcar/.test(both)) {
     const c = cmp('score', per, who(teamSide), 'gt', 0.5);
@@ -372,7 +437,7 @@ const STAT_KEYS: Record<Exclude<Stat, 'score' | 'cards'>, string> = {
 const PERIOD: Record<string, Per> = { ALL: 'ft', '1ST': 'h1', '2ND': 'h2' };
 
 /** Um jogo do Sofascore visto pelo time `teamId` (com as estatísticas, se vierem). */
-export function gameRec(e: SofaEvent, teamId: number, sport: string, stats?: SofaEventStats | null): GameRec | null {
+export function gameRec(e: SofaEvent, teamId: number, sport: string, stats?: SofaEventStats | null, timeline?: Timeline | null): GameRec | null {
   const hs = e.homeScore;
   const as = e.awayScore;
   const ftH = sport === 'football' ? (hs?.normaltime ?? hs?.current ?? hs?.display) : (hs?.current ?? hs?.display);
@@ -407,15 +472,87 @@ export function gameRec(e: SofaEvent, teamId: number, sport: string, stats?: Sof
     put(`cards:${per}`, (y?.homeValue ?? 0) + (r?.homeValue ?? 0), (y?.awayValue ?? 0) + (r?.awayValue ?? 0));
   }
   const opp = home ? e.awayTeam : e.homeTeam;
-  return { at: e.startTimestamp * 1000, home, opp: opp.name, v };
+  const tl = timeline ? timelineOf(timeline, home) : undefined;
+  return { at: e.startTimestamp * 1000, home, opp: opp.name, v, ...(tl ? { tl } : {}) };
+}
+
+/**
+ * Lances com minuto, vistos pelo time (`home` = ele é o mandante). Escanteio e impedimento vêm da
+ * narração (só nas ligas com narração; no escanteio o `isHome` é de quem cedeu). Gol e cartão vêm
+ * dos lances: o gol pelo placar depois dele (gol contra fica do lado certo).
+ */
+export function timelineOf(t: Timeline, home: boolean): NonNullable<GameRec['tl']> {
+  const tl: NonNullable<GameRec['tl']> = {};
+  const mine = (isHomeSide: boolean): 0 | 1 => (isHomeSide === home ? 0 : 1);
+  const comments = t.comments ?? [];
+  if (comments.length) {
+    tl.corners = [];
+    tl.offsides = [];
+    for (const c of comments) {
+      if (c.time == null || c.isHome == null) continue;
+      // Acréscimo do 1º tempo (46', 47'... no 1ST): fora das janelas do relógio.
+      if (c.periodName === '1ST' && c.time > 45) continue;
+      if (c.type === 'cornerKick') tl.corners.push([c.time, mine(!c.isHome)]);
+      else if (c.type === 'offside') tl.offsides.push([c.time, mine(c.isHome)]);
+    }
+  }
+  if (t.incidents) {
+    tl.score = [];
+    tl.cards = [];
+    let h = 0;
+    let a = 0;
+    // Os lances vêm do fim para o começo.
+    const list = [...t.incidents].filter((i) => i.time != null).sort((x, y) => x.time! + (x.addedTime ?? 0) / 100 - (y.time! + (y.addedTime ?? 0) / 100));
+    for (const i of list) {
+      const stoppage1 = i.time === 45 && (i.addedTime ?? 0) > 0;
+      const minute = i.time! + (i.addedTime ?? 0);
+      if (i.incidentType === 'goal' && i.homeScore != null && i.awayScore != null) {
+        const side = i.homeScore > h ? true : i.awayScore > a ? false : null;
+        h = i.homeScore;
+        a = i.awayScore;
+        if (side !== null && !stoppage1) tl.score.push([minute, mine(side)]);
+      } else if (i.incidentType === 'card' && i.isHome != null && !stoppage1) tl.cards.push([minute, mine(i.isHome)]);
+    }
+  }
+  return tl;
+}
+
+/** A condição pede lances com minuto? (aí o jogo precisa da narração/dos lances) */
+export function timelineNeeds(c: Cond): { comments: boolean; incidents: boolean } {
+  const out = { comments: false, incidents: false };
+  const walk = (x: Cond) => {
+    if (x.k === 'cmp') {
+      if (!isWin(x.per)) return;
+      if (x.stat === 'corners' || x.stat === 'offsides') out.comments = true;
+      else out.incidents = true;
+    } else if (x.k === 'not') walk(x.c);
+    else x.c.forEach(walk);
+  };
+  walk(c);
+  return out;
 }
 
 /** Valor de `who` no jogo; `asAway` = o time dono do jogo é o visitante da aposta. */
 function valueOf(g: GameRec, stat: Stat, per: Per, who: Who, asAway: boolean): number | undefined {
-  const x = g.v[`${stat}:${per}`];
+  const x = isWin(per) ? winCount(g, stat, per) : g.v[`${stat}:${per}`];
   if (!x) return undefined;
   const [h, a] = asAway ? [x[1], x[0]] : x;
   return who === 'h' ? h : who === 'a' ? a : who === 'sum' ? h + a : h - a;
+}
+
+/** Número que a condição simples compara (`asAway` = o dono do jogo é o visitante da aposta). */
+export function condValue(c: Extract<Cond, { k: 'cmp' }>, g: GameRec, asAway = false): number | undefined {
+  return valueOf(g, c.stat, c.per, c.who, asAway);
+}
+
+/** Lances do time e do adversário dentro da janela (minuto do Sofascore: o "15'" é de 14:00 a 14:59). */
+function winCount(g: GameRec, stat: Stat, per: Win): [number, number] | undefined {
+  const list = g.tl?.[stat];
+  if (!list) return undefined;
+  const [a, b] = winOf(per);
+  const out: [number, number] = [0, 0];
+  for (const [t, side] of list) if (t > a && t <= b) out[side]++;
+  return out;
 }
 
 /** A condição bateu no jogo? `undefined` = o jogo não tem o número. */
