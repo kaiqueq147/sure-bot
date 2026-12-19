@@ -371,3 +371,30 @@ test('resultados: aposta em aberto guarda o andamento ao vivo; quando fecha, som
   assert.equal(row.live, null);
   store.close();
 });
+
+test('aposta decidida no ao vivo: confere na casa na hora e avisa o green com o saldo novo', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const houseBets: Record<number, unknown> = { 31: { status: 1, totalStake: 20, totalWin: 50 } };
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp([], { bets: houseBets, balance: 130 }), OPTS);
+  const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
+  assert.ok('ok' in add);
+  const id = add.account!.id;
+  const now = Date.now();
+  store.recordBet({ userId: 1, accountId: id, listingId: 'br365:7:7', site: 'br365', eventName: 'A vs B', market: 'Pontos', selection: 'X mais 20,5', odds: 2.5, stake: 20, status: 'placed', reason: null, betId: '31', url: '#', startTime: now - 600_000 });
+  // Conferida há pouco (fora do intervalo normal), mas o ao vivo disse que bateu: confere mesmo assim.
+  store.touchChecked(store.openFor(['br365:7:7'])[0]!.id);
+  const got: unknown[] = [];
+  bot.onSettled = (userId, ev) => got.push({ userId, ...ev });
+  bot.checkListings(['br365:7:7'], [0]);
+  for (let i = 0; i < 100 && !got.length; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(got, [
+    {
+      userId: 1,
+      bets: [{ listingId: 'br365:7:7', accountId: id, site: 'br365', eventName: 'A vs B', selection: 'X mais 20,5', odds: 2.5, stake: 20, result: 'green', payout: 50, profit: 30 }],
+      accounts: [{ id, balance: 130 }],
+    },
+  ]);
+  assert.equal(store.account(id)!.balance, 130);
+  assert.equal(store.openFor(['br365:7:7']).length, 0);
+  store.close();
+});

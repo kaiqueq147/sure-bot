@@ -219,7 +219,7 @@
     $('bot-summary').innerHTML = `
       <div><small>Status</small><strong class="${stuck ? 'warn' : s.enabled ? 'on' : ''}">${s.enabled ? (stuck ? 'Com falhas' : 'Apostando') : 'Parado'}</strong></div>
       <div><small>Contas ativas</small><strong>${live} de ${accs.length}</strong></div>
-      <div><small>Saldo somado</small><strong>${brl(total)}</strong></div>`;
+      <div><small>Saldo somado</small><strong data-bal="total">${brl(total)}</strong></div>`;
     $('bot-issues').hidden = !issues.length;
     $('bot-issues').innerHTML = issues.length
       ? `<strong>Não deu para apostar</strong><ul>${issues
@@ -298,7 +298,7 @@
     <div class="acc-id"><span class="acc-name">${esc(a.login)}</span>${statusOf(a)}</div>
     <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
   </div>
-  <div class="acc-balance"><small>Saldo</small><strong>${brl(a.balance)}</strong><small>Teto por aposta: ${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</small></div>
+  <div class="acc-balance"><small>Saldo</small><strong data-bal="acc-${a.id}">${brl(a.balance)}</strong><small>Teto por aposta: ${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</small></div>
   <div class="acc-money-btns">
     <button type="button" class="btn small" data-act="deposit" aria-expanded="${busy && money.kind === 'deposit'}">Depositar</button>
     <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${busy && money.kind === 'withdraw'}">Sacar</button>
@@ -334,7 +334,7 @@
       .map(
         (g) => `<section class="house" aria-label="${esc(g.site.name)}">
   <header class="house-head">${icon(g.site.id, 28)}<strong>${esc(g.site.name)}</strong><span class="n">${g.accs.length}</span>
-    <span class="house-bal">${brl(g.accs.reduce((sum, a) => sum + (a.balance || 0), 0))}</span>
+    <span class="house-bal" data-bal="site-${esc(g.site.id)}">${brl(g.accs.reduce((sum, a) => sum + (a.balance || 0), 0))}</span>
     <a class="house-link" href="${esc(g.site.url)}" target="_blank" rel="noopener">Abrir site</a></header>
   <ul class="accounts">${g.accs.map(accountCard).join('')}</ul>
 </section>`,
@@ -709,7 +709,7 @@
     const last = Math.max(0, ...items.map((g) => g.checkedAt ?? 0));
     const note = realtime ? '<span class="live-dot">ao vivo</span>' : last ? ` · atualizado ${hhmm(last)}` : '';
     return `<section class="res-sec" aria-label="Em andamento">
-  <div class="res-sec-head"><h4>Em andamento <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo${realtime ? ' · ' : ''}${note}</span><button type="button" class="link-btn" data-res-act="check"${resChecking ? ' disabled' : ''}>${resChecking ? 'Atualizando…' : 'Atualizar'}</button></div>
+  <div class="res-sec-head"><h4>Em andamento <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo${realtime ? ' · ' : ''}${note}</span></div>
   <ul class="res-list">${items.map((g) => openItemHtml(g, now)).join('')}</ul>
 </section>`;
   }
@@ -750,8 +750,14 @@
       }
       li.replaceWith(el);
       if (!prev || !l) continue;
-      if (prev.score !== l.score) pulse(el.querySelector('.ri-score'), 'bump');
-      if (l.current != null && prev.current != null && l.current !== prev.current) pulse(el.querySelector('.ri-live-text'), 'bump');
+      if (prev.score !== l.score) {
+        pulse(el.querySelector('.ri-score'), 'bump');
+        popDelta(el.querySelector('.ri-score'), scoreDelta(prev.score, l.score));
+      }
+      if (l.current != null && prev.current != null && l.current !== prev.current) {
+        pulse(el.querySelector('.ri-live-text'), 'bump');
+        popDelta(el.querySelector('.ri-live-text'), l.current - prev.current);
+      }
       if (prev.state !== l.state) {
         if (l.state === 'won' || (l.state === 'ahead' && prev.state !== 'won')) pulse(el, 'flash-good');
         else if (l.state === 'lost' || l.state === 'behind') pulse(el, 'flash-bad');
@@ -760,8 +766,102 @@
     }
     // Primeira vez com ao vivo: redesenha para o selo "ao vivo" e a ordem.
     if (fresh && msg.full !== true && results) renderResults();
-    // Jogo acabou: pede o resultado à casa pouco depois (uma vez por minuto no máximo).
-    if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadResults(true)), 30_000);
+    // Jogo acabou: o servidor confere na casa sozinho e avisa (bot-settled); aqui só recarrega por garantia.
+    if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadResults(false)), 90_000);
+  }
+
+  /** Quanto o placar subiu ("98:95" -> "100:95" = "+2"; os dois lados mudando: "+2 / +1"). */
+  function scoreDelta(a, b) {
+    const pa = String(a ?? '').split(':').map(Number);
+    const pb = String(b ?? '').split(':').map(Number);
+    if (pa.length !== 2 || pb.length !== 2 || [...pa, ...pb].some((x) => !Number.isFinite(x))) return null;
+    const d = [pb[0] - pa[0], pb[1] - pa[1]];
+    if (d[0] && d[1]) return `${d[0] > 0 ? '+' : ''}${d[0]} / ${d[1] > 0 ? '+' : ''}${d[1]}`;
+    return d[0] || d[1] || null;
+  }
+
+  /** "+2" que sobe e some ao lado do número que mudou. */
+  function popDelta(el, d) {
+    if (!el || d == null || d === 0) return;
+    const pop = document.createElement('span');
+    pop.className = `ri-pop${typeof d === 'number' && d < 0 ? ' down' : ''}`;
+    pop.textContent = typeof d === 'number' ? `${d > 0 ? '+' : ''}${d}` : d;
+    pop.setAttribute('aria-hidden', 'true');
+    el.after(pop);
+    setTimeout(() => pop.remove(), 1600);
+  }
+
+  /** Número em reais que conta do valor antigo até o novo (e pisca verde ou vermelho). */
+  function countTo(el, from, to) {
+    if (!el || from == null || to == null || Math.abs(to - from) < 0.005) return;
+    const t0 = performance.now();
+    const dur = 1100;
+    el.classList.remove('bal-up', 'bal-down');
+    void el.offsetWidth;
+    el.classList.add(to > from ? 'bal-up' : 'bal-down');
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = brl(from + (to - from) * e);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** Lê os saldos na tela agora (para animar do antigo ao novo). */
+  function balancesNow() {
+    const accs = state?.accounts ?? [];
+    const out = { total: accs.reduce((s, a) => s + (a.balance || 0), 0) };
+    for (const a of accs) {
+      out[`acc-${a.id}`] = a.balance;
+      out[`site-${a.site}`] = (out[`site-${a.site}`] ?? 0) + (a.balance || 0);
+    }
+    return out;
+  }
+
+  /**
+   * A casa fechou aposta pega (websocket): aviso de green/red, saldo novo animado e a aposta sai de
+   * Em andamento para as encerradas, sem recarregar a página.
+   */
+  async function settled(msg) {
+    const bets = msg.bets ?? [];
+    // Mesma aposta em várias contas: um aviso só, com o lucro somado.
+    const byListing = new Map();
+    for (const b of bets) {
+      const g = byListing.get(b.listingId) ?? { ...b, profit: 0, n: 0 };
+      g.profit = g.profit == null || b.profit == null ? null : g.profit + b.profit;
+      g.n++;
+      byListing.set(b.listingId, g);
+    }
+    for (const g of byListing.values()) {
+      const good = g.result === 'green' || (g.profit ?? 0) > 0;
+      window.HeroToast?.({
+        good,
+        title: `${RES[g.result] ?? g.result}${g.profit != null ? ` · ${signed(g.profit)}` : ''}`,
+        body: `${g.selection} @ ${odd(g.odds)} · ${vsName(g.eventName)}${g.n > 1 ? ` · ${g.n} contas` : ''}`,
+        badge: RES[g.result] ?? g.result,
+      });
+      const li = mounted && document.querySelector(`#bot-res-body li.ri[data-lid="${CSS.escape(g.listingId)}"]`);
+      if (li) pulse(li, good ? 'flash-good' : 'flash-bad');
+    }
+    if (!state) return;
+    const before = balancesNow();
+    for (const a of msg.accounts ?? []) {
+      const acc = state.accounts.find((x) => x.id === a.id);
+      if (acc && a.balance != null) acc.balance = a.balance;
+    }
+    const after = balancesNow();
+    if (mounted) {
+      renderSettings();
+      renderAccounts();
+      for (const el of document.querySelectorAll('#tab-bot [data-bal]')) {
+        const k = el.dataset.bal;
+        countTo(el, before[k], after[k]);
+      }
+    }
+    for (const b of bets) liveNow.delete(b.listingId);
+    // Dá tempo de ver o cartão piscar antes de ele mudar de seção.
+    if (mounted && results) setTimeout(() => loadResults(false), 1200);
   }
 
   /** Cronômetros correndo: atualiza o texto a cada segundo enquanto a aba está na tela. */
@@ -1204,8 +1304,7 @@
     $('bot-res-body').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-res-act]');
       if (!b || b.disabled) return;
-      if (b.dataset.resAct === 'check') loadResults(true);
-      else exportResults(b);
+      exportResults(b);
     });
 
     const segs = document.querySelectorAll('#tab-bot [data-f]');
@@ -1237,5 +1336,5 @@
   }
 
   document.addEventListener('visibilitychange', () => mounted && syncLive());
-  window.HeroBot = { show, live, liveWanted };
+  window.HeroBot = { show, live, liveWanted, settled };
 })();

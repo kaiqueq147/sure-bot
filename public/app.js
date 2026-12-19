@@ -402,6 +402,11 @@ function sendPrefs(delay = 250) {
 
 // O bot.js avisa quando a aba Resultados abre ou fecha (muda a preferência `botLive`).
 window.HeroPrefs = () => sendPrefs(0);
+/** Aviso do bot (green/red de aposta pega): toque de moedas no green e o aviso na tela, que abre a aba do bot. */
+window.HeroToast = ({ good, title, body, badge }) => {
+  if (state.sound && good) playSound('cash');
+  showToast({ label: 'Bot', icon: good ? 'circle-check' : 'circle-x', color: good ? '#70ddb4' : '#ff8f9b' }, { title, body, badge, go: () => state.tab !== 'bot' && setTab('bot') });
+};
 
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -530,6 +535,9 @@ function apply(msg) {
       break;
     case 'bot-live':
       window.HeroBot?.live?.(msg);
+      break;
+    case 'bot-settled':
+      window.HeroBot?.settled?.(msg);
       break;
     case 'sources':
       if (msg.ages) state.ages = msg.ages;
@@ -3205,7 +3213,7 @@ function goToAlert(tab, game, open, boostScope = null, promoScope = null) {
 const TOAST_MS = 9000;
 const TOAST_MAX = 4;
 function showToast(kind, { title, body, value, badge, go }) {
-  const meta = NOTIFY_TABS[kind];
+  const meta = typeof kind === 'object' ? kind : NOTIFY_TABS[kind];
   const box = $('#toasts');
   if (!box) return;
   const t = document.createElement('div');

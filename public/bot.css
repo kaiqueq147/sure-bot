@@ -361,3 +361,14 @@
   .bot-tab .ri.done { grid-template-areas: "title title money" "badge sub sub"; align-items: start; row-gap: 6px; }
   .bot-tab .ri.done .ri-badge { justify-self: start; min-width: 0; }
 }
+.bot-tab .ri-score, .bot-tab .ri-live-text { position: relative; }
+.bot-tab .ri-pop { display: inline-block; margin-left: 4px; font-weight: 800; font-size: .85em; color: var(--b-green); font-variant-numeric: tabular-nums; pointer-events: none; animation: ri-pop 1.6s cubic-bezier(.2, .8, .2, 1) forwards; }
+.bot-tab .ri-pop.down { color: var(--b-red, #ff8f9b); }
+@keyframes ri-pop { 0% { opacity: 0; transform: translateY(6px) scale(.8); } 15% { opacity: 1; transform: translateY(0) scale(1.15); } 70% { opacity: 1; transform: translateY(-6px) scale(1); } 100% { opacity: 0; transform: translateY(-14px); } }
+.bot-tab .bal-up { animation: bal-up 1.6s ease-out; }
+.bot-tab .bal-down { animation: bal-down 1.6s ease-out; }
+@keyframes bal-up { 0%, 60% { color: var(--b-green); text-shadow: 0 0 14px rgba(112, 221, 180, .6); } 100% { color: inherit; text-shadow: none; } }
+@keyframes bal-down { 0%, 60% { color: var(--b-red, #ff8f9b); } 100% { color: inherit; } }
+@media (prefers-reduced-motion: reduce) { .bot-tab :is(.ri-pop, .bal-up, .bal-down) { animation: none; } .bot-tab .ri-pop { display: none; } }
+.bot-tab .ri-live-text.bump { transform-origin: left center; }
+.bot-tab .res-list { overflow-x: clip; }

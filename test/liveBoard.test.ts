@@ -72,10 +72,13 @@ test('quadro ao vivo: acha o jogo, manda o andamento e depois só o que mudou', 
     { listingId: 't', eventName: 'Toronto Raptors vs. Golden State Warriors', market: 'Total de pontos', selection: 'Mais de 200,5', score: null, sport: 'Basquete', pick: { kind: 'total', over: true, line: 200.5 } },
   ];
   const pushed: LiveItem[][] = [];
-  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0 });
+  const decided: string[] = [];
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0, onDecided: (ids) => decided.push(...ids) });
   board.watch(new Set([1])); // já atualiza sozinho
-  for (let i = 0; i < 100 && !pushed.length; i++) await new Promise((r) => setTimeout(r, 5));
-  const first = pushed.flat();
+  // O placar sai na hora; a estatística do jogador chega logo depois (lineups).
+  const textOf = (id: string) => pushed.flat().filter((i) => i.listingId === id).at(-1)?.live?.text;
+  for (let i = 0; i < 100 && !textOf('p'); i++) await new Promise((r) => setTimeout(r, 5));
+  const first = [...new Map(pushed.flat().map((i) => [i.listingId, i])).values()];
   assert.equal(first.find((i) => i.listingId === 'p')?.live?.text, '11 de 13 rebotes + assistências · faltam 2');
   assert.equal(first.find((i) => i.listingId === 't')?.live?.text, '199 de 201 pontos · faltam 2');
   assert.equal(board.board(1).length, 2);
@@ -84,15 +87,18 @@ test('quadro ao vivo: acha o jogo, manda o andamento e depois só o que mudou', 
   pushed.length = 0;
   lineups.home.players[0]!.statistics.assists = 4;
   feed.apply({ id: 50, 'homeScore.current': 102 });
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 20));
   const after = new Map(pushed.flat().map((i) => [i.listingId, i.live?.text]));
   assert.equal(after.get('t'), '201 pontos · já bateu');
   assert.equal(after.get('p'), '13 rebotes + assistências · já bateu');
+  // As duas bateram: hora de conferir na casa (uma vez só).
+  assert.deepEqual(decided.sort(), ['p', 't']);
 
   // Nada mudou: não manda de novo.
   pushed.length = 0;
   feed.apply({ id: 50, 'changes.changeTimestamp': 1 });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(pushed.length, 0);
+  assert.equal(decided.length, 2);
   board.watch(new Set());
 });

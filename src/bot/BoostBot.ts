@@ -2,7 +2,7 @@ import { createLogger } from '../core/logger.js';
 import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
-import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
+import type { BetResult, BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
 import { betLabel, type BoostAnalyzer, type Pick } from './boostModel.js';
 
 const log = createLogger('bot');
@@ -36,6 +36,12 @@ export interface BoostBotOptions {
 /** Uma análise é refeita depois disso (a odd e a forma mudam) */
 const MODEL_TTL = 20 * 60_000;
 /** Aumentada que o bot ignorou agora (sem registro no banco: muda quando o ajuste muda). */
+/** Apostas que a casa acabou de fechar e o saldo novo das contas (vai ao painel na hora). */
+export interface SettledEvent {
+  bets: { listingId: string; accountId: number; site: string; eventName: string; selection: string; odds: number; stake: number; result: BetResult; payout: number | null; profit: number | null }[];
+  accounts: { id: number; balance: number | null }[];
+}
+
 export interface IgnoredBoost {
   listingId: string;
   site: string;
@@ -76,6 +82,8 @@ export class BoostBot {
   private modelTimer?: NodeJS.Timeout;
   private resultTimer?: NodeJS.Timeout;
   private checking = false;
+  /** Avisado quando a casa fecha apostas pegas (green, red...), com o saldo novo */
+  onSettled?: (userId: number, ev: SettledEvent) => void;
   private modelRunning = false;
   private running = false;
   private again = false;
@@ -566,11 +574,35 @@ export class BoostBot {
    */
   async checkResults(now = Date.now(), userId?: number, limit = 30): Promise<number> {
     if (this.checking) return 0;
+    return this.checkBets(this.store.toCheck(now, RESULT_RECHECK_MS, limit, userId));
+  }
+
+  /**
+   * Aposta decidida no ao vivo (bateu, estourou, jogo acabou): confere na casa logo e mais algumas
+   * vezes (a casa demora para fechar), até sair o resultado.
+   */
+  checkListings(listingIds: string[], delays = [5_000, 30_000, 90_000, 240_000, 600_000]): void {
+    const ids = new Set(listingIds);
+    const run = async (i: number): Promise<void> => {
+      if (this.checking) return void setTimeout(() => void run(i), 3_000).unref?.();
+      const open = this.store.openFor([...ids]);
+      if (!open.length) return;
+      await this.checkBets(open);
+      for (const b of open) if (!this.store.openFor([b.listingId]).length) ids.delete(b.listingId);
+      if (ids.size && i + 1 < delays.length) setTimeout(() => void run(i + 1), delays[i + 1] - delays[i]).unref?.();
+    };
+    setTimeout(() => void run(0), delays[0]).unref?.();
+  }
+
+  /** Confere as apostas na casa; as que fecharam atualizam o saldo da conta e avisam `onSettled`. */
+  private async checkBets(list: BotBet[]): Promise<number> {
+    if (this.checking) return 0;
     this.checking = true;
     let n = 0;
     const down = new Set<number>();
+    const settled: (BotBet & { result: BetResult; payout: number | null })[] = [];
     try {
-      for (const b of this.store.toCheck(now, RESULT_RECHECK_MS, limit, userId)) {
+      for (const b of list) {
         const a = this.store.account(b.accountId);
         if (!a || down.has(a.id)) {
           this.store.touchChecked(b.id);
@@ -581,6 +613,7 @@ export class BoostBot {
           if (r) {
             const live = r.result === 'open' ? await this.liveOf(b, r.score) : null;
             this.store.setResult(b.id, { ...r, live });
+            if (r.result !== 'open') settled.push({ ...b, result: r.result, payout: r.payout, score: r.score ?? b.score });
             n++;
           } else this.store.touchChecked(b.id);
         } catch (err) {
@@ -590,10 +623,37 @@ export class BoostBot {
           log.warn(`resultado: ${a.site}/${a.login} falhou`, err);
         }
       }
+      if (settled.length) await this.announce(settled);
     } finally {
       this.checking = false;
     }
     return n;
+  }
+
+  /** Apostas que a casa fechou: lê o saldo novo das contas e avisa o painel de cada usuário. */
+  private async announce(settled: (BotBet & { result: BetResult; payout: number | null })[]): Promise<void> {
+    const balances = new Map<number, number | null>();
+    for (const id of new Set(settled.map((b) => b.accountId))) {
+      const a = this.store.account(id);
+      if (!a) continue;
+      const balance = await this.account(a).balance().catch(() => undefined);
+      if (balance !== undefined) this.store.setAccountStatus(a.id, balance < MIN_BALANCE ? `${NO_BALANCE} (${brl(balance)})` : 'ok', balance);
+      balances.set(id, balance ?? this.store.account(id)?.balance ?? null);
+    }
+    for (const userId of new Set(settled.map((b) => b.userId))) {
+      const mine = settled.filter((b) => b.userId === userId);
+      const bets = mine.map((b) => {
+        const stake = b.stake ?? 0;
+        const profit = b.payout == null ? null : Math.round((b.payout - stake) * 100) / 100;
+        return { listingId: b.listingId, accountId: b.accountId, site: b.site, eventName: b.eventName, selection: b.selection, odds: b.odds, stake, result: b.result, payout: b.payout, profit };
+      });
+      const accounts = [...new Set(mine.map((b) => b.accountId))].map((id) => ({ id, balance: balances.get(id) ?? null }));
+      try {
+        this.onSettled?.(userId, { bets, accounts });
+      } catch (err) {
+        log.warn('aviso de resultado falhou', err);
+      }
+    }
   }
 
   /**

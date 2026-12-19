@@ -502,6 +502,19 @@ export class BotStore {
     ).map(toBet);
   }
 
+  /** Pegas ainda sem resultado final destas aumentadas (para conferir na hora, fora do intervalo). */
+  openFor(listingIds: string[]): BotBet[] {
+    if (!listingIds.length) return [];
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM bot_bets WHERE status = 'placed' AND bet_id IS NOT NULL AND (result IS NULL OR result = 'open')
+             AND listing_id IN (${listingIds.map(() => '?').join(',')}) ORDER BY at LIMIT 200`,
+        )
+        .all(...listingIds) as unknown as BetRow[]
+    ).map(toBet);
+  }
+
   setResult(id: number, r: { result: BetResult; payout: number | null; score: string | null; live?: LiveProgress | null }): void {
     this.db
       .prepare('UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ?, live = ? WHERE id = ?')
