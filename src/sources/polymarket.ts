@@ -2,6 +2,7 @@ import type { OddsStore } from '../core/OddsStore.js';
 import { ReconnectingWebSocket } from '../core/ReconnectingWebSocket.js';
 import { createLogger, sleep } from '../core/logger.js';
 import { breather } from '../core/workQueue.js';
+import { JsonFetchWorker, type Keep } from '../core/jsonFetch.js';
 import { Ewma } from '../core/Health.js';
 import { derivedQuoteFields, isHalfLine, isHandicapType, isMapNumber, marketKey, WINNER } from '../core/markets.js';
 import { depthOdds } from '../engine/math.js';
@@ -43,6 +44,44 @@ export interface GammaEvent {
   series?: Array<{ title?: string }>;
   markets?: GammaMarket[];
 }
+
+/**
+ * Campos do Gamma que a descoberta lê: o resto (~90% do JSON; só a descrição dos mercados é metade)
+ * nem sai do worker. O `satisfies` obriga a listar aqui todo campo novo de GammaEvent/GammaMarket.
+ */
+const GAMMA_MARKET_FIELDS = {
+  id: true,
+  question: true,
+  groupItemTitle: true,
+  slug: true,
+  outcomes: true,
+  clobTokenIds: true,
+  active: true,
+  closed: true,
+  archived: true,
+  enableOrderBook: true,
+  acceptingOrders: true,
+  sportsMarketType: true,
+  line: true,
+  gameStartTime: true,
+  eventStartTime: true,
+  volumeNum: true,
+  feesEnabled: true,
+  feeSchedule: true,
+} satisfies Record<keyof GammaMarket, true>;
+const GAMMA_FIELDS = {
+  id: true,
+  slug: true,
+  title: true,
+  startTime: true,
+  closed: true,
+  tags: { slug: true, label: true },
+  series: { title: true },
+  markets: GAMMA_MARKET_FIELDS,
+} satisfies Record<keyof GammaEvent, true | Keep>;
+
+/** Páginas do Gamma baixadas e lidas fora do event loop (ver `JsonFetchWorker`); um worker para o processo. */
+const gammaJson = new JsonFetchWorker();
 
 interface TrackedMarket {
   marketId: string;
@@ -493,14 +532,17 @@ export class PolymarketSource implements Source {
     return all;
   }
 
-  /** Uma página do Gamma: até 3 tentativas, 30s cada (páginas de esportes passam de 1 MB). */
+  /**
+   * Uma página do Gamma: até 3 tentativas, 30s cada. As de esportes têm 10–17 MB de JSON: o parse vai
+   * no worker, que devolve só `GAMMA_FIELDS` (no thread principal eram até ~250 ms por página).
+   */
   private async fetchPage(url: URL): Promise<GammaEvent[]> {
     for (let attempt = 1; ; attempt++) {
       try {
-        const res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+        const res = await gammaJson.fetch<GammaEvent[]>(url, { headers: { accept: 'application/json' }, timeoutMs: 30_000, keep: GAMMA_FIELDS });
         this.net.record(res.status);
         if (!res.ok) throw new Error(`Gamma ${res.status} ${res.statusText}`);
-        return (await res.json()) as GammaEvent[];
+        return res.data ?? [];
       } catch (err) {
         if (attempt >= 3) throw err;
         await sleep(1_000 * attempt);

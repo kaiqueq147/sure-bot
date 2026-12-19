@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { parsePrefs, pickEncoding, startServer, wireJson } from '../src/server.js';
 import { workStats } from '../src/core/workQueue.js';
+import { JsonFetchWorker } from '../src/core/jsonFetch.js';
 import { JsonClient, retryAfterMs } from '../src/sources/http.js';
 
 test('pickEncoding: brotli antes de gzip, respeitando q=0', () => {
@@ -14,6 +15,44 @@ test('pickEncoding: brotli antes de gzip, respeitando q=0', () => {
   assert.equal(pickEncoding('gzip;q=1.0, br;q=0'), 'gzip');
   assert.equal(pickEncoding('identity'), null);
   assert.equal(pickEncoding(undefined), null);
+});
+
+test('JsonFetchWorker: fetch e parse no worker, só os campos pedidos; status e erro de rede voltam', async () => {
+  const events = [
+    {
+      id: 1,
+      slug: 'a-vs-b',
+      title: 'A vs B',
+      description: 'texto longo '.repeat(500),
+      tags: [{ slug: 'soccer', label: 'Soccer', image: 'https://img' }],
+      markets: [{ id: 10, outcomes: '["A","B"]', description: 'regras '.repeat(500), feeSchedule: { rate: 0.02, takerOnly: true } }],
+    },
+    { id: 2, slug: 'c-vs-d', closed: true },
+  ];
+  const upstream = createServer((req, res) => {
+    if (req.url === '/nada') return void res.writeHead(404, 'Not Found').end('{}');
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(events));
+  });
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', () => r()));
+  const base = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+  const json = new JsonFetchWorker();
+  try {
+    const keep = { id: true, slug: true, closed: true, tags: { slug: true }, markets: { id: true, outcomes: true, feeSchedule: true } } as const;
+    const r = await json.fetch(`${base}/events`, { keep });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.data, [
+      { id: 1, slug: 'a-vs-b', tags: [{ slug: 'soccer' }], markets: [{ id: 10, outcomes: '["A","B"]', feeSchedule: { rate: 0.02, takerOnly: true } }] },
+      { id: 2, slug: 'c-vs-d', closed: true },
+    ]);
+    const all = await json.fetch(`${base}/events`);
+    assert.deepEqual(all.data, events, 'sem keep: o JSON inteiro');
+    const miss = await json.fetch(`${base}/nada`);
+    assert.deepEqual([miss.ok, miss.status, miss.statusText, miss.data], [false, 404, 'Not Found', undefined]);
+    await assert.rejects(json.fetch('http://127.0.0.1:1/x', { timeoutMs: 2_000 }));
+  } finally {
+    await json.close();
+    upstream.close();
+  }
 });
 
 test('retryAfterMs: segundos, data HTTP ou o padrão', () => {
