@@ -321,7 +321,23 @@
 .bot-tab .ri-live.behind { --c: var(--b-amber); }
 .bot-tab .ri-live.wait { font-weight: 400; }
 .bot-tab .live-bar { display: block; height: 6px; border-radius: 99px; background: var(--b-line); overflow: hidden; }
-.bot-tab .live-bar i { display: block; height: 100%; border-radius: inherit; background: var(--c); }
+.bot-tab .live-bar i { display: block; height: 100%; border-radius: inherit; background: var(--c); transition: width .7s cubic-bezier(.2, .8, .2, 1); }
+/* Ao vivo em tempo real: placar e cronômetro, animação quando sobe ponto e quando a aposta vira */
+.bot-tab .ri-score { display: inline-block; font-weight: 700; color: #eef4ff; font-variant-numeric: tabular-nums; }
+.bot-tab .ri-clock { white-space: nowrap; }
+.bot-tab .ri-timer { font-variant-numeric: tabular-nums; font-weight: 600; }
+.bot-tab .ri-timer.run { color: var(--b-green); }
+.bot-tab .ri-live-text { display: inline-block; transform-origin: left center; }
+.bot-tab .bump { animation: ri-bump .8s cubic-bezier(.2, .8, .2, 1); }
+@keyframes ri-bump { 0% { transform: scale(1); } 25% { transform: scale(1.28); color: var(--b-green); text-shadow: 0 0 12px rgba(112, 221, 180, .7); } 100% { transform: scale(1); } }
+.bot-tab .ri.flash-good { animation: ri-good 1.8s ease-out; }
+.bot-tab .ri.flash-bad { animation: ri-bad 1.8s ease-out; }
+@keyframes ri-good { 0% { background: rgba(112, 221, 180, .22); box-shadow: inset 3px 0 0 var(--b-green); } 100% { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+@keyframes ri-bad { 0% { background: rgba(255, 146, 156, .18); box-shadow: inset 3px 0 0 var(--b-red); } 100% { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+.bot-tab .live-dot { display: inline-flex; align-items: center; gap: 6px; color: var(--b-green); font-weight: 600; }
+.bot-tab .live-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--b-green); animation: live-dot 1.4s ease-in-out infinite; }
+@keyframes live-dot { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(112, 221, 180, .6); } 50% { opacity: .55; box-shadow: 0 0 0 5px rgba(112, 221, 180, 0); } }
+@media (prefers-reduced-motion: reduce) { .bot-tab :is(.bump, .ri.flash-good, .ri.flash-bad, .live-dot::before) { animation: none; } .bot-tab .live-bar i { transition: none; } }
 .bot-tab .ri.done { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "badge title money" "badge sub money"; align-items: center; gap: 2px 12px; }
 .bot-tab .ri.done .ri-badge { grid-area: badge; }
 .bot-tab .ri.done .ri-title { grid-area: title; }

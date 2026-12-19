@@ -5,7 +5,7 @@ import { isSport } from '../core/sports.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
 import { average, count, gameRec, parseQuery, pickSofaTeams, STAT_NAME, statsOf, type Cond, type GameRec, type TeamLeg } from './marketHistory.js';
-import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
+import { findLiveEvent, lineupValue, playerProgress, sofaClock, sofaTimer, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
 import {
   ESPN_COMMON,
   ESPN_SEARCH,
@@ -722,6 +722,7 @@ export class BoostAnalyzer {
     }
     const now = Date.now();
     const clock = ev ? sofaClock(ev, now) : undefined;
+    const timer = ev ? sofaTimer(ev as never, now) : undefined;
     const sofaScore = ev && ev.homeScore?.current != null && ev.awayScore?.current != null ? `${ev.homeScore.current}:${ev.awayScore.current}` : undefined;
     const score = sofaScore ?? b.score ?? undefined;
     if (player) {
@@ -729,11 +730,11 @@ export class BoostAnalyzer {
       const lu = await this.sofa.get<SofaLineups>(`event/${ev.id}/lineups`, 60_000).catch(() => null);
       const hit = lu ? lineupValue(lu, ev, player) : undefined;
       if (!hit) return null;
-      return { ...playerProgress(hit.value, player), clock, score, at: now };
+      return { ...playerProgress(hit.value, player), clock, score, timer, at: now };
     }
     const sc = /^(\d+):(\d+)$/.exec(score ?? '');
     if (!pick || !sc) return null;
-    return { ...teamProgress(pick, Number(sc[1]), Number(sc[2]), slug === 'football' ? 'gols' : 'pontos'), clock, score, at: now };
+    return { ...teamProgress(pick, Number(sc[1]), Number(sc[2]), slug === 'football' ? 'gols' : 'pontos'), clock, score, timer, at: now };
   }
 
   async eventDetails(book: string, eventId: number): Promise<EventDetails | null> {

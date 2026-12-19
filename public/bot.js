@@ -502,6 +502,7 @@
     $('bot-bets-box').hidden = v !== 'bets';
     $('bot-results-box').hidden = v !== 'results';
     if (v === 'results') loadResults(!results);
+    syncLive();
   }
 
   function render() {
@@ -614,44 +615,169 @@
 
   const accountsHtml = (g) => (g.accounts.length > 1 ? ` · <span title="${esc(g.accounts.join(', '))}">${g.accounts.length} contas</span>` : '');
 
-  /** Em andamento: ao vivo primeiro, depois as que esperam a casa e por fim as que não começaram. */
-  function openHtml(items) {
-    if (!items.length) return '';
-    const now = Date.now();
-    const rank = (g) => (g.live ? 0 : g.startTime && g.startTime > now ? 2 : 1);
-    items.sort((a, b) => rank(a) - rank(b) || (a.startTime ?? 0) - (b.startTime ?? 0));
-    const inPlay = items.reduce((s, g) => s + g.stake, 0);
-    const last = Math.max(0, ...items.map((g) => g.checkedAt ?? 0));
-    const status = (g) => {
-      const l = g.live;
-      if (l) {
-        const bar =
-          l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
-            ? `<span class="live-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
-            : '';
-        return `<div class="ri-live ${esc(l.state)}"><span>${esc(l.text)}</span>${bar}</div>`;
-      }
-      const msg =
-        g.startTime && g.startTime > now
-          ? `Começa ${when(g.startTime)}`
-          : g.startTime && now - g.startTime > 4 * 3_600_000
-            ? 'Aguardando a casa fechar a aposta'
+  // ---------------------------------------------------------------- ao vivo em tempo real
+
+  /** Último ao vivo de cada aumentada vindo do websocket: { live, recv } (recv = quando chegou aqui). */
+  const liveNow = new Map();
+  /** Em andamento na tela: aumentada -> grupo (para trocar só o item quando o ao vivo muda) */
+  const openGroups = new Map();
+  let liveTick;
+  let endTimer;
+
+  /** A aba Resultados está na tela: o servidor manda o ao vivo (preferência do websocket). */
+  const liveWanted = () => mounted && !$('tab-bot').hidden && view === 'results' && !document.hidden;
+
+  /** Segundos do cronômetro agora (corre a partir de quando o ao vivo chegou). */
+  function timerSecs(t, recv) {
+    if (!t) return null;
+    const run = t.running ? (Date.now() - recv) / 1000 : 0;
+    return Math.max(0, t.mode === 'down' ? t.secs - run : t.secs + run);
+  }
+  const mmss = (secs) => {
+    const s = Math.floor(secs);
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  function liveStatusHtml(g, now) {
+    const l = g.live;
+    if (l && (l.text || l.score)) {
+      if (!l.text) return '';
+      const bar =
+        l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
+          ? `<span class="live-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
+          : '';
+      return `<div class="ri-live ${esc(l.state)}"><span class="ri-live-text">${esc(l.text)}</span>${bar}</div>`;
+    }
+    const msg =
+      g.startTime && g.startTime > now
+        ? `Começa ${when(g.startTime)}`
+        : g.startTime && now - g.startTime > 4 * 3_600_000
+          ? 'Aguardando a casa fechar a aposta'
+          : liveWanted()
+            ? 'Procurando o jogo ao vivo…'
             : g.checkedAt
               ? 'Sem acompanhamento ao vivo deste mercado'
               : 'Aguardando a primeira conferência';
-      return `<div class="ri-live wait"><span>${msg}</span></div>`;
-    };
-    const where = (g) => [vsName(g.eventName), g.live?.clock, scoreText(g.live?.score ?? g.score)].filter(Boolean).map(esc).join(' · ');
-    const item = (g) => `<li class="ri">
+    return `<div class="ri-live wait"><span>${msg}</span></div>`;
+  }
+
+  /** Linha "Time x Time · 2º tempo 67:12 · 1 x 0": o cronômetro e o placar em elementos próprios. */
+  function liveWhereHtml(g) {
+    const l = g.live;
+    const t = l?.timer;
+    const recv = g.liveRecv ?? Date.now();
+    const parts = [esc(vsName(g.eventName))];
+    if (l?.clock || t) {
+      const label = t ? (l.clock ?? '').replace(/\s*\d+'$/, '') : (l.clock ?? '');
+      const secs = timerSecs(t, recv);
+      const clock = t
+        ? `<span class="ri-timer${t.running ? ' run' : ''}" data-mode="${t.mode}" data-secs="${t.secs}" data-run="${t.running ? 1 : 0}" data-recv="${recv}">${mmss(secs)}</span>`
+        : '';
+      parts.push(`<span class="ri-clock">${esc(label)}${label && clock ? ' ' : ''}${clock}</span>`);
+    }
+    const sc = scoreText(l?.score ?? g.score);
+    if (sc) parts.push(`<b class="ri-score">${esc(sc)}</b>`);
+    return parts.join(' · ');
+  }
+
+  function openItemHtml(g, now = Date.now()) {
+    return `<li class="ri" data-lid="${esc(g.listingId)}">
   <div class="ri-head"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-odd">${odd(g.odds)}</span></div>
-  <div class="ri-sub">${where(g)}</div>
-  ${status(g)}
+  <div class="ri-sub">${liveWhereHtml(g)}</div>
+  ${liveStatusHtml(g, now)}
   <div class="ri-meta">${icon(g.site, 14)} ${esc(siteName(g.site))}${accountsHtml(g)} · ${brl(g.stake)} → ${brl(g.ret)}</div>
 </li>`;
+  }
+
+  /** Em andamento: ao vivo primeiro, depois as que esperam a casa e por fim as que não começaram. */
+  function openHtml(items) {
+    openGroups.clear();
+    if (!items.length) return '';
+    const now = Date.now();
+    for (const g of items) {
+      const ln = liveNow.get(g.listingId);
+      if (ln) {
+        g.live = ln.live;
+        g.liveRecv = ln.recv;
+      }
+      openGroups.set(g.listingId, g);
+    }
+    const rank = (g) => (g.live ? 0 : g.startTime && g.startTime > now ? 2 : 1);
+    items.sort((a, b) => rank(a) - rank(b) || (a.startTime ?? 0) - (b.startTime ?? 0));
+    const inPlay = items.reduce((s, g) => s + g.stake, 0);
+    const realtime = liveWanted() && liveNow.size > 0;
+    const last = Math.max(0, ...items.map((g) => g.checkedAt ?? 0));
+    const note = realtime ? '<span class="live-dot">ao vivo</span>' : last ? ` · atualizado ${hhmm(last)}` : '';
     return `<section class="res-sec" aria-label="Em andamento">
-  <div class="res-sec-head"><h4>Em andamento <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo${last ? ` · atualizado ${hhmm(last)}` : ''}</span><button type="button" class="link-btn" data-res-act="check"${resChecking ? ' disabled' : ''}>${resChecking ? 'Atualizando…' : 'Atualizar'}</button></div>
-  <ul class="res-list">${items.map(item).join('')}</ul>
+  <div class="res-sec-head"><h4>Em andamento <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo${realtime ? ' · ' : ''}${note}</span><button type="button" class="link-btn" data-res-act="check"${resChecking ? ' disabled' : ''}>${resChecking ? 'Atualizando…' : 'Atualizar'}</button></div>
+  <ul class="res-list">${items.map((g) => openItemHtml(g, now)).join('')}</ul>
 </section>`;
+  }
+
+  /** Reinicia a animação (a classe sai e volta). */
+  function pulse(el, cls) {
+    if (!el) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+
+  /** Ao vivo do websocket: troca só o item que mudou e anima placar, estatística, barra e virada. */
+  function live(msg) {
+    const now = Date.now();
+    let ended = false;
+    let fresh = false;
+    for (const it of msg.items ?? []) {
+      const prev = liveNow.get(it.listingId)?.live ?? openGroups.get(it.listingId)?.live ?? null;
+      if (!liveNow.has(it.listingId)) fresh = true;
+      liveNow.set(it.listingId, { live: it.live, recv: now });
+      const g = openGroups.get(it.listingId);
+      const li = g && document.querySelector(`#bot-res-body li.ri[data-lid="${CSS.escape(it.listingId)}"]`);
+      if (!g || !li) continue;
+      g.live = it.live;
+      g.liveRecv = now;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = openItemHtml(g, now).trim();
+      const el = tpl.content.firstElementChild;
+      const l = it.live;
+      // Barra: começa na largura antiga e cresce até a nova.
+      const oldBar = li.querySelector('.live-bar i')?.style.width;
+      const newBar = el.querySelector('.live-bar i');
+      if (oldBar && newBar && oldBar !== newBar.style.width) {
+        const to = newBar.style.width;
+        newBar.style.width = oldBar;
+        requestAnimationFrame(() => requestAnimationFrame(() => (newBar.style.width = to)));
+      }
+      li.replaceWith(el);
+      if (!prev || !l) continue;
+      if (prev.score !== l.score) pulse(el.querySelector('.ri-score'), 'bump');
+      if (l.current != null && prev.current != null && l.current !== prev.current) pulse(el.querySelector('.ri-live-text'), 'bump');
+      if (prev.state !== l.state) {
+        if (l.state === 'won' || (l.state === 'ahead' && prev.state !== 'won')) pulse(el, 'flash-good');
+        else if (l.state === 'lost' || l.state === 'behind') pulse(el, 'flash-bad');
+      }
+      if (/Encerrado/.test(l.clock ?? '') && !/Encerrado/.test(prev.clock ?? '')) ended = true;
+    }
+    // Primeira vez com ao vivo: redesenha para o selo "ao vivo" e a ordem.
+    if (fresh && msg.full !== true && results) renderResults();
+    // Jogo acabou: pede o resultado à casa pouco depois (uma vez por minuto no máximo).
+    if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadResults(true)), 30_000);
+  }
+
+  /** Cronômetros correndo: atualiza o texto a cada segundo enquanto a aba está na tela. */
+  function tickTimers() {
+    if (!liveWanted()) return;
+    for (const el of document.querySelectorAll('#bot-res-body .ri-timer.run')) {
+      const secs = timerSecs({ mode: el.dataset.mode, secs: Number(el.dataset.secs), running: true }, Number(el.dataset.recv));
+      el.textContent = mmss(secs);
+    }
+  }
+
+  /** Avisa o websocket (abre/fecha o ao vivo) e liga o relógio da tela. */
+  function syncLive() {
+    window.HeroPrefs?.();
+    clearInterval(liveTick);
+    if (liveWanted()) liveTick = setInterval(tickTimers, 1000);
   }
 
   /** Encerradas: uma linha por aposta, agrupadas pelo dia do jogo, com o lucro do dia. */
@@ -710,7 +836,7 @@
     const done = groups.filter((g) => g.result !== 'open');
     const scroll = body.querySelector('.res-scroll')?.scrollTop ?? 0;
     body.innerHTML = `${summaryHtml(done)}<div class="res-scroll">${openHtml(open)}${doneHtml(done)}</div>
-<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. O andamento ao vivo atualiza a cada 3 minutos.</span></div>`;
+<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. O andamento ao vivo chega em tempo real enquanto esta aba está aberta.</span></div>`;
     body.querySelector('.res-scroll').scrollTop = scroll;
   }
 
@@ -1102,6 +1228,7 @@
       mounted = true;
     }
     load();
+    syncLive();
     clearInterval(timer);
     timer = setInterval(() => {
       if (root.hidden) return void clearInterval(timer);
@@ -1109,5 +1236,6 @@
     }, 30_000);
   }
 
-  window.HeroBot = { show };
+  document.addEventListener('visibilitychange', () => mounted && syncLive());
+  window.HeroBot = { show, live, liveWanted };
 })();

@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { LiveBoard, type LiveBet, type LiveItem } from '../src/bot/liveBoard.js';
+import { sofaTimer } from '../src/bot/liveProgress.js';
+import type { Sofascore, SofaEvent } from '../src/sources/sofascore.js';
+import { parseNats, setPath, SofaLive } from '../src/sources/sofaLive.js';
+
+test('cronômetro: quarto do basquete descendo (parado e correndo) e minutos do futebol subindo', () => {
+  const now = 1_000_000 * 1000;
+  const nowS = now / 1000;
+  const basket = (running: boolean) =>
+    sofaTimer(
+      {
+        status: { type: 'inprogress', description: '4th quarter' },
+        lastPeriod: 'period4',
+        time: { played: 2588, periodLength: 720, totalPeriodCount: 4, overtimeLength: 300, clockRunning: running, playedLastUpdatedTimestamp: nowS - 10, clockRunningLastUpdatedTimestamp: nowS - 20 },
+      },
+      now,
+    );
+  // 4º quarto começa em 2160 s: jogou 428 s dele, faltam 292 (correndo: mais 10 s desde a leitura).
+  assert.deepEqual(basket(false), { mode: 'down', secs: 292, running: false });
+  assert.deepEqual(basket(true), { mode: 'down', secs: 282, running: true });
+  const foot = sofaTimer({ status: { type: 'inprogress', description: '2nd half' }, time: { currentPeriodStartTimestamp: nowS - 600, initial: 2700 } }, now);
+  assert.deepEqual(foot, { mode: 'up', secs: 3300, running: true });
+  assert.deepEqual(sofaTimer({ status: { type: 'inprogress', description: 'Halftime' }, time: { currentPeriodStartTimestamp: nowS - 60, initial: 2700 } }, now), { mode: 'up', secs: 2700, running: false });
+  assert.equal(sofaTimer({ status: { type: 'finished', description: 'Ended' }, time: { played: 2880, periodLength: 720 } }, now), undefined);
+});
+
+test('websocket do Sofascore: lê o NATS em pedaços e aplica a mudança no jogo semeado', () => {
+  const got: string[] = [];
+  let pings = 0;
+  const body = '{"homeScore.current":95,"id":7}';
+  const raw = `INFO {}\r\nMSG sport.basketball 1 ${body.length}\r\n${body}\r\nPING\r\n`;
+  let rest = parseNats(raw.slice(0, 30), (_s, b) => got.push(b), () => pings++);
+  rest = parseNats(rest + raw.slice(30), (_s, b) => got.push(b), () => pings++);
+  assert.deepEqual(got, [body]);
+  assert.equal(pings, 1);
+  assert.equal(rest, '');
+
+  const o: Record<string, unknown> = {};
+  setPath(o, 'time.played', 10);
+  assert.deepEqual(o, { time: { played: 10 } });
+
+  const feed = new SofaLive('ws://nunca');
+  const changes: number[] = [];
+  feed.onChange((id) => changes.push(id));
+  feed.apply({ id: 7, 'homeScore.current': 1 }); // não semeado: ignora
+  feed.seed({ id: 7, startTimestamp: 0, homeTeam: { id: 1, name: 'A' }, awayTeam: { id: 2, name: 'B' }, homeScore: { current: 90 } });
+  feed.apply(JSON.parse(body) as Record<string, unknown>);
+  assert.equal(feed.event(7)?.homeScore?.current, 95);
+  assert.deepEqual(changes, [7]);
+});
+
+test('quadro ao vivo: acha o jogo, manda o andamento e depois só o que mudou', async () => {
+  const ev: SofaEvent & Record<string, unknown> = {
+    id: 50,
+    startTimestamp: 0,
+    homeTeam: { id: 1, name: 'Toronto Raptors' },
+    awayTeam: { id: 2, name: 'Golden State Warriors' },
+    homeScore: { current: 100 },
+    awayScore: { current: 99 },
+    status: { type: 'inprogress', description: '4th quarter' },
+  };
+  const lineups = { home: { players: [{ player: { name: 'Jakob Poeltl' }, statistics: { minutesPlayed: 30, points: 8, rebounds: 9, assists: 2 } }] }, away: { players: [] } };
+  const sofa = {
+    get: async (path: string) => (path.includes('events/live') ? { events: [ev] } : path.includes('lineups') ? lineups : null),
+  } as unknown as Sofascore;
+  const feed = new SofaLive('ws://nunca');
+  feed.watchSports = () => undefined; // sem rede no teste
+  const bets: LiveBet[] = [
+    { listingId: 'p', eventName: 'Toronto Raptors vs. Golden State Warriors', market: 'Reb.-Ast', selection: 'Jakob Poeltl (TOR) mais 12,5', score: null, sport: 'Basquete', pick: null },
+    { listingId: 't', eventName: 'Toronto Raptors vs. Golden State Warriors', market: 'Total de pontos', selection: 'Mais de 200,5', score: null, sport: 'Basquete', pick: { kind: 'total', over: true, line: 200.5 } },
+  ];
+  const pushed: LiveItem[][] = [];
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0 });
+  board.watch(new Set([1])); // já atualiza sozinho
+  for (let i = 0; i < 100 && !pushed.length; i++) await new Promise((r) => setTimeout(r, 5));
+  const first = pushed.flat();
+  assert.equal(first.find((i) => i.listingId === 'p')?.live?.text, '11 de 13 rebotes + assistências · faltam 2');
+  assert.equal(first.find((i) => i.listingId === 't')?.live?.text, '199 de 201 pontos · faltam 2');
+  assert.equal(board.board(1).length, 2);
+
+  // Cesta da casa: o placar muda e só a aposta de total muda de texto... e a do jogador também (lineups).
+  pushed.length = 0;
+  lineups.home.players[0]!.statistics.assists = 4;
+  feed.apply({ id: 50, 'homeScore.current': 102 });
+  await new Promise((r) => setTimeout(r, 10));
+  const after = new Map(pushed.flat().map((i) => [i.listingId, i.live?.text]));
+  assert.equal(after.get('t'), '201 pontos · já bateu');
+  assert.equal(after.get('p'), '13 rebotes + assistências · já bateu');
+
+  // Nada mudou: não manda de novo.
+  pushed.length = 0;
+  feed.apply({ id: 50, 'changes.changeTimestamp': 1 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(pushed.length, 0);
+  board.watch(new Set());
+});

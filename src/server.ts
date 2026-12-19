@@ -585,10 +585,14 @@ export function startServer(opts: ServerOptions) {
     eachClient(fn: (client: ClientState) => void) {
       for (const c of clients.values()) fn(c);
     },
-    /** Mensagem montada por cliente (ex.: idades só das chaves que ele está vendo). */
+    /** Mensagem montada por cliente (ex.: idades só das chaves que ele está vendo); `undefined` = nada para ele. */
     broadcastEach(build: (client: ClientState) => unknown) {
       flush();
-      for (const [ws, client] of clients) if (ws.readyState === WebSocket.OPEN) ws.send(wireJson(forClient(build(client), client.admin)));
+      for (const [ws, client] of clients) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        const msg = build(client);
+        if (msg !== undefined) ws.send(wireJson(forClient(msg, client.admin)));
+      }
     },
     /** Envia já o que está na fila. */
     flush,

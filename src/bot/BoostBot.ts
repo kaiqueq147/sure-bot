@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import { betLabel, type BoostAnalyzer } from './boostModel.js';
+import { betLabel, type BoostAnalyzer, type Pick } from './boostModel.js';
 
 const log = createLogger('bot');
 
@@ -594,6 +594,24 @@ export class BoostBot {
       this.checking = false;
     }
     return n;
+  }
+
+  /**
+   * Apostas pegas em andamento (jogo começou há menos de 6 h, sem resultado da casa), uma por
+   * aumentada, com o tipo da aposta do modelo: o que o ao vivo em tempo real acompanha.
+   */
+  liveBets(userId: number, now = Date.now()) {
+    const bets = this.store
+      .bets(userId, now - 3 * 86_400_000, 5000)
+      .filter((b) => b.status === 'placed' && (b.result == null || b.result === 'open') && b.startTime != null && b.startTime <= now + 2 * 60_000 && now - b.startTime < 6 * 3_600_000);
+    const models = this.store.models([...new Set(bets.map((b) => b.listingId))]);
+    const out = new Map<string, { listingId: string; eventName: string; market: string; selection: string; score: string | null; sport: string | null; pick: Pick | null }>();
+    for (const b of bets) {
+      if (out.has(b.listingId)) continue;
+      const m = models.get(b.listingId);
+      out.set(b.listingId, { listingId: b.listingId, eventName: b.eventName, market: b.market, selection: b.selection, score: b.score ?? null, sport: m?.sport ?? null, pick: m?.pick ?? null });
+    }
+    return [...out.values()];
   }
 
   /** Andamento ao vivo da aposta em aberto (null se não der para dizer). */

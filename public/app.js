@@ -374,6 +374,8 @@ function wirePrefs() {
     focus: state.focusBook,
     books: state.alertBooks ? [...state.alertBooks].join(',') || '-' : '*',
     ev: state.evSub ? '1' : '0',
+    // Aba Resultados do bot na tela: o servidor manda o ao vivo em tempo real.
+    botLive: window.HeroBot?.liveWanted?.() ? '1' : '0',
     evMin: String(state.minEv),
     evDiff: String(state.minDiff),
     evBase: String(state.maxBaseOdds),
@@ -397,6 +399,9 @@ function sendPrefs(delay = 250) {
     ws.send(JSON.stringify({ type: 'prefs', prefs }));
   }, delay);
 }
+
+// O bot.js avisa quando a aba Resultados abre ou fecha (muda a preferência `botLive`).
+window.HeroPrefs = () => sendPrefs(0);
 
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -522,6 +527,9 @@ function apply(msg) {
       break;
     case 'taken-cleared':
       clearLocalTaken();
+      break;
+    case 'bot-live':
+      window.HeroBot?.live?.(msg);
       break;
     case 'sources':
       if (msg.ages) state.ages = msg.ages;
@@ -2028,6 +2036,7 @@ function setTab(tab) {
   $('#tab-promo').hidden = v !== 'promo';
   $('#tab-calc').hidden = v !== 'calc';
   $('#tab-bot').hidden = v !== 'bot';
+  sendPrefs(0);
   syncBoostScope();
   clearTabAlert(tab);
   for (const b of document.querySelectorAll('.tab[data-tab]')) {

@@ -17,10 +17,22 @@ export interface LiveProgress {
   clock?: string;
   /** Placar "97:108" */
   score?: string;
+  /** Cronômetro do jogo para o painel rodar sozinho (sem ele, só o `clock` em texto) */
+  timer?: LiveTimer;
   at: number;
 }
 
-export type Progress = Omit<LiveProgress, 'at' | 'clock' | 'score'>;
+/**
+ * Cronômetro do jogo no instante `at`: `secs` segundos (subindo no futebol, descendo no quarto do
+ * basquete). Com `running`, o painel conta a partir de quando recebeu; parado, mostra fixo.
+ */
+export interface LiveTimer {
+  mode: 'up' | 'down';
+  secs: number;
+  running: boolean;
+}
+
+export type Progress = Omit<LiveProgress, 'at' | 'clock' | 'score' | 'timer'>;
 
 const norm = (s: string) =>
   s
@@ -102,6 +114,55 @@ export function sofaClock(e: SofaEvent & { status?: { description?: string }; ti
     if (min > 0 && min < 130) out += ` ${min}'`;
   }
   return out;
+}
+
+/** Campos do relógio que o Sofascore manda (REST e websocket). */
+export interface SofaTime {
+  currentPeriodStartTimestamp?: number;
+  initial?: number;
+  played?: number;
+  periodLength?: number;
+  overtimeLength?: number;
+  totalPeriodCount?: number;
+  clockRunning?: boolean;
+  playedLastUpdatedTimestamp?: number;
+  clockRunningLastUpdatedTimestamp?: number;
+}
+
+/**
+ * Cronômetro do jogo agora. Futebol: minutos desde o começo do tempo (sobe). Basquete: quanto falta no
+ * quarto (desce), com o relógio parado quando a partida para. Sem relógio confiável: undefined.
+ */
+export function sofaTimer(e: { status?: { type?: string; description?: string }; time?: SofaTime; lastPeriod?: string }, now = Date.now()): LiveTimer | undefined {
+  const t = e.time;
+  const d = e.status?.description ?? '';
+  if (!t || e.status?.type !== 'inprogress') return undefined;
+  const nowS = now / 1000;
+  if (t.played != null && t.periodLength) {
+    // Quarto atual: "period4" (lastPeriod) ou "4th quarter"; prorrogação depois dos quartos normais.
+    const n = Number(/(\d+)/.exec(e.lastPeriod ?? '')?.[1] ?? /^(\d)/.exec(d)?.[1] ?? 0);
+    if (!n) return undefined;
+    const total = t.totalPeriodCount ?? 4;
+    const ot = t.overtimeLength ?? 300;
+    const len = n > total ? ot : t.periodLength;
+    const before = Math.min(n - 1, total) * t.periodLength + Math.max(0, n - 1 - total) * ot;
+    const running = !!t.clockRunning && !/break|pause|halftime|interval/i.test(d);
+    let played = t.played;
+    const pu = t.playedLastUpdatedTimestamp;
+    const cu = t.clockRunningLastUpdatedTimestamp;
+    if (pu) {
+      if (running) played += Math.max(0, nowS - pu);
+      else if (cu && cu > pu) played += cu - pu;
+    }
+    const secs = Math.min(len, Math.max(0, len - (played - before)));
+    return { mode: 'down', secs: Math.round(secs), running: running && secs > 0 };
+  }
+  if (t.currentPeriodStartTimestamp) {
+    if (/halftime|pause|break/i.test(d)) return { mode: 'up', secs: t.initial ?? 2700, running: false };
+    const secs = nowS - t.currentPeriodStartTimestamp + (t.initial ?? 0);
+    return secs > 0 && secs < 150 * 60 ? { mode: 'up', secs: Math.round(secs), running: true } : undefined;
+  }
+  return undefined;
 }
 
 const STOP = new Set(['fc', 'cf', 'sc', 'ac', 'club', 'de', 'do', 'da', 'the', 'u20', 'u21', 'u23']);

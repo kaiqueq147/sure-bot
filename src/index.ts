@@ -47,6 +47,8 @@ import { BillingService } from './billing/BillingService.js';
 import { alertView, BoostBot } from './bot/BoostBot.js';
 import { BoostAnalyzer } from './bot/boostModel.js';
 import { Sofascore } from './sources/sofascore.js';
+import { SofaLive } from './sources/sofaLive.js';
+import { LiveBoard } from './bot/liveBoard.js';
 import { BotStore } from './bot/BotStore.js';
 import type { BotSite } from './bot/altenarBet.js';
 
@@ -615,6 +617,8 @@ const botSites: BotSite[] = (['play99', 'br365', 'trunfo', 'velvetspin', 'betaro
   widgetBase: config[book].apiBase,
 }));
 let bot: BoostBot | undefined;
+/** Cliente do Sofascore (token do captcha preso à sessão): o modelo e o ao vivo em tempo real usam o mesmo. */
+let sofaClient: Sofascore | undefined;
 if (config.bot.enabled) {
   try {
     const secret = config.bot.secret || config.auth.secret || auth?.store.storedSecret() || (config.production ? '' : 'dev-local');
@@ -636,7 +640,7 @@ if (config.bot.enabled) {
             },
             // O token do Sofascore fica preso à sessão: um cliente só para ele.
             config.bot.captchaKey
-              ? new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 400 }, 'sofascore'), config.bot.captchaKey)
+              ? (sofaClient = new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 400 }, 'sofascore'), config.bot.captchaKey))
               : undefined,
           )
         : undefined,
@@ -649,6 +653,18 @@ if (config.bot.enabled) {
 const botOff = { error: 'bot desligado neste servidor' };
 if (!auth) log.warn('login DESLIGADO (AUTH_ENABLED=false): painel e API abertos para quem alcançar a porta');
 else if (!config.auth.secret && config.production) log.warn('AUTH_SECRET não definido: usando o segredo guardado no banco de usuários (defina um no Railway)');
+
+/** Ao vivo em tempo real da aba Resultados (websocket do Sofascore -> websocket do painel). */
+let liveBoard: LiveBoard | undefined;
+/** Painéis com a aba Resultados aberta (preferência `botLive`): o ao vivo só roda para eles. */
+function updateLive(): void {
+  if (!liveBoard) return;
+  const users = new Set<number>();
+  server.eachClient((c) => {
+    if (c.prefs.botLive === '1') users.add(c.userId ?? 0);
+  });
+  liveBoard.watch(users);
+}
 
 const server = startServer({
   port: config.port,
@@ -728,9 +744,13 @@ const server = startServer({
       c.subs.delete('ev');
       items.push({ type: 'ev-counts', counts: evCountsFor(c) });
     }
+    if (liveBoard && c.prefs.botLive === '1') items.push({ type: 'bot-live', items: liveBoard.board(c.userId ?? 0), full: true });
     return items.length ? { type: 'batch', items } : undefined;
   },
-  onClients: () => updateDemand(),
+  onClients: () => {
+    updateDemand();
+    updateLive();
+  },
   api: {
     opportunities: (_p, v) => opportunities((o) => !oppHidden(v.hidden, o)),
     ev: (_p, v) => (v.hidden.size ? evList().filter((b) => !evHidden(v.hidden, b)).map((b) => evView(v.hidden, b)) : evList()),
@@ -803,6 +823,12 @@ const server = startServer({
     },
   },
 });
+if (bot && sofaClient) {
+  const b = bot;
+  liveBoard = new LiveBoard((u) => b.liveBets(u), sofaClient, new SofaLive(), (userId, items) =>
+    server.broadcastEach((c) => (c.prefs.botLive === '1' && (c.userId ?? 0) === userId ? { type: 'bot-live', items } : undefined)),
+  );
+}
 
 /**
  * O admin ligou/desligou casas: desliga as fontes e apaga tudo o que veio delas (odds, promoções,

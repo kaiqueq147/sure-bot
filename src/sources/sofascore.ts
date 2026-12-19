@@ -45,7 +45,7 @@ export interface SofaEventStats {
 export interface SofaEvent {
   id: number;
   startTimestamp: number;
-  status?: { type?: string };
+  status?: { type?: string; description?: string };
   homeTeam: SofaTeam;
   awayTeam: SofaTeam;
   homeScore?: SofaScore;
