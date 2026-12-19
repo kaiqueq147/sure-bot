@@ -107,22 +107,40 @@ export class BoostBot {
     clearInterval(this.resultTimer);
   }
 
-  /** Analisa as aumentadas abertas (as mais próximas primeiro) e confere as que já terminaram. */
-  async modelTick(now = Date.now(), max = 60): Promise<void> {
+  /**
+   * Analisa as aumentadas abertas. A cada análise escolhe de novo a mais urgente, para a que acabou de
+   * aparecer não esperar o lote todo (o alerta do Discord espera só uns minutos): primeiro as nunca
+   * analisadas (ou com a odd mudada), as simples antes dos "Criar aposta" (lentos: histórico de cada
+   * jogador e o alerta não usa); depois as vencidas. Para em `max` análises ou `budgetMs`.
+   */
+  async modelTick(now = Date.now(), max = 60, budgetMs = 90_000): Promise<void> {
     if (!this.analyzer || this.modelRunning) return;
     this.modelRunning = true;
     try {
-      const open = this.sites
-        .flatMap((s) => this.boostsOf(s.book, now))
-        .filter((l) => {
+      const started = Date.now();
+      const done = new Set<string>();
+      const next = (): PromoListing | undefined => {
+        const t = now + (Date.now() - started);
+        let best: PromoListing | undefined;
+        let bestRank = Infinity;
+        for (const l of this.sites.flatMap((s) => this.boostsOf(s.book, t))) {
+          if (done.has(l.id)) continue;
           const m = this.store.model(l.id);
-          return !m || now - m.at > MODEL_TTL || Math.abs(m.odds - l.odds) > 1e-9;
-        })
-        // As nunca analisadas primeiro (o alerta do Discord espera por elas), depois as mais próximas.
-        .sort((a, b) => Number(!!this.store.model(a.id)) - Number(!!this.store.model(b.id)) || (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
-        .slice(0, max);
+          const fresh = !m || Math.abs(m.odds - l.odds) > 1e-9;
+          if (!fresh && t - m.at <= MODEL_TTL) continue;
+          const rank = (fresh ? 0 : 2) + (isBuilder(l) ? 1 : 0);
+          if (rank < bestRank || (rank === bestRank && (l.startTime ?? Infinity) < (best?.startTime ?? Infinity))) {
+            best = l;
+            bestRank = rank;
+          }
+        }
+        return best;
+      };
       let changed = false;
-      for (const l of open) {
+      for (let i = 0; i < max && Date.now() - started < budgetMs; i++) {
+        const l = next();
+        if (!l) break;
+        done.add(l.id);
         const a = await this.analyzer.analyze(l).catch((err) => {
           log.warn(`modelo: análise de ${l.eventName} falhou`, err);
           return null;

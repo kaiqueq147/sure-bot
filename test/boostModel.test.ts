@@ -293,3 +293,28 @@ test('histórico pelo Sofascore: game "soccer" é futebol, não eSports', async 
   assert.equal(sofaSport('Futebol Americano'), 'american-football');
   assert.equal(sofaSport('soccer'), 'football');
 });
+
+test('fila do modelo: a aumentada nova passa na frente das vencidas e dos "Criar aposta"', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const list: PromoListing[] = [
+    listing({ id: 'br365:1:1', market: 'Criar aposta (2 seleções)', selection: 'A vence + Mais de 2,5' }),
+    listing({ id: 'br365:2:2' }),
+    listing({ id: 'br365:3:3', market: 'Total de gols', selection: 'Mais de 2,5', odds: 2.1 }),
+  ];
+  const order: string[] = [];
+  const analyzer = {
+    analyze: async (l: PromoListing) => {
+      order.push(l.id);
+      return { listingId: l.id, eventId: 1, pick: null, odds: l.odds, baseOdds: null, pMarket: null, pHist: null, histGames: 0, p: null, ev: null, verdict: null, notes: [], lrId: null, sport: null, at: Date.now() };
+    },
+  };
+  const bot = new BoostBot(store, [SITE], () => list, () => ({}) as HttpClient, { intervalMs: 60_000, retryMs: 300_000, maxAttempts: 3, probeStake: 10, floorOdds: 1.01, modelIntervalMs: 0 }, analyzer as unknown as BoostAnalyzer);
+  // A 2 já foi analisada há mais de 20 min (vencida); a 1 é combo; a 3 é nova.
+  await bot.modelTick(Date.now(), 1);
+  order.length = 0;
+  await bot.modelTick(Date.now(), 3);
+  assert.deepEqual(order, ['br365:3:3', 'br365:1:1'], 'nova simples, depois o combo; a recém-analisada não volta');
+  await bot.modelTick(Date.now() + 25 * 60_000, 3);
+  assert.equal(order.length, 5, 'depois de 20 min as três voltam');
+  store.close();
+});
