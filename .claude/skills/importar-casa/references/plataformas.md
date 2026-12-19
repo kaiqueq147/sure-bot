@@ -114,6 +114,13 @@ Cloudflare recusa chamadas feitas fora do navegador, por isso as consultas saem 
 navegador compartilhado. Uma casa nova da Altenar precisa só do seu `integration`, que aparece
 nas URLs do widget no DevTools.
 
+**Histórico da conta (apostas feitas à mão):** o bot lê a aba Apostas da casa em
+`<sb2bethistory-gateway>/WidgetReports/widgetBetHistory` (POST, token do widget): corpo com
+`dateFrom`, `dateTo`, `liveOnly:false`, `pageNumber` (começa em 1), `pageSize` e `statuses`. A casa só aceita
+`pageSize` 10 (acima disso volta vazio, sem erro) e sem `statuses` dá 400. Status fechados: 1, 11, 19 (green),
+2, 12 (red), 8, 18, 21 (anulada), 4, 14 (cashout); 0 é aberta. O detalhe (`WidgetGetBetDetails`) traz mercado,
+seleção, placar e horário. Os bilhetes novos entram em Resultados como `manual:<bilhete>` (`syncHistory`).
+
 ## Apexium (broker de bolsas)
 
 Não tem odds próprias: roteia para Pinnacle, Betfair, Polymarket, sx.bet, sharp.ag e outras. A

@@ -18,6 +18,11 @@ const NO_BALANCE_RECHECK_MS = 5 * 60_000;
 const NO_BALANCE = 'saldo insuficiente';
 /** Conferência dos resultados na casa: a cada */
 const RESULTS_EVERY_MS = 2 * 60_000;
+/** Lê o histórico da conta na casa (apostas feitas à mão) de tempos em tempos */
+const HISTORY_EVERY_MS = 10 * 60_000;
+/** Quantos dias para trás o histórico da conta é lido, e quantos bilhetes novos por conta a cada leitura */
+const HISTORY_DAYS = 30;
+const HISTORY_NEW_PER_RUN = 25;
 /** Aposta ainda aberta na casa: confere de novo (e atualiza o andamento ao vivo) depois de */
 const RESULT_RECHECK_MS = 3 * 60_000;
 export interface BoostBotOptions {
@@ -97,6 +102,10 @@ export class BoostBot {
   private modelTimer?: NodeJS.Timeout;
   private resultTimer?: NodeJS.Timeout;
   private checking = false;
+  private syncing = false;
+  private historyTimer?: NodeJS.Timeout;
+  /** Última leitura do histórico de cada usuário (a aba Resultados não pede mais de uma por minuto) */
+  private readonly historyAt = new Map<number, number>();
   /** Avisado quando a casa fecha apostas pegas (green, red...), com o saldo novo */
   onSettled?: (userId: number, ev: SettledEvent) => void;
   /** Sequência de conferência de cada aumentada (a mais nova vale) */
@@ -120,6 +129,8 @@ export class BoostBot {
     setTimeout(() => this.kick(), 5_000);
     this.resultTimer = setInterval(() => void this.checkResults(), RESULTS_EVERY_MS);
     setTimeout(() => void this.checkResults(), 60_000);
+    this.historyTimer = setInterval(() => void this.syncAllHistory(), HISTORY_EVERY_MS);
+    setTimeout(() => void this.syncAllHistory(), 90_000);
     if (this.analyzer && this.opts.modelIntervalMs) {
       this.modelTimer = setInterval(() => void this.modelTick(), this.opts.modelIntervalMs);
       setTimeout(() => void this.modelTick(), 15_000);
@@ -131,6 +142,7 @@ export class BoostBot {
     clearInterval(this.modelTimer);
     this.modelTimer = undefined;
     clearInterval(this.resultTimer);
+    clearInterval(this.historyTimer);
   }
 
   /**
@@ -640,6 +652,46 @@ export class BoostBot {
     return this.checkBets(this.store.toCheck(now, RESULT_RECHECK_MS, limit, userId));
   }
 
+  /** Lê o histórico das contas de todos os usuários com o bot ligado (segundo plano). */
+  private async syncAllHistory(): Promise<void> {
+    for (const u of this.store.activeUsers()) await this.syncHistory(u.userId).catch((err) => log.warn('histórico das contas falhou', err));
+  }
+
+  /**
+   * Traz para Resultados as apostas que o usuário fez à mão nas contas (a aba Apostas da casa): lê a
+   * lista de bilhetes fechados, pega o detalhe dos que o banco não tem e grava com o resultado da
+   * casa. Um erro numa conta não para as outras. Devolve quantas entraram.
+   */
+  async syncHistory(userId: number, sinceMs = 0, now = Date.now()): Promise<number> {
+    if (this.syncing) return 0;
+    this.syncing = true;
+    this.historyAt.set(userId, now);
+    let added = 0;
+    try {
+      const from = Math.max(sinceMs, now - HISTORY_DAYS * 86_400_000);
+      for (const a of this.store.accounts(userId)) {
+        const site = this.site(a.site);
+        if (!site || !a.enabled) continue;
+        try {
+          const acc = this.account(a);
+          const known = this.store.knownBetIds(a.id);
+          const fresh = (await acc.historyIds(from, now + 86_400_000)).filter((id) => !known.has(id)).slice(0, HISTORY_NEW_PER_RUN);
+          for (const id of fresh) {
+            const b = await acc.historyBet(id);
+            if (!b || b.result === 'open') continue;
+            if (this.store.importBet({ userId, accountId: a.id, site: a.site, url: site.siteUrl, betId: id, ...b })) added++;
+          }
+        } catch (err) {
+          log.warn(`histórico: ${a.site}/${a.login} falhou`, err);
+        }
+      }
+    } finally {
+      this.syncing = false;
+    }
+    if (added) log.info(`histórico das contas: ${added} aposta(s) feita(s) na casa entraram nos resultados`);
+    return added;
+  }
+
   /**
    * O ao vivo decidiu a aposta (bateu ou estourou) ou o jogo acabou: guarda o andamento, conta o
    * green no saldo na hora (a receber, até a casa pagar), avisa o painel e confere na casa logo.
@@ -811,9 +863,12 @@ export class BoostBot {
    * sem resultado.
    */
   async results(userId: number, body: { since?: unknown; days?: unknown; check?: unknown } = {}) {
-    if (body.check) await this.checkResults(Date.now(), userId, 60);
     const days = Number(body.days) > 0 ? Math.min(Number(body.days), 3650) : 0;
     const since = Number(body.since) > 0 ? Number(body.since) : days ? Date.now() - days * 86_400_000 : 0;
+    if (body.check) await this.checkResults(Date.now(), userId, 60);
+    // As apostas feitas à mão na casa entram junto: com `check` espera ler; senão lê em segundo plano.
+    if (body.check) await this.syncHistory(userId, since).catch((err) => log.warn('histórico das contas falhou', err));
+    else if (Date.now() - (this.historyAt.get(userId) ?? 0) > 60_000) void this.syncHistory(userId, since).catch((err) => log.warn('histórico das contas falhou', err));
     const bets = this.store.bets(userId, since, 10_000).filter((b) => b.status === 'placed');
     const models = this.store.models([...new Set(bets.map((b) => b.listingId))]);
     const logins = new Map(this.store.accounts(userId).map((a) => [a.id, a.login]));
