@@ -34,6 +34,10 @@ delas.
 - fila ocupada 29–35 s; GC ~4–5% do tempo;
 - maiores rótulos: `EV (grupos)` 4–5 s, `EV` 3,5–4,4 s, `grupos 3 vias` 2,6–3,5 s, `varredura 3 vias` ~3 s;
 - rotas: `/api/bot` 43–46 ms, `/api/bot-results` 20 ms, `/internal/promos` p50 ~46 ms;
+- fonte da 99play sozinha (2026-12-19), com a lista de cada jogo:
+  - 1ª varredura: 129 consultas em ~74 s;
+  - seguintes: +67 consultas em ~38 s, tudo em espera assíncrona;
+  - event loop com máx de 14–18 ms;
 - thread principal em ~58% de um núcleo (processo inteiro ~75–85%) e `/health` de dentro do
   container com p50 ~1,5 ms e p99 23–34 ms (`sonda.js` da `otimizar-node`, via
   `~/.claude/skills/otimizar-node/scripts/no-railway.sh hero-sures …/sonda.js SECS=15`).
@@ -121,6 +125,14 @@ Vale para fonte (casa), motor, varredura e rota. Os moldes são código que já 
   Dockerfile já tem `--max-semi-space-size=64`. O WS da Polymarket manda ~1.900 mensagens/s, a
   maior com 0,22 MB.
 - **Ruído:** Cloudbet com 403 é bloqueio de região (o servidor sai por Amsterdã), esperado.
+- **Custo escondido das Promoções:** toda aumentada aberta de um site do bot entra no modelo dele.
+  São até 60 análises a cada 2 min, cada uma refeita a cada 20 min, com consultas ao Sofascore
+  pelo captcha. Conte esse custo antes de pôr centenas de itens novos nas Promoções; por isso a
+  99play traz das listas de cada jogo só as Golden, não as turbinadas. A lista em si é barata:
+  ~500 itens dão 265 KB, e a assinatura do `onPromos` leva 0,95 ms (1,9 ms com 1000).
+- **Fonte com espera longa:** o `stop()` precisa acordar a espera entre varreduras (`nap` na
+  `Play99BoostSource`). Sem isso, o teste com servidor local fica preso o intervalo inteiro: o
+  `play99.test.ts` levava 60 s, e a suíte nunca baixava de 1 min.
 - **Scripts pelo ssh:**
   - No Windows o `npx` passa pelo `cmd.exe`, que corta a linha em ~8 KB ("Linha de comando muito
     longa"). O `no-railway.sh` sobe em pedaços o que passa de ~6 KB de base64.

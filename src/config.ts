@@ -69,6 +69,7 @@ function altenarBoostSite(prefix: string, siteUrl: string, integration: string, 
     integration: env(`${prefix}_INTEGRATION`, integration),
     countsUrl: env(`${prefix}_COUNTS_URL`, "https://sb2commongateway-altenar2.biahosted.com/api/BoostedBets/GetCountsByIntegration"),
     promotionsPath: env(`${prefix}_PROMOTIONS_PATH`, promotionsPath),
+    eventPromotions: bool(`${prefix}_EVENT_PROMOTIONS`, false),
     sports: list(`${prefix}_SPORTS`, "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
     superOddsSportId: num(`${prefix}_SUPER_ODDS_SPORT_ID`, 115),
     intervalMs: num(`${prefix}_INTERVAL_MS`, 3 * 60_000),
@@ -407,6 +408,8 @@ export const config = {
     commissionPct: num("PLAY99_COMMISSION_PCT", 0),
     /** Lista de promoções do site: o widget da Altenar parou de marcar as aumentadas da 99play. */
     promotionsPath: env("PLAY99_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games1"),
+    /** Lista de cada jogo: a do site corta as Golden Boost (100 itens de ~20 jogos, quase tudo turbinada). */
+    eventPromotions: bool("PLAY99_EVENT_PROMOTIONS", true),
     poolUrls: altenarPool,
   },
 
@@ -418,6 +421,8 @@ export const config = {
     integration: env("BR365_INTEGRATION", "24games2"),
     countsUrl: env("BR365_COUNTS_URL", "https://sb2commongateway-altenar2.biahosted.com/api/BoostedBets/GetCountsByIntegration"),
     promotionsPath: env("BR365_PROMOTIONS_PATH", "/sports-native-api/api/v2/promotions?integration=24games2"),
+    /** A lista da BR365 já traz as Golden Boost primeiro: a lista de cada jogo fica desligada. */
+    eventPromotions: bool("BR365_EVENT_PROMOTIONS", false),
     sports: list("BR365_SPORTS", "66,67,68,84,71,75,76").map(Number).filter((n) => n > 0),
     superOddsSportId: num("BR365_SUPER_ODDS_SPORT_ID", 115),
     intervalMs: num("BR365_INTERVAL_MS", 3 * 60_000),

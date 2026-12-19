@@ -202,6 +202,96 @@ test('br365 sem navegador: widget recusado (403) não impede a lista de promoç�
   }
 });
 
+test('99play: Golden Boost que a lista do site corta vêm da lista de cada jogo (as turbinadas desses jogos ficam de fora)', async () => {
+  const { createServer } = await import('node:http');
+  const { Play99BoostSource, eventPromotionUrls, isSpecialPromo } = await import('../src/sources/play99Boosts.js');
+  const urls = eventPromotionUrls('https://99play.io/sports-native-api/api/v2/promotions?integration=24games1')!;
+  assert.equal(urls.map, 'https://99play.io/sports-native-api/api/v2/promotions/boosts?integration=24games1');
+  assert.equal(urls.event(17845488), 'https://99play.io/sports-native-api/api/v2/promotions?integration=24games1&eventId=17845488');
+  assert.equal(eventPromotionUrls('https://x.io/promos'), null);
+  assert.equal(isSpecialPromo({ betsLimit: 2000, badge: 'Golden Boost' }), true);
+  assert.equal(isSpecialPromo({ betsLimit: null, badge: 'Golden Boost' }), true);
+  assert.equal(isSpecialPromo({ betsLimit: null, badge: 'Odds Turbinadas' }), false);
+  assert.equal(isSpecialPromo({ betsLimit: 0, badge: 'Odds Turbinadas' }), false);
+
+  // Jogos 1 e 2 daqui a 2 h, jogo 3 daqui a 40 h. A lista principal só traz a turbinada do jogo 1
+  // (como a da 99play, que corta a Golden Boost "Mais de 1,5" do AC Milan x Como).
+  const soon = new Date(Date.now() + 2 * 3_600_000).toISOString();
+  const far = new Date(Date.now() + 40 * 3_600_000).toISOString();
+  const promo = (id: number, eventId: number, start: string, price: number, base: number, badge: string, betsLimit: number | null) => ({
+    id: String(id), kind: 'promotion', title: `Jogo ${eventId}`, subtitle: 'Série A', startsAt: start, price, basePrice: base, betsLimit, badge, eventId, sportId: 66,
+    action: { selections: [{
+      odd: { id: id * 10, name: 'Mais de 1,5', price, preBoostedPrice: base, boostInfo: { id: 0, price, endDate: start, isWelcome: false, betsLimit: betsLimit ?? 0 } },
+      market: { id: id * 10 + 1, name: 'Total de gols', typeId: 18 },
+      event: { id: eventId, name: `Jogo ${eventId}`, sportId: 66, catId: 1, champId: 2, startDate: start },
+    }] },
+  });
+  const byEvent: Record<number, unknown[]> = {
+    1: [promo(11, 1, soon, 2.5, 2.3, 'Odds Turbinadas', null), promo(12, 1, soon, 1.5, 1.2223, 'Golden Boost', 2000)],
+    2: [promo(21, 2, soon, 7.4, 6.3334, 'Odds Turbinadas', null), promo(22, 2, soon, 1.5, 1.3077, 'Golden Boost', 2000)],
+    3: [promo(31, 3, far, 1.6, 1.4167, 'Golden Boost', 2000)],
+  };
+  const hits: string[] = [];
+  let refuse = false;
+  const srv = createServer((req, res) => {
+    const u = new URL(req.url ?? '/', 'http://x');
+    const ev = Number(u.searchParams.get('eventId'));
+    hits.push(ev ? `jogo ${ev}` : u.pathname);
+    const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+      void res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(body));
+    if (u.pathname.startsWith('/api/widget/')) return void res.writeHead(403, { 'content-type': 'text/html' }).end('<title>Attention Required! | Cloudflare</title>');
+    if (u.pathname === '/api/v2/promotions/boosts') return json({ data: { 1: 20, 2: 24, 3: 15 } });
+    if (u.pathname === '/api/v2/promotions' && !ev) return json({ data: [byEvent[1][0]] });
+    if (u.pathname === '/api/v2/promotions') return refuse ? json({ error: 'devagar' }, 429, { 'retry-after': '120' }) : json({ data: byEvent[ev] ?? [] });
+    // Golden do jogo 2 esgotada (2000 de 2000): o site esconde e a fonte também.
+    if (u.pathname === '/counts') return json({ itemCounts: { 12: 10, 22: 2000, 31: 5 } });
+    json({});
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const src = new Play99BoostSource({
+    siteUrl: base, apiBase: `${base}/api/widget/`, countsUrl: `${base}/counts`, promotionsPath: '/api/v2/promotions?integration=24games1', eventPromotions: true,
+    integration: '24games1', sports: [66], superOddsSportId: 0, intervalMs: 60_000, maxDetails: 0, http: new HttpClient({ browser: '' }),
+  });
+  const sweep = (now: number) => (src as unknown as { eventPromotions(now: number): Promise<unknown[]> }).eventPromotions(now);
+  const eventHits = () => hits.filter((h) => h.startsWith('jogo ')).sort();
+  const listings = new Promise<Array<{ id: string; odds: number; market: string; betsLimit?: number; betsUsed?: number }>>((r) => src.once('listings', r));
+  src.start();
+  try {
+    const list = await listings;
+    assert.deepEqual(list.map((l) => l.id).sort(), ['play99:11:110', 'play99:12:120', 'play99:31:310']);
+    const golden = list.find((l) => l.id === 'play99:12:120')!;
+    assert.equal(golden.odds, 1.5);
+    assert.equal(golden.market, 'Total de gols · Golden Boost');
+    assert.equal(golden.betsLimit, 2000);
+    assert.equal(golden.betsUsed, 10);
+    assert.deepEqual(eventHits(), ['jogo 1', 'jogo 2', 'jogo 3'], 'uma lista por jogo do mapa');
+
+    // Próximas varreduras: os jogos das próximas 24 h são relidos sempre; o de daqui a 40 h, a cada 15 min.
+    hits.length = 0;
+    await sweep(Date.now() + 60_000);
+    assert.deepEqual(eventHits(), ['jogo 1', 'jogo 2']);
+    hits.length = 0;
+    await sweep(Date.now() + 16 * 60_000);
+    assert.deepEqual(eventHits(), ['jogo 1', 'jogo 2', 'jogo 3']);
+
+    // 429: para só as listas de jogo pelo Retry-After (sem bloquear a fonte) e o que já foi lido vale.
+    refuse = true;
+    hits.length = 0;
+    const t = Date.now() + 20 * 60_000;
+    assert.equal((await sweep(t)).length, 3);
+    assert.deepEqual(eventHits(), ['jogo 1'], 'para na primeira recusa');
+    hits.length = 0;
+    assert.equal((await sweep(t + 60_000)).length, 3);
+    assert.equal(hits.length, 0, 'pausada pelo Retry-After (120 s)');
+    await sweep(t + 121_000);
+    assert.ok(hits.length > 0, 'volta depois da pausa');
+  } finally {
+    await src.stop();
+    srv.close();
+  }
+});
+
 test('aumentada para 10,00 ou 20,00 passa só R$ 1 quando a casa não informa o limite', async () => {
   const { withOddsCap: withTenCap } = await import('../src/sources/play99Boosts.js');
   assert.equal(withTenCap({} as { maxStake?: number }, 10).maxStake, 1);

@@ -333,6 +333,7 @@ export interface NativePromo {
   /** Pernas mostradas no site (várias numa "criar aposta" turbinada) */
   legs?: Array<{ label?: string; market?: string }>;
   sportId?: number;
+  eventId?: number;
   action?: {
     selections?: Array<{
       odd?: AltenarOdd & { preBoostedPrice?: number };
@@ -396,6 +397,40 @@ export function parseNativePromos(list: NativePromo[], siteUrl: string, sports: 
   return out;
 }
 
+/**
+ * Aumentada especial da lista do site: Golden Boost ou com limite de apostas (o site destaca essas
+ * pelo mesmo critério). São as de odd redonda (1,50, 1,60...) que o alerta e o bot procuram.
+ */
+export const isSpecialPromo = (p: Pick<NativePromo, 'betsLimit' | 'badge'>): boolean => (Number(p.betsLimit) || 0) > 0 || /golden/i.test(p.badge ?? '');
+
+/**
+ * Rotas do site ao lado da lista de promoções (`…/api/v2/promotions?integration=…`): o mapa dos
+ * jogos com aumentada (`…/promotions/boosts`, { id do jogo: maior aumento em % }) e a lista de um
+ * jogo (`…&eventId=`), com todas as aumentadas dele. `null` se a lista não segue esse formato.
+ */
+export function eventPromotionUrls(promotionsUrl: string): { map: string; event: (eventId: number) => string } | null {
+  const u = new URL(promotionsUrl);
+  const path = u.pathname.replace(/\/+$/, '');
+  if (!path.endsWith('/promotions')) return null;
+  const map = new URL(u.href);
+  map.pathname = `${path}/boosts`;
+  return {
+    map: map.href,
+    event: (eventId) => {
+      const e = new URL(u.href);
+      e.searchParams.set('eventId', String(eventId));
+      return e.href;
+    },
+  };
+}
+
+/** Listas de jogo: os das próximas 24 h são relidos a cada varredura; os mais distantes, a cada 15 min. */
+const EVENT_PROMOS_SOON_MS = 24 * 3_600_000;
+const EVENT_PROMOS_TTL_MS = 15 * 60_000;
+/** Intervalo entre duas listas de jogo e teto de listas por varredura (são ~110 jogos, ~20 KB cada). */
+const EVENT_PROMOS_GAP_MS = 300;
+const EVENT_PROMOS_MAX = 150;
+
 /** `boostInfo` de uma odd no widget */
 interface AltenarBoostInfo {
   id?: number;
@@ -454,6 +489,12 @@ export interface Play99Options {
   /** Lista de promoções própria do site (br365), relativa ao site; vazio desliga */
   promotionsPath?: string;
   /**
+   * Lê também a lista de cada jogo com aumentada (rotas ao lado de `promotionsPath`): a lista do
+   * site vem cortada e deixa de fora Golden Boost de odd 1,50 (a da 99play traz 100 itens de ~20
+   * jogos, quase todos "Odds Turbinadas"). Só as especiais entram (ver `isSpecialPromo`).
+   */
+  eventPromotions?: boolean;
+  /**
    * Listas de promoções de outras casas da Altenar (URLs completas). A lista de cada site vem
    * cortada (20 itens na Betou e na BR365): as odds dessas listas são conferidas no widget com a
    * integração desta casa, e as aumentadas que existem aqui entram com o id e o limite daqui.
@@ -482,6 +523,7 @@ interface RawResponse {
   text: string;
   /** Resumo do erro (quem bloqueou e por quê) para o painel de fontes */
   why?: string;
+  retryAfter?: string | null;
 }
 
 class BlockedError extends Error {}
@@ -504,6 +546,13 @@ export class Play99BoostSource extends EventEmitter implements Source {
   private listings: PromoListing[] = [];
   private readonly net = new NetStats();
   private readonly log;
+  /** Listas de jogo já lidas (id do jogo -> quando, início do jogo e as aumentadas especiais dele) */
+  private readonly eventPromos = new Map<number, { at: number; start?: number; items: NativePromo[] }>();
+  /** Listas de jogo pausadas até aqui depois de uma recusa do site (403/429) */
+  private eventPromosPausedUntil = 0;
+  private eventPromosFailures = 0;
+  /** Quantas especiais de fora da lista do site o último aviso contou (avisa só quando muda) */
+  private eventPromosLogged = -1;
 
   constructor(private readonly opts: Play99Options) {
     super();
@@ -536,6 +585,20 @@ export class Play99BoostSource extends EventEmitter implements Source {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.wake?.();
+  }
+
+  /** Acorda a espera entre varreduras: parar não deixa um timer de minutos pendurado. */
+  private wake?: () => void;
+  private nap(ms: number): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    return new Promise((resolve) => {
+      const t = setTimeout(resolve, ms);
+      this.wake = () => {
+        clearTimeout(t);
+        resolve();
+      };
+    });
   }
 
   /**
@@ -555,7 +618,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
       body: init.body,
     });
     this.net.record(r.status);
-    return { status: r.status, text: r.text, why: r.status >= 400 ? describeHttpError(r.status, undefined, r.text) : undefined };
+    return { status: r.status, text: r.text, why: r.status >= 400 ? describeHttpError(r.status, undefined, r.text) : undefined, retryAfter: r.retryAfter };
   }
 
   /** Consulta a um método do widget da Altenar. */
@@ -697,6 +760,71 @@ export class Play99BoostSource extends EventEmitter implements Source {
     return (JSON.parse(r.text) as { itemCounts?: Record<string, number> }).itemCounts ?? {};
   }
 
+  /**
+   * Aumentadas especiais (Golden Boost, com limite de apostas) de todos os jogos com aumentada,
+   * pela lista de cada jogo. As "Odds Turbinadas" desses jogos ficam de fora: são centenas, de odd
+   * quebrada, e dobrariam as análises do bot (e as consultas ao Sofascore). Uma recusa do site
+   * pausa só esta parte, e as listas já lidas continuam valendo.
+   */
+  private async eventPromotions(now = Date.now()): Promise<NativePromo[]> {
+    const started = (e: { start?: number }) => e.start != null && e.start <= now;
+    const cached = () => [...this.eventPromos.values()].filter((e) => !started(e)).flatMap((e) => e.items);
+    const urls = this.opts.promotionsPath ? eventPromotionUrls(new URL(this.opts.promotionsPath, this.opts.siteUrl).href) : null;
+    if (!urls || now < this.eventPromosPausedUntil) return cached();
+    const fail = (r: RawResponse, what: string) => {
+      const secs = Number(r.retryAfter);
+      const wait = r.status === 429 ? Math.max(60_000, Number.isFinite(secs) ? secs * 1000 : 0) : r.status === 403 ? DIRECT_BLOCKED_WAIT_MS : 60_000;
+      this.eventPromosPausedUntil = now + wait;
+      this.eventPromosFailures++;
+      if (this.eventPromosFailures === 1 || this.eventPromosFailures % 10 === 0) {
+        this.log.warn(`${what}: ${r.why ?? `HTTP ${r.status}`}; listas de jogo pausadas por ${Math.round(wait / 60_000)} min (${this.eventPromosFailures}x)`);
+      }
+    };
+    try {
+      const m = await this.request(urls.map);
+      if (m.status !== 200) {
+        fail(m, 'mapa dos jogos com aumentada');
+        return cached();
+      }
+      const ids = Object.keys((JSON.parse(m.text) as { data?: Record<string, unknown> }).data ?? {})
+        .map(Number)
+        .filter((n) => n > 0);
+      const inMap = new Set(ids);
+      for (const id of this.eventPromos.keys()) if (!inMap.has(id)) this.eventPromos.delete(id);
+      const due = ids
+        .map((id) => ({ id, e: this.eventPromos.get(id) }))
+        .filter(({ e }) => !e || (!started(e) && (e.start == null || e.start - now <= EVENT_PROMOS_SOON_MS || now - e.at >= EVENT_PROMOS_TTL_MS)))
+        // Jogos novos primeiro (sem lista lida), depois os que começam antes.
+        .sort((a, b) => (a.e?.start ?? 0) - (b.e?.start ?? 0))
+        .slice(0, EVENT_PROMOS_MAX);
+      let refused = false;
+      for (let i = 0; i < due.length && !this.stopped; i++) {
+        if (i) await sleep(EVENT_PROMOS_GAP_MS);
+        const { id } = due[i];
+        const r = await this.request(urls.event(id));
+        if (r.status === 403 || r.status === 429 || r.status === 0) {
+          fail(r, `lista de aumentadas do jogo ${id}`);
+          refused = true;
+          break;
+        }
+        if (r.status !== 200) continue;
+        let data: NativePromo[];
+        try {
+          data = (JSON.parse(r.text) as { data?: NativePromo[] }).data ?? [];
+        } catch {
+          continue;
+        }
+        const mine = data.filter((p) => p.eventId == null || Number(p.eventId) === id);
+        const start = mine.map((p) => parseTime(p.startsAt ?? p.action?.selections?.[0]?.event?.startDate)).find((t) => t != null);
+        this.eventPromos.set(id, { at: now, start, items: mine.filter(isSpecialPromo) });
+      }
+      if (!refused) this.eventPromosFailures = 0;
+    } catch (err) {
+      this.log.warn('listas de aumentadas por jogo falharam', err);
+    }
+    return cached();
+  }
+
   private async scan(): Promise<void> {
     const site = this.opts.siteUrl;
     const offers: BoostOffer[] = [];
@@ -755,8 +883,19 @@ export class Play99BoostSource extends EventEmitter implements Source {
       await sleep(500);
       try {
         const native = await this.native<{ data?: NativePromo[] }>(this.opts.promotionsPath);
+        const list = native.data ?? [];
+        // A lista do site vem cortada: as Golden Boost dos outros jogos vêm da lista de cada jogo.
+        if (this.opts.eventPromotions) {
+          const ids = new Set(list.map((p) => p.id));
+          const extra = (await this.eventPromotions()).filter((p) => !ids.has(p.id));
+          list.push(...extra);
+          if (extra.length !== this.eventPromosLogged) {
+            this.eventPromosLogged = extra.length;
+            this.log.info(`${extra.length} aumentadas especiais (Golden Boost/com limite) fora da lista do site, achadas na lista de cada jogo (${this.eventPromos.size} jogos)`);
+          }
+        }
         const seen = new Set([...listings.values()].map((l) => l.id.split(':').pop()));
-        const fresh = parseNativePromos(native.data ?? [], site, SPORT_NAMES, Date.now(), this.book).filter((l) => !seen.has(l.id.split(':').pop()));
+        const fresh = parseNativePromos(list, site, SPORT_NAMES, Date.now(), this.book).filter((l) => !seen.has(l.id.split(':').pop()));
         // A lista do site pode ser de outra casa (a Velvet Spin devolve a da 99play): só fica o que
         // o widget desta casa confirma.
         for (const l of widgetBlocked ? fresh : await this.ownBoosts(fresh)) listings.set(l.id, l);
@@ -798,7 +937,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
         failures = 0;
         this.lastOkAt = Date.now();
         this.state = 'connected';
-        await sleep(Math.max(5_000, this.opts.intervalMs - (Date.now() - startedAt)));
+        await this.nap(Math.max(5_000, this.opts.intervalMs - (Date.now() - startedAt)));
       } catch (err) {
         failures++;
         const blocked = err instanceof BlockedError;
@@ -810,7 +949,7 @@ export class Play99BoostSource extends EventEmitter implements Source {
           await this.opts.http.reset();
           this.detail = `a casa recusou a consulta (${this.detail}); tente um proxy (HTTP_PROXY_URL) se persistir`;
         }
-        await sleep(blocked ? DIRECT_BLOCKED_WAIT_MS : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
+        await this.nap(blocked ? DIRECT_BLOCKED_WAIT_MS : Math.min(10 * 60_000, 15_000 * 2 ** Math.min(failures - 1, 5)));
       }
     }
   }

@@ -61,6 +61,17 @@ Um site Altenar novo entra em duas partes:
    - A lista de promoções do site fica em `/sports-native-api/api/v2/promotions?integration=<x>`.
      Se o site der 404 nessa rota (a Trunfo dá), use a URL absoluta de outro site com a mesma
      integração.
+   - Essa lista vem **cortada**. A da 99play traz 100 itens de ~20 jogos, quase tudo "Odds
+     Turbinadas", e deixa de fora as Golden Boost dos outros jogos. Essas são as de odd 1,50 com
+     limite de 2000 apostas, que esgotam em horas. O próprio site lê duas rotas para completar:
+     - o mapa `…/promotions/boosts`, no formato { id do jogo: maior aumento em % };
+     - a lista de cada jogo, `…/promotions?integration=<x>&eventId=<id>`.
+
+     A opção `eventPromotions` (`<PREFIXO>_EVENT_PROMOTIONS`) faz a fonte ler essas listas e
+     trazer só as especiais (Golden ou com limite). Está ligada só na 99play: a BR365 já põe as
+     Golden primeiro e a Betou não tem nenhuma.
+   - As Golden são **por integração**: a do Milan x Como existia só na `24games1`. Antes de dizer
+     que a casa "não tem" uma aumentada, compare a lista principal com a lista do jogo.
 
 - API: `https://sb2frontend-altenar2.biahosted.com/api/widget/<Método>`, com impit e sem login.
   Os métodos são `GetLiveOverview?sportId=0` (que esportes estão ao vivo), `GetLivenow?sportId=<n>`
