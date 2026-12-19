@@ -85,6 +85,33 @@ test('servidor: arquivos com brotli e ETag (304), API compacta e comprimida', as
   }
 });
 
+test('servidor: rota interna exige o token, recebe a query e sai comprimida', async () => {
+  const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
+  writeFileSync(path.join(pub, 'index.html'), '<!doctype html>');
+  const big = Array.from({ length: 500 }, (_, i) => ({ id: `stake:${i}`, book: 'stake', market: 'Mais de 2,5 gols', odds: 2.1 }));
+  let seen = '';
+  const promos = (q: URLSearchParams) => {
+    seen = q.toString();
+    return { promos: big };
+  };
+  const server = startServer({ port: 0, host: '127.0.0.1', publicDir: pub, api: {}, snapshot: () => ({}), internal: { token: 'segredo', routes: { promos } } });
+  await server.listening;
+  const base = `http://127.0.0.1:${server.port()}`;
+  try {
+    assert.equal((await fetch(`${base}/internal/promos`)).status, 404, 'sem token');
+    assert.equal((await fetch(`${base}/internal/promos`, { headers: { 'x-internal-token': 'errado!' } })).status, 404);
+    const r = await fetch(`${base}/internal/promos?reset`, { headers: { 'x-internal-token': 'segredo', 'accept-encoding': 'br' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-encoding'), 'br');
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.ok(Number(r.headers.get('content-length')) < JSON.stringify({ promos: big }).length / 5);
+    assert.deepEqual(await r.json(), { promos: big });
+    assert.equal(seen, 'reset=');
+  } finally {
+    await server.close();
+  }
+});
+
 test('servidor: WebSocket comprimido e transmissões agrupadas (só o último estado por chave)', async () => {
   const pub = mkdtempSync(path.join(tmpdir(), 'pub-'));
   writeFileSync(path.join(pub, 'index.html'), '<!doctype html>');

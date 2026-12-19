@@ -38,6 +38,22 @@ export interface EventGroup {
  * Grupos com orientação contraditória ou duas entradas da mesma casa são descartados.
  */
 export function buildGroups(pairs: readonly MatchPair[], bookOf: (key: string) => BookId | undefined): EventGroup[] {
+  const steps = groupSteps(pairs, bookOf);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Itens entre um `yield` e outro de `groupSteps`: quem fatia olha o relógio só entre eles. */
+const GROUP_STEP = 1024;
+
+/**
+ * `buildGroups` em etapas: devolve a vez (`yield`) a cada ~mil itens, para quem monta os grupos em
+ * fatias pela fila de trabalho. Em produção são ~70 mil pares e ~18 mil grupos (~200 ms de uma vez).
+ */
+export function* groupSteps(pairs: readonly MatchPair[], bookOf: (key: string) => BookId | undefined): Generator<void, EventGroup[], void> {
+  let work = 0;
   // Chaves por índice e arestas na ordem dos pares (a ordem da busca define a ordem dos membros).
   const index = new Map<string, number>();
   const keys: string[] = [];
@@ -73,18 +89,22 @@ export function buildGroups(pairs: readonly MatchPair[], bookOf: (key: string) =
     const ra = find(a);
     const rb = find(b);
     if (ra !== rb) parent[ra] = rb;
+    if (++work % GROUP_STEP === 0) yield;
   }
   const minOf = new Map<number, number>();
   for (let i = 0; i < keys.length; i++) {
     const r = find(i);
     const m = minOf.get(r);
     if (m === undefined || keys[i] < keys[m]) minOf.set(r, i);
+    if (++work % GROUP_STEP === 0) yield;
   }
   const starts = [...minOf.values()].sort((x, y) => (keys[x] < keys[y] ? -1 : keys[x] > keys[y] ? 1 : 0));
+  yield;
 
   // Busca em largura a partir da menor chave: a orientação (`flip`) é relativa a ela.
   const flipOf = new Int8Array(keys.length).fill(-1);
   const groups: EventGroup[] = [];
+  const books: BookId[] = [];
   for (const start of starts) {
     flipOf[start] = 0;
     const order = [start];
@@ -102,13 +122,41 @@ export function buildGroups(pairs: readonly MatchPair[], bookOf: (key: string) =
         } else if (known !== expected) consistent = false;
       }
     }
+    work += order.length;
+    if (work >= GROUP_STEP) {
+      work = 0;
+      yield;
+    }
     if (!consistent) continue;
+    // Uma casa por grupo, e toda chave ainda na loja (sem montar membros do grupo descartado).
+    books.length = 0;
+    let valid = true;
+    for (const i of order) {
+      const book = bookOf(keys[i]);
+      if (book === undefined || books.includes(book)) {
+        valid = false;
+        break;
+      }
+      books.push(book);
+    }
+    if (!valid) continue;
     const members = order.map((i) => ({ key: keys[i], flip: flipOf[i] === 1 }));
-    const books = members.map((m) => bookOf(m.key));
-    if (new Set(books).size !== books.length || books.includes(undefined)) continue;
-    groups.push({ id: members.map((m) => m.key).sort().join('|'), members });
+    groups.push({ id: groupId(members), members });
   }
   return groups;
+}
+
+/** Id do grupo: as chaves em ordem, separadas por `|` (metade dos grupos tem só duas casas). */
+function groupId(members: ReadonlyArray<{ key: string }>): string {
+  if (members.length === 2) {
+    const a = members[0].key;
+    const b = members[1].key;
+    return a < b ? `${a}|${b}` : `${b}|${a}`;
+  }
+  return members
+    .map((m) => m.key)
+    .sort()
+    .join('|');
 }
 
 /** Folga do filtro rápido de EV: somar as mesmas probabilidades em outra ordem muda só os últimos dígitos. */
@@ -166,6 +214,8 @@ export class ValueScanner extends EventEmitter {
   private pass?: ScanPass;
   /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
   private groupsFor?: { pairs: readonly MatchPair[]; groups: EventGroup[] };
+  /** Grupos de uma lista de pares nova sendo montados em fatias (ver `groupsUntil`). */
+  private building?: { pairs: readonly MatchPair[]; steps: Generator<void, EventGroup[], void> };
 
   constructor(
     private readonly store: OddsStore,
@@ -194,6 +244,7 @@ export class ValueScanner extends EventEmitter {
   stop(): void {
     clearInterval(this.timer);
     this.pass = undefined;
+    this.building = undefined;
   }
 
   list(): ValueBet[] {
@@ -209,9 +260,34 @@ export class ValueScanner extends EventEmitter {
   private groups(): EventGroup[] {
     const pairs = this.pairs();
     if (this.groupsFor?.pairs !== pairs) {
+      this.building = undefined;
       this.groupsFor = { pairs, groups: buildGroups(pairs, (k) => this.store.get(k)?.book) };
     }
     return this.groupsFor.groups;
+  }
+
+  /**
+   * Os mesmos grupos montados em fatias até `until` (`performance.now()`); undefined = ainda
+   * montando, continua na próxima chamada. A montagem começada vai até o fim mesmo que a lista de
+   * pares mude no meio (a varredura seguinte pega a nova): recomeçar a cada lista nova, que chega a
+   * cada ~2 s, podia nunca terminar com o event loop cheio.
+   */
+  private groupsUntil(until: number): EventGroup[] | undefined {
+    if (!this.building) {
+      const pairs = this.pairs();
+      if (this.groupsFor?.pairs === pairs) return this.groupsFor.groups;
+      this.building = { pairs, steps: groupSteps(pairs, (k) => this.store.get(k)?.book) };
+    }
+    const b = this.building;
+    for (;;) {
+      const r = b.steps.next();
+      if (r.done) {
+        this.building = undefined;
+        this.groupsFor = { pairs: b.pairs, groups: r.value };
+        return r.value;
+      }
+      if (performance.now() >= until) return undefined;
+    }
   }
 
   private trackOpening(q: Quote): { a: number; b: number; d?: number } {
@@ -238,9 +314,10 @@ export class ValueScanner extends EventEmitter {
 
   /**
    * A mesma varredura em fatias de ~`SLICE_MS` pela fila de trabalho: os ~18 mil grupos de uma vez
-   * seguravam o event loop por 100–300 ms a cada segundo (requisições e WebSocket esperando). A
-   * lista nova só entra no fim (até lá vale a anterior); fatias diferentes podem ler a loja de
-   * instantes diferentes, como já acontecia entre uma varredura e a seguinte.
+   * seguravam o event loop por 100–300 ms a cada segundo (requisições e WebSocket esperando), e
+   * remontar os grupos quando os pares mudam (a cada ~2 s) outros ~200 ms. A lista nova só entra no
+   * fim (até lá vale a anterior); fatias diferentes podem ler a loja de instantes diferentes, como
+   * já acontecia entre uma varredura e a seguinte.
    */
   private scanInSlices(now: number): void {
     const pass = this.newPass(now);
@@ -249,7 +326,10 @@ export class ValueScanner extends EventEmitter {
       if (this.pass !== pass) return; // cancelada
       try {
         if (!pass.groups) {
-          // Primeira volta: grupos (refeitos quando os pares mudaram) e limpeza; varre na próxima.
+          // Primeiro os grupos (em fatias, se os pares mudaram); com eles, a limpeza e varre na próxima.
+          const groups = this.groupsUntil(performance.now() + SLICE_MS);
+          if (!groups) return void queueWork(step, 'EV (grupos)');
+          pass.groups = groups;
           this.begin(pass);
           return void queueWork(step, 'EV');
         }
@@ -277,7 +357,7 @@ export class ValueScanner extends EventEmitter {
       this.openingCleanedAt = pass.now;
       for (const key of this.opening.keys()) if (!this.store.get(key)) this.opening.delete(key);
     }
-    pass.groups = this.groups();
+    pass.groups ??= this.groups();
   }
 
   /** Varre grupos a partir de `pass.i` por até `ms`; true quando acabou. */

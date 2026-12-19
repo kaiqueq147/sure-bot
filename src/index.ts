@@ -17,6 +17,7 @@ import { PairJudge } from './matching/pairJudge.js';
 import { LlmClient } from './core/llm.js';
 import { isAnchor } from './engine/ArbitrageEngine.js';
 import { startServer, type ClientState } from './server.js';
+import { perfSnapshot, startPerfStats } from './core/perfStats.js';
 import { baseBook, booksHidden, evCounts, evDeltaFor, evFilter, evHidden, evView, isLegacy, lossOf, oppHidden, wantsOpp } from './panel.js';
 import { AuthService } from './auth/AuthService.js';
 import { BetbySource } from './sources/betby.js';
@@ -689,6 +690,8 @@ const server = startServer({
   internal: {
     token: config.internalToken,
     routes: {
+      // Termômetro do processo (event loop, GC, fila por rótulo); `?reset` zera a janela.
+      perf: (q) => perfSnapshot(q.has('reset')),
       promos: () => {
         const list = promos();
         const analyses = bot?.alertAnalyses(list);
@@ -1109,6 +1112,8 @@ function pushEv(): void {
   }
 }
 valueScanner.start();
+// Atraso do event loop e pausas do GC para `/internal/perf` (custo: um timer de 10 ms).
+startPerfStats();
 
 // Casas exclusivas mudaram no admin: os painéis afetados reconectam e recebem o snapshot com o acesso novo.
 if (auth) auth.onAccessChange = (users) => server.dropClients((c) => (users === 'all' ? !c.admin : c.userId != null && users.includes(c.userId)));

@@ -328,7 +328,7 @@ test('alertAnalyses dá o mesmo que alertAnalysis promoção a promoção', asyn
     listing({ id: 'br365:3:3', startTime: now - 60_000 }), // começou: fora das abertas
     listing({ id: 'br365:4:4', market: 'Criar aposta (2 seleções)', selection: 'A vence + Mais de 2,5' }),
     listing({ id: 'br365:5:5' }), // nunca analisada
-    listing({ id: 'outra:6:6', book: 'outra' }), // casa fora do bot
+    listing({ id: 'outra:6:6', book: 'outra' as PromoListing['book'] }), // casa fora do bot
   ];
   const model = (l: PromoListing, odds: number) => ({
     listingId: l.id, eventId: 1, pick: null, odds, baseOdds: null, pMarket: null, pHist: null, histGames: 0, p: 0.5, ev: 0.1, verdict: 'boa' as const,

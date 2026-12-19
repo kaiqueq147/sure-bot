@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
-import { queueWork, SLICE_MS } from '../src/core/workQueue.js';
+import { perfSnapshot, startPerfStats, stopPerfStats } from '../src/core/perfStats.js';
+import { queueWork, SLICE_MS, workStats } from '../src/core/workQueue.js';
 import { ArbitrageEngine } from '../src/engine/ArbitrageEngine.js';
 import { acceptPct, applyCommission, arbMargin, episodeStart, polymarketTakerOdds, profitPct, splitStakes, stakeMoved } from '../src/engine/math.js';
 import type { Opportunity, Quote } from '../src/types.js';
@@ -26,6 +27,43 @@ test('fila de trabalho: ordem de chegada, devolve a vez ao event loop e erro nã
   setImmediate(() => order.push('rede'));
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(order, ['t1', 'rede', 't2', 't3']);
+});
+
+test('fila de trabalho: tempo por rótulo para /internal/perf, zerado na leitura com reset', async () => {
+  await new Promise((r) => setTimeout(r, 20)); // sobra de outro teste na fila
+  workStats(true);
+  const busy = (ms: number) => {
+    const t = performance.now();
+    while (performance.now() - t < ms);
+  };
+  queueWork(() => busy(60), 'pesada');
+  queueWork(() => undefined, 'leve');
+  queueWork(() => undefined, 'leve');
+  await new Promise((r) => setTimeout(r, 120));
+  const s = workStats(true);
+  const by = Object.fromEntries(s.labels.map((l) => [l.label, l]));
+  assert.equal(by.pesada.n, 1);
+  assert.equal(by.pesada.over50, 1);
+  assert.ok(by.pesada.max >= 60 && by.pesada.ms >= 60);
+  assert.equal(by.leve.n, 2);
+  assert.equal(by.leve.over50, 0);
+  assert.equal(s.labels[0].label, 'pesada', 'o que mais ocupou vem primeiro');
+  assert.ok(s.busyMs >= 60 && s.tasks >= 3);
+  assert.equal(workStats().tasks, 0, 'zerou');
+});
+
+test('perfSnapshot: atraso do event loop, memória e fila desde a última leitura', async () => {
+  startPerfStats();
+  try {
+    await new Promise((r) => setTimeout(r, 80));
+    const s = perfSnapshot(true) as { sinceS: number; loop: { samples: number; p99: number; max: number }; memoryMB: { rss: number; heapUsed: number }; queue: { tasks: number } };
+    assert.ok(s.loop.samples >= 1, `${s.loop.samples} amostras`);
+    assert.ok(s.loop.max >= s.loop.p99);
+    assert.ok(s.memoryMB.rss > 0 && s.memoryMB.heapUsed > 0);
+    assert.equal(typeof s.queue.tasks, 'number');
+  } finally {
+    stopPerfStats();
+  }
 });
 
 test('margem e lucro seguem a fórmula 1/o1 + 1/o2', () => {

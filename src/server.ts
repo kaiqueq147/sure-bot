@@ -242,7 +242,7 @@ export interface ServerOptions {
    * `GET /internal/<nome>` para outros serviços (ex.: o alerta do Discord), fora do login e
    * protegido pelo cabeçalho `x-internal-token`. Sem token configurado, a rota não existe.
    */
-  internal?: { token: string; routes: Record<string, () => unknown> };
+  internal?: { token: string; routes: Record<string, (query: URLSearchParams) => unknown> };
   /** Assinatura em cripto: `/pay/*` e as rotas de pagamento do admin */
   billing?: { handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> };
 }
@@ -268,9 +268,9 @@ export function startServer(opts: ServerOptions) {
         res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"not found"}');
         return;
       }
-      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(handler()));
-      return;
+      // Comprimido como a API: as promoções do alerta do Discord são ~670 KB a cada 20 s.
+      res.setHeader('cache-control', 'no-store');
+      return void sendBody(req, res, 200, 'application/json', Buffer.from(JSON.stringify(handler(url.searchParams))));
     }
 
     const auth = opts.auth;

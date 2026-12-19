@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
-import { buildGroups, ValueScanner } from '../src/engine/ValueScanner.js';
+import { buildGroups, groupSteps, ValueScanner, type EventGroup } from '../src/engine/ValueScanner.js';
 import type { MatchPair } from '../src/matching/matcher.js';
 import type { BookId, Quote, ValueBet } from '../src/types.js';
 
@@ -212,4 +212,147 @@ test('EV em fatias dá a mesma lista da varredura de uma vez', async () => {
   after.scan(now);
   assert.ok(after.list().length < whole.list().length);
   assert.deepEqual(sliced.list().map((b) => b.id), after.list().map((b) => b.id));
+});
+
+/** A montagem de antes (de uma vez, com Set e membros para todo grupo), para comparar. */
+function oldBuildGroups(pairs: readonly MatchPair[], bookOf: (key: string) => BookId | undefined): EventGroup[] {
+  // Chaves por índice e arestas na ordem dos pares (a ordem da busca define a ordem dos membros).
+  const index = new Map<string, number>();
+  const keys: string[] = [];
+  const idOf = (k: string): number => {
+    let i = index.get(k);
+    if (i === undefined) {
+      i = keys.length;
+      index.set(k, i);
+      keys.push(k);
+    }
+    return i;
+  };
+  const adj: number[][] = [];
+  const swappedOf: boolean[][] = [];
+  const link = (a: number, b: number, swapped: boolean) => {
+    (adj[a] ??= []).push(b);
+    (swappedOf[a] ??= []).push(swapped);
+  };
+  // Componentes por union-find: o grupo começa pela menor chave, como no laço pelas chaves em
+  // ordem de antes, mas ordenando só um nome por grupo (milhares) em vez de todas as chaves.
+  const parent: number[] = [];
+  const find = (x: number): number => {
+    while (parent[x] !== x) x = parent[x] = parent[parent[x]];
+    return x;
+  };
+  for (const p of pairs) {
+    const a = idOf(p.leftKey);
+    const b = idOf(p.rightKey);
+    if (parent[a] === undefined) parent[a] = a;
+    if (parent[b] === undefined) parent[b] = b;
+    link(a, b, p.swapped);
+    link(b, a, p.swapped);
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  }
+  const minOf = new Map<number, number>();
+  for (let i = 0; i < keys.length; i++) {
+    const r = find(i);
+    const m = minOf.get(r);
+    if (m === undefined || keys[i] < keys[m]) minOf.set(r, i);
+  }
+  const starts = [...minOf.values()].sort((x, y) => (keys[x] < keys[y] ? -1 : keys[x] > keys[y] ? 1 : 0));
+
+  // Busca em largura a partir da menor chave: a orientação (`flip`) é relativa a ela.
+  const flipOf = new Int8Array(keys.length).fill(-1);
+  const groups: EventGroup[] = [];
+  for (const start of starts) {
+    flipOf[start] = 0;
+    const order = [start];
+    let consistent = true;
+    for (let head = 0; head < order.length; head++) {
+      const k = order[head];
+      const to = adj[k];
+      const sw = swappedOf[k];
+      for (let e = 0; e < to.length; e++) {
+        const expected = (flipOf[k] === 1) !== sw[e] ? 1 : 0;
+        const known = flipOf[to[e]];
+        if (known === -1) {
+          flipOf[to[e]] = expected;
+          order.push(to[e]);
+        } else if (known !== expected) consistent = false;
+      }
+    }
+    if (!consistent) continue;
+    const members = order.map((i) => ({ key: keys[i], flip: flipOf[i] === 1 }));
+    const books = members.map((m) => bookOf(m.key));
+    if (new Set(books).size !== books.length || books.includes(undefined)) continue;
+    groups.push({ id: members.map((m) => m.key).sort().join('|'), members });
+  }
+  return groups;
+}
+
+/** Pares aleatórios: casas repetidas no grupo, orientação contraditória e chave fora da loja. */
+function randomPairs(seed: number, n: number): { pairs: MatchPair[]; bookOf: (k: string) => BookId | undefined } {
+  let s = seed;
+  const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const books: BookId[] = ['polymarket', 'thunderpick', 'duel', 'stake', 'apexium'];
+  const key = () => `${books[Math.floor(rnd() * books.length)]}:${Math.floor(rnd() * n * 0.6)}`;
+  const pairs: MatchPair[] = [];
+  for (let i = 0; i < n; i++) {
+    const l = key();
+    const r = key();
+    if (l !== r) pairs.push(pair(l, r, rnd() < 0.3));
+  }
+  // ~3% das chaves saíram da loja: o grupo delas é descartado.
+  return { pairs, bookOf: (k) => (Number(k.split(':')[1]) % 33 === 7 ? undefined : bookOf(k)) };
+}
+
+test('buildGroups dá os mesmos grupos da montagem de antes', () => {
+  for (const seed of [1, 7, 42, 99]) {
+    const { pairs, bookOf: of } = randomPairs(seed, 3_000);
+    const groups = buildGroups(pairs, of);
+    assert.ok(groups.length > 100, `${groups.length} grupos`);
+    assert.deepEqual(groups, oldBuildGroups(pairs, of));
+  }
+});
+
+test('groupSteps devolve a vez no meio e termina com os mesmos grupos', () => {
+  const { pairs, bookOf: of } = randomPairs(5, 6_000);
+  const steps = groupSteps(pairs, of);
+  let yields = 0;
+  let r = steps.next();
+  while (!r.done) {
+    yields++;
+    r = steps.next();
+  }
+  assert.ok(yields >= 10, `${yields} pausas`);
+  assert.deepEqual(r.value, oldBuildGroups(pairs, of));
+});
+
+test('EV: grupos de pares novos montados em fatias; a montagem começada vai até o fim', () => {
+  const store = new OddsStore();
+  const first = randomPairs(3, 6_000);
+  const second = randomPairs(4, 6_000);
+  // As chaves precisam estar na loja para o grupo valer: `bookOf` da montagem lê a loja.
+  for (const p of [...first.pairs, ...second.pairs]) {
+    for (const k of [p.leftKey, p.rightKey]) if (!store.get(k)) store.upsert({ ...quote(bookOf(k), 'A', 'B', 2, 2), key: k, eventKey: k });
+  }
+  let pairs = first.pairs;
+  const scanner = new ValueScanner(store, () => pairs, { minEvPct: 2, warnEvPct: 20, maxOverroundPct: 12, commissionPct: {} });
+  const inner = scanner as unknown as { groupsUntil(until: number): unknown[] | undefined };
+  // until = 0: cada chamada anda um passo só.
+  assert.equal(inner.groupsUntil(0), undefined);
+  pairs = second.pairs; // lista nova no meio: a montagem da primeira continua
+  let calls = 1;
+  let got = inner.groupsUntil(0);
+  while (!got) {
+    calls++;
+    got = inner.groupsUntil(0);
+  }
+  assert.ok(calls >= 5, `${calls} chamadas`);
+  assert.deepEqual(got, buildGroups(first.pairs, (k) => store.get(k)?.book));
+  // A próxima chamada vê a lista nova e começa a montagem dela.
+  assert.equal(inner.groupsUntil(0), undefined);
+  const next = inner.groupsUntil(Infinity);
+  assert.deepEqual(next, buildGroups(second.pairs, (k) => store.get(k)?.book));
+  // Em dia: devolve os mesmos grupos sem montar de novo.
+  assert.equal(inner.groupsUntil(0), next);
 });

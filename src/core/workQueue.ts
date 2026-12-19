@@ -23,6 +23,16 @@ let head = 0;
 let scheduled = false;
 const slowLoggedAt = new Map<string, number>();
 
+/** Tempo da fila por rótulo (rota `/internal/perf`): tarefas, ms somados, a maior e quantas passaram de 50 ms. */
+export interface WorkStats {
+  n: number;
+  ms: number;
+  max: number;
+  over50: number;
+}
+const stats = new Map<string, WorkStats>();
+let statsSince = Date.now();
+
 /** `label` identifica a tarefa no aviso de tarefa lenta (ex.: "rematch polymarket×duel"). */
 export function queueWork(task: () => void, label?: string): void {
   queue.push(task);
@@ -48,7 +58,15 @@ function drain(): void {
       log.error(`tarefa da fila falhou${label ? ` (${label})` : ''}`, err instanceof Error ? err.stack : err);
     }
     const end = performance.now();
-    if (end - t >= SLOW_MS) slow(label ?? 'sem rótulo', end - t);
+    const ms = end - t;
+    const name = label ?? 'sem rótulo';
+    let s = stats.get(name);
+    if (!s) stats.set(name, (s = { n: 0, ms: 0, max: 0, over50: 0 }));
+    s.n++;
+    s.ms += ms;
+    if (ms > s.max) s.max = ms;
+    if (ms >= 50) s.over50++;
+    if (ms >= SLOW_MS) slow(name, ms);
     t = end;
     if (end - start >= SLICE_MS) break;
   }
@@ -66,6 +84,28 @@ function drain(): void {
   labels.length = 0;
   head = 0;
   scheduled = false;
+}
+
+/**
+ * Tempo da fila desde a última leitura com `reset`: total e os rótulos que mais ocuparam (os
+ * motores somam ~270 rótulos; os `top` maiores bastam para achar o gargalo).
+ */
+export function workStats(reset = false, top = 25): { sinceMs: number; tasks: number; busyMs: number; labels: Array<WorkStats & { label: string }> } {
+  let tasks = 0;
+  let busyMs = 0;
+  const labels: Array<WorkStats & { label: string }> = [];
+  for (const [label, s] of stats) {
+    tasks += s.n;
+    busyMs += s.ms;
+    labels.push({ label, ...s });
+  }
+  labels.sort((a, b) => b.ms - a.ms);
+  const out = { sinceMs: Date.now() - statsSince, tasks, busyMs, labels: labels.slice(0, top) };
+  if (reset) {
+    stats.clear();
+    statsSince = Date.now();
+  }
+  return out;
 }
 
 /** Tarefa que segurou o event loop: é por aqui que se descobre o próximo gargalo. */
