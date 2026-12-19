@@ -251,9 +251,9 @@ export class ValueScanner extends EventEmitter {
         if (!pass.groups) {
           // Primeira volta: grupos (refeitos quando os pares mudaram) e limpeza; varre na próxima.
           this.begin(pass);
-          return void queueWork(step);
+          return void queueWork(step, 'EV');
         }
-        if (!this.scanGroups(pass, SLICE_MS)) return void queueWork(step);
+        if (!this.scanGroups(pass, SLICE_MS)) return void queueWork(step, 'EV');
       } catch (err) {
         this.pass = undefined;
         throw err;
@@ -261,7 +261,7 @@ export class ValueScanner extends EventEmitter {
       this.pass = undefined;
       this.finish(pass);
     };
-    queueWork(step);
+    queueWork(step, 'EV (grupos)');
   }
 
   private newPass(now: number): ScanPass {

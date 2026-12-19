@@ -138,6 +138,8 @@ export class ArbitrageEngine extends EventEmitter {
   private sweepQueued = false;
   private stopped = false;
   private lastRematchAt = 0;
+  /** Rótulos das tarefas na fila (aviso de tarefa lenta) */
+  private readonly work: { rematch: string; sweep: string; evaluate: string };
   /** Vencedores pareados no último repareamento (reaproveitados enquanto as âncoras não mudam) */
   private winners: MatchPair[] = [];
   /** Versões da loja usadas no último repareamento (ver `OddsStore.anchorVersion`/`keysVersion`) */
@@ -153,6 +155,8 @@ export class ArbitrageEngine extends EventEmitter {
     private readonly right: BookId = 'thunderpick',
   ) {
     super();
+    const pair = `${left}×${right}`;
+    this.work = { rematch: `repareamento ${pair}`, sweep: `varredura ${pair}`, evaluate: `avaliação ${pair}` };
     // Um motor por par de casas: ticks e mercados das outras casas não mudam nada aqui.
     // Cada tick marca só a própria chave: reavaliar todos os pares a cada odd ocupava a CPU inteira.
     store.on('update', (q: Quote) => {
@@ -185,7 +189,7 @@ export class ArbitrageEngine extends EventEmitter {
       queueWork(() => {
         this.sweepQueued = false;
         if (!this.stopped) this.run(true);
-      });
+      }, this.work.sweep);
     }, 1_000);
   }
 
@@ -257,7 +261,7 @@ export class ArbitrageEngine extends EventEmitter {
       queueWork(() => {
         this.rematchQueued = false;
         if (!this.stopped) this.rematch();
-      });
+      }, this.work.rematch);
     }, wait);
   }
 
@@ -313,7 +317,7 @@ export class ArbitrageEngine extends EventEmitter {
     queueWork(() => {
       this.evalScheduled = false;
       this.run();
-    });
+    }, this.work.evaluate);
   }
 
   private leg(q: Quote, side: 'A' | 'B'): Leg {

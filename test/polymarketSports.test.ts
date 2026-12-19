@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bestAsks, pickHalftime1x2, pickSoccer1x2, pickSportLineMarkets, sportOf, type GammaEvent } from '../src/sources/polymarket.js';
+import { bestAsks, pickHalftime1x2, pickSoccer1x2, pickSportLineMarkets, slugChildren, sportOf, type GammaEvent } from '../src/sources/polymarket.js';
 
 const yesNo = (id: string, extra: Record<string, unknown>) => ({
   id,
@@ -105,5 +105,21 @@ test('bestAsks: os mais baratos em ordem, igual a ordenar o livro inteiro e cort
       asks.set(p, rnd() < 0.1 ? 0 : Math.round(rnd() * 5000) / 10);
     }
     for (const k of [0, 1, 5, 15, 15.7, 200, Number.NaN]) assert.deepEqual(bestAsks(asks, k), old(asks, k), `livro ${t}, k=${k}`);
+  }
+});
+
+test('slugChildren dá os mesmos filhos, na mesma ordem, que filtrar a lista por prefixo', () => {
+  // Slugs com hífens em posições variadas, repetidos e prefixos que não são eventos.
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
+  const parts = ['nba', 'lal', 'bos', '2026', '12', '19', 'spread', 'total', 'home', '1h', 'a-b', ''];
+  const events = Array.from({ length: 600 }, (_, i) => {
+    const slug = Array.from({ length: 1 + rnd(5) }, () => parts[rnd(parts.length)]).join('-');
+    return { id: i, slug };
+  });
+  const kids = slugChildren(events);
+  for (const ev of events) {
+    const old = events.filter((e) => e !== ev && e.slug.startsWith(`${ev.slug}-`));
+    assert.deepEqual(kids.get(ev.slug) ?? [], old, ev.slug);
   }
 });

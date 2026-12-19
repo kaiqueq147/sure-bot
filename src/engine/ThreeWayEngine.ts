@@ -92,7 +92,7 @@ export class ThreeWayEngine extends EventEmitter {
       queueWork(() => {
         this.sweepQueued = false;
         if (!this.stopped) this.run(Date.now(), true);
-      });
+      }, 'varredura 3 vias');
     }, 1_000);
   }
 
@@ -111,7 +111,7 @@ export class ThreeWayEngine extends EventEmitter {
     queueWork(() => {
       this.evalScheduled = false;
       this.run();
-    });
+    }, 'avaliação 3 vias');
   }
 
   /**

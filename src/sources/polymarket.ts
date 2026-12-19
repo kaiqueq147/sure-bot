@@ -74,6 +74,29 @@ interface Book {
 }
 
 /**
+ * Eventos "filhos" de cada slug (`<slug do jogo>-<mercado>`: handicap, total, 1º tempo...), na
+ * ordem da lista: o mesmo que filtrar a lista inteira por `e.slug.startsWith(slug + '-')` para
+ * cada evento, sem ser quadrático (milhares de eventos de esporte travavam o event loop por
+ * ~0,4 s a cada descoberta).
+ */
+export function slugChildren<T extends { slug: string }>(events: Iterable<T>): Map<string, T[]> {
+  const list = [...events];
+  const slugs = new Set(list.map((e) => e.slug));
+  const out = new Map<string, T[]>();
+  for (const e of list) {
+    const s = e.slug;
+    for (let i = s.indexOf('-'); i !== -1; i = s.indexOf('-', i + 1)) {
+      const parent = s.slice(0, i);
+      if (!slugs.has(parent)) continue;
+      const kids = out.get(parent);
+      if (kids) kids.push(e);
+      else out.set(parent, [e]);
+    }
+  }
+  return out;
+}
+
+/**
  * Os `k` asks mais baratos (preço entre 0 e 1, tamanho > 0), do menor preço para o maior; empate
  * fica na ordem do livro. Mesmo resultado de ordenar o livro inteiro e cortar, sem copiá-lo: a
  * conta roda a cada mensagem do WebSocket, para cada lado de cada mercado tocado.
@@ -602,12 +625,12 @@ export class PolymarketSource implements Source {
         log.warn(`descoberta de esportes (${tag}) falhou`, err);
       }
     }
-    const bySlug = [...events.values()];
+    const children = slugChildren(events.values());
     const out: Array<{ ev: GammaEvent; teamA: string; teamB: string; eventKey: string; game: Game; start?: number; entries: Entry[] }> = [];
     for (const ev of events.values()) {
       const game = sportOf(ev);
       if (!game || ev.closed || !/\svs\.?\s/i.test(ev.title)) continue;
-      const siblings = bySlug.filter((e) => e !== ev && e.slug.startsWith(`${ev.slug}-`));
+      const siblings = children.get(ev.slug) ?? [];
       let teamA: string;
       let teamB: string;
       let winner: Entry;
