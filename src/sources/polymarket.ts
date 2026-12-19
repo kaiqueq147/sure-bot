@@ -180,11 +180,16 @@ const norm = (s: string) => s.trim().toLowerCase();
 
 /** Uma assinatura com centenas de tokens numa mensagem só não recebe nenhum `book` (testado com 864). */
 const SUBSCRIBE_CHUNK = 100;
-function chunks<T>(list: T[], size = SUBSCRIBE_CHUNK): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
-}
+/**
+ * Intervalo entre pedaços de assinatura. Cada token assinado faz o servidor mandar o `book`
+ * inteiro dele (~3 KB): os ~31 mil de uma vez enchiam o buffer de envio do servidor, que derrubava
+ * a conexão com 1013 "slow consumer: send buffer full" em ~6 s, em laço (testado: de uma vez cai
+ * em 11 s; 100 a cada 100 ms recebe todos os books e segue conectado). Dobra a cada 1013.
+ */
+const SUBSCRIBE_GAP_MS = 100;
+const SUBSCRIBE_GAP_MAX_MS = 1_600;
+/** Conexão de pé por este tempo depois de assinar tudo: o intervalo volta a cair pela metade. */
+const SUBSCRIBE_STABLE_MS = 60_000;
 
 /**
  * Tipo de um mercado de linha pelo `sportsMarketType`. Mercados de um mapa trazem o número no
@@ -400,6 +405,11 @@ export class PolymarketSource implements Source {
   private readonly markets = new Map<string, TrackedMarket>();
   private readonly tokenIndex = new Map<string, { marketId: string; side: 'A' | 'B' | 'D' }>();
   private readonly books = new Map<string, Book>();
+  /** Tokens esperando a vez de assinar nesta conexão (ver `SUBSCRIBE_GAP_MS`) */
+  private subQueue: string[] = [];
+  private subTimer?: NodeJS.Timeout;
+  private subGapMs = SUBSCRIBE_GAP_MS;
+  private stableTimer?: NodeJS.Timeout;
   private generation = 0;
   private discoveryTimer?: NodeJS.Timeout;
   private lastMessageAt?: number;
@@ -422,7 +432,7 @@ export class PolymarketSource implements Source {
     });
     this.ws.on('open', () => this.onOpen());
     this.ws.on('message', (m: string) => this.onMessage(m));
-    this.ws.on('close', () => this.onClose());
+    this.ws.on('close', (code: number) => this.onClose(code));
   }
 
   async start(): Promise<void> {
@@ -444,6 +454,7 @@ export class PolymarketSource implements Source {
   stop(): void {
     this.generation++;
     clearTimeout(this.discoveryTimer);
+    this.stopSubscribing();
     this.ws.stop();
   }
 
@@ -590,9 +601,8 @@ export class PolymarketSource implements Source {
         this.store.remove(t.key);
       }
 
-      if (newTokens.length && this.ws.isOpen) {
-        for (const chunk of chunks(newTokens)) this.ws.send({ assets_ids: chunk, operation: 'subscribe' });
-      }
+      // Fechada, a próxima conexão assina tudo (inclusive estes) no `onOpen`.
+      if (newTokens.length && this.ws.isOpen) this.subscribe(newTokens);
       const all = [...this.markets.values()];
       const winners = all.filter((t) => t.market.type === 'winner' && t.key === t.eventKey).length;
       const sports = all.filter((t) => isSport(t.game)).length;
@@ -664,20 +674,58 @@ export class PolymarketSource implements Source {
   private onOpen(): void {
     this.state = 'connected';
     const tokens = [...this.tokenIndex.keys()];
-    // Ao (re)assinar, o servidor reenvia um snapshot `book` de cada ativo.
-    const [first = [], ...rest] = chunks(tokens);
-    this.ws.send({ assets_ids: first, type: 'market' });
-    for (const chunk of rest) this.ws.send({ assets_ids: chunk, operation: 'subscribe' });
+    // Ao (re)assinar, o servidor reenvia um snapshot `book` de cada ativo: a primeira mensagem
+    // abre o canal e o resto entra aos poucos (ver `SUBSCRIBE_GAP_MS`).
+    this.stopSubscribing();
+    this.ws.send({ assets_ids: tokens.slice(0, SUBSCRIBE_CHUNK), type: 'market' });
+    this.subscribe(tokens.slice(SUBSCRIBE_CHUNK));
     this.store.setAvailable('polymarket', true);
-    log.info(`assinando ${tokens.length} tokens`);
+    log.info(`assinando ${tokens.length} tokens (${SUBSCRIBE_CHUNK} a cada ${this.subGapMs} ms)`);
   }
 
-  private onClose(): void {
+  private onClose(code?: number): void {
     this.state = 'disconnected';
     this.books.clear();
     this.pendingMarkets.clear();
+    this.stopSubscribing();
+    if (code === 1013) {
+      // Servidor sem fôlego para o ritmo de assinatura: a próxima conexão vai mais devagar.
+      this.subGapMs = Math.min(SUBSCRIBE_GAP_MAX_MS, this.subGapMs * 2);
+      log.warn(`servidor recusou o ritmo de assinatura (1013): próximo a ${SUBSCRIBE_CHUNK} tokens a cada ${this.subGapMs} ms`);
+    }
     // Sem conexão não há garantia de que o book local reflete o real: suspende a casa inteira.
     this.store.setAvailable('polymarket', false);
+  }
+
+  /** Assina aos poucos, um pedaço por `subGapMs`, na conexão aberta (a fila zera quando ela cai). */
+  private subscribe(tokens: string[]): void {
+    for (const t of tokens) this.subQueue.push(t);
+    if (this.subQueue.length && !this.subTimer) this.subTimer = setTimeout(() => this.pumpSubscriptions(), this.subGapMs);
+  }
+
+  private pumpSubscriptions(): void {
+    this.subTimer = undefined;
+    const chunk = this.subQueue.splice(0, SUBSCRIBE_CHUNK);
+    // Envio falhou = conexão caiu: a próxima assina tudo de novo no `onOpen`.
+    if (!chunk.length || !this.ws.send({ assets_ids: chunk, operation: 'subscribe' })) return;
+    if (this.subQueue.length) {
+      this.subTimer = setTimeout(() => this.pumpSubscriptions(), this.subGapMs);
+      return;
+    }
+    // Tudo assinado: conexão que segue de pé libera um ritmo mais rápido na próxima.
+    if (this.subGapMs > SUBSCRIBE_GAP_MS) {
+      clearTimeout(this.stableTimer);
+      this.stableTimer = setTimeout(() => {
+        if (this.ws.isOpen) this.subGapMs = Math.max(SUBSCRIBE_GAP_MS, this.subGapMs / 2);
+      }, SUBSCRIBE_STABLE_MS);
+    }
+  }
+
+  private stopSubscribing(): void {
+    clearTimeout(this.subTimer);
+    clearTimeout(this.stableTimer);
+    this.subTimer = this.stableTimer = undefined;
+    this.subQueue = [];
   }
 
   private onMessage(raw: string): void {

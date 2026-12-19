@@ -14,6 +14,9 @@ export interface ReconnectingWebSocketOptions {
   headers?: Record<string, string>;
 }
 
+/** Conexão de pé por este tempo conta como estável: a próxima queda reconecta rápido de novo. */
+const STABLE_MS = 30_000;
+
 /**
  * WebSocket com reconexão automática (backoff exponencial com jitter), heartbeat
  * e watchdog de inatividade. Eventos: `open`, `message` (string), `close` (code).
@@ -25,6 +28,8 @@ export class ReconnectingWebSocket extends EventEmitter {
   private pingTimer?: NodeJS.Timeout;
   private idleTimer?: NodeJS.Timeout;
   private reconnectTimer?: NodeJS.Timeout;
+  /** Zera as tentativas só depois de a conexão ficar de pé (ver `STABLE_MS`) */
+  private stableTimer?: NodeJS.Timeout;
   private readonly log;
 
   constructor(
@@ -70,7 +75,10 @@ export class ReconnectingWebSocket extends EventEmitter {
 
     ws.on('open', () => {
       if (this.ws !== ws) return;
-      this.attempt = 0;
+      // Servidor que aceita e derruba logo (ex.: Polymarket com 1013) não pode virar reconexão a
+      // cada meio segundo: as tentativas só zeram depois de a conexão aguentar `STABLE_MS`.
+      clearTimeout(this.stableTimer);
+      this.stableTimer = setTimeout(() => (this.attempt = 0), STABLE_MS);
       this.log.info('conectado');
       this.armIdle();
       const interval = this.opts.pingIntervalMs ?? 10_000;
@@ -116,6 +124,7 @@ export class ReconnectingWebSocket extends EventEmitter {
   }
 
   private clearTimers(): void {
+    clearTimeout(this.stableTimer);
     clearInterval(this.pingTimer);
     clearTimeout(this.idleTimer);
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bestAsks, pickHalftime1x2, pickSoccer1x2, pickSportLineMarkets, slugChildren, sportOf, type GammaEvent } from '../src/sources/polymarket.js';
+import { OddsStore } from '../src/core/OddsStore.js';
+import { bestAsks, pickHalftime1x2, pickSoccer1x2, pickSportLineMarkets, PolymarketSource, slugChildren, sportOf, type GammaEvent } from '../src/sources/polymarket.js';
 
 const yesNo = (id: string, extra: Record<string, unknown>) => ({
   id,
@@ -122,4 +123,50 @@ test('slugChildren dá os mesmos filhos, na mesma ordem, que filtrar a lista por
     const old = events.filter((e) => e !== ev && e.slug.startsWith(`${ev.slug}-`));
     assert.deepEqual(kids.get(ev.slug) ?? [], old, ev.slug);
   }
+});
+
+test('Polymarket assina os tokens aos poucos e desacelera quando o servidor reclama (1013)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const src = new PolymarketSource(new OddsStore(), {
+    gammaUrl: 'https://gamma.test',
+    wsUrl: 'wss://ws.test',
+    tagSlugs: [],
+    discoveryIntervalMs: 60_000,
+    minFillUsd: 0,
+    depthLevels: 3,
+  });
+  type Msg = { assets_ids: string[]; type?: string; operation?: string };
+  const sent: Msg[] = [];
+  const inner = src as unknown as { ws: unknown; tokenIndex: Map<string, unknown>; onOpen(): void; onClose(code?: number): void; subscribe(t: string[]): void };
+  inner.ws = { isOpen: true, send: (m: Msg) => (sent.push(m), true) };
+  for (let i = 0; i < 1_050; i++) inner.tokenIndex.set(`t${i}`, { marketId: 'm', side: 'A' });
+
+  // A primeira mensagem abre o canal na hora; o resto vai um pedaço de 100 a cada 100 ms.
+  inner.onOpen();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'market');
+  assert.equal(sent[0].assets_ids.length, 100);
+  t.mock.timers.tick(99);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].operation, 'subscribe');
+  // Token novo da descoberta no meio da assinatura entra na mesma fila.
+  inner.subscribe(['novo']);
+  for (let i = 0; i < 20; i++) t.mock.timers.tick(100);
+  assert.equal(sent.length, 11);
+  assert.deepEqual(sent.flatMap((m) => m.assets_ids), [...inner.tokenIndex.keys(), 'novo']);
+
+  // 1013 "slow consumer": a próxima conexão assina a cada 200 ms.
+  inner.onClose(1013);
+  sent.length = 0;
+  inner.onOpen();
+  t.mock.timers.tick(100);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(100);
+  assert.equal(sent.length, 2);
+  // Caiu de novo no meio: a fila da conexão velha não continua mandando.
+  inner.onClose(1006);
+  for (let i = 0; i < 20; i++) t.mock.timers.tick(200);
+  assert.equal(sent.length, 2);
 });
