@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { bookName } from '../core/books.js';
 import type { OddsStore } from '../core/OddsStore.js';
-import { queueWork } from '../core/workQueue.js';
+import { queueWork, SLICE_MS } from '../core/workQueue.js';
 import { drawLabel, marketLabel } from '../core/markets.js';
 import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
@@ -9,7 +9,7 @@ import { isThreeWay } from './ArbitrageEngine.js';
 import { acceptPct, effectiveOdds, episodeStart, frozenFor, profitPct, stakeMoved } from './math.js';
 import { indexOpp, unindexOpp, type OppIndex } from './oppIndex.js';
 import { backOdds, coverLabel, layOdds, orient, outcomeLabel, OUTCOMES, sideOf, type Outcome, type ThreeWayMember } from './threeWay.js';
-import { buildGroups } from './ValueScanner.js';
+import { groupSteps } from './ValueScanner.js';
 
 export interface ThreeWayOptions {
   minProfitPct: number;
@@ -102,6 +102,7 @@ export class ThreeWayEngine extends EventEmitter {
   stop(): void {
     this.stopped = true;
     clearInterval(this.sweepTimer);
+    this.building = undefined;
   }
 
   list(): Opportunity[] {
@@ -139,44 +140,96 @@ export class ThreeWayEngine extends EventEmitter {
 
   /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
   private groupsFor?: { pairs: readonly MatchPair[]; groups: ThreeWayGroup[] };
+  /** Grupos de uma lista de pares nova sendo montados em fatias pela fila (ver `groups`). */
+  private building?: { pairs: readonly MatchPair[]; steps: Generator<void, ThreeWayGroup[], void> };
 
-  /** Grupos de mercados de 3 vias em 2+ casas (1X2 âncora ou `result3` derivado). */
-  private groups(): ThreeWayGroup[] {
+  /**
+   * Grupos de mercados de 3 vias em 2+ casas (1X2 âncora ou `result3` derivado). A lista de pares
+   * muda a cada ~2 s (algum motor repareou) e montar de novo levava 50–95 ms de uma vez: monta em
+   * fatias pela fila e, até terminar, valem os grupos anteriores. `now` (avaliação direta) e a
+   * primeira montagem são na hora.
+   */
+  private groups(now = false): ThreeWayGroup[] {
     const pairs = this.pairs();
-    if (this.groupsFor?.pairs !== pairs) {
-      const groups = this.buildThreeWayGroups(pairs);
-      const before = this.groupById;
-      this.groupsFor = { pairs, groups };
-      this.byKey = new Map();
-      this.groupById = new Map();
-      for (const g of groups) {
-        this.groupById.set(g.id, g);
-        for (const m of g.members) {
-          const list = this.byKey.get(m.key);
-          if (list) list.push(g);
-          else this.byKey.set(m.key, [g]);
-        }
-        // A lista de pares muda a cada poucos segundos (mercados de todas as casas), mas quase todos
-        // os grupos continuam iguais e em dia: só o novo ou mudado faz conta; o que sumiu fecha.
-        const old = before.get(g.id);
-        if (!old || !sameGroup(old, g)) this.regrouped.add(g.id);
-      }
-      for (const id of before.keys()) if (!this.groupById.has(id)) this.regrouped.add(id);
+    if (this.groupsFor?.pairs === pairs) return this.groupsFor.groups;
+    if (now || !this.groupsFor) {
+      this.building = undefined;
+      const steps = this.threeWaySteps(pairs);
+      let r = steps.next();
+      while (!r.done) r = steps.next();
+      this.applyGroups(pairs, r.value);
+    } else if (!this.building && !this.stopped) {
+      this.buildInSlices(pairs);
     }
-    return this.groupsFor.groups;
+    return this.groupsFor!.groups;
   }
 
-  private buildThreeWayGroups(pairs: readonly MatchPair[]): ThreeWayGroup[] {
-    const threeWay = pairs.filter((p) => {
+  private buildInSlices(pairs: readonly MatchPair[]): void {
+    const b = { pairs, steps: this.threeWaySteps(pairs) };
+    this.building = b;
+    const step = (): void => {
+      if (this.building !== b) return; // cancelada (montagem direta ou stop)
+      const until = performance.now() + SLICE_MS;
+      for (;;) {
+        const r = b.steps.next();
+        if (r.done) {
+          this.building = undefined;
+          // Avalia de novo só se algum grupo entrou, mudou ou saiu (o comum é tudo igual).
+          if (this.applyGroups(b.pairs, r.value)) this.scheduleEvaluate();
+          return;
+        }
+        if (performance.now() >= until) return void queueWork(step, 'grupos 3 vias');
+      }
+    };
+    queueWork(step, 'grupos 3 vias');
+  }
+
+  /** Passa a usar os grupos novos; true se algum entrou, mudou ou saiu (vão para `regrouped`). */
+  private applyGroups(pairs: readonly MatchPair[], groups: ThreeWayGroup[]): boolean {
+    const before = this.groupById;
+    let changed = false;
+    this.groupsFor = { pairs, groups };
+    this.byKey = new Map();
+    this.groupById = new Map();
+    for (const g of groups) {
+      this.groupById.set(g.id, g);
+      for (const m of g.members) {
+        const list = this.byKey.get(m.key);
+        if (list) list.push(g);
+        else this.byKey.set(m.key, [g]);
+      }
+      // A lista de pares muda a cada poucos segundos (mercados de todas as casas), mas quase todos
+      // os grupos continuam iguais e em dia: só o novo ou mudado faz conta; o que sumiu fecha.
+      const old = before.get(g.id);
+      if (!old || !sameGroup(old, g)) {
+        this.regrouped.add(g.id);
+        changed = true;
+      }
+    }
+    for (const id of before.keys()) {
+      if (this.groupById.has(id)) continue;
+      this.regrouped.add(id);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Montagem dos grupos de 3 vias em etapas (`yield` = pode parar aqui e continuar depois). */
+  private *threeWaySteps(pairs: readonly MatchPair[]): Generator<void, ThreeWayGroup[], void> {
+    const threeWay: MatchPair[] = [];
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
       const l = this.store.get(p.leftKey);
       const r = this.store.get(p.rightKey);
-      return !!l && !!r && isThreeWay(l) && isThreeWay(r);
-    });
+      if (l && r && isThreeWay(l) && isThreeWay(r)) threeWay.push(p);
+      if ((i & 2047) === 2047) yield;
+    }
     const scoreOf = new Map<string, number>();
     for (const p of threeWay) {
       for (const k of [p.leftKey, p.rightKey]) scoreOf.set(k, Math.min(scoreOf.get(k) ?? 1, p.score));
     }
-    return buildGroups(threeWay, (k) => this.store.get(k)?.book).map((g) => ({
+    const groups = yield* groupSteps(threeWay, (k) => this.store.get(k)?.book);
+    return groups.map((g) => ({
       ...g,
       score: Math.min(...g.members.map((m) => scoreOf.get(m.key) ?? 1)),
     }));
@@ -185,7 +238,7 @@ export class ThreeWayEngine extends EventEmitter {
   /** Avalia todos os grupos agora. */
   evaluate(now = Date.now()): void {
     this.fullPending = true;
-    this.run(now);
+    this.run(now, false, true);
   }
 
   /**
@@ -193,8 +246,8 @@ export class ThreeWayEngine extends EventEmitter {
    * têm oportunidade aberta. A passada completa fica para pareamento novo, casa que voltou e
    * mudança de limite de perda ou de casa fixa.
    */
-  private run(now = Date.now(), sweep = false): void {
-    const all = this.groups();
+  private run(now = Date.now(), sweep = false, buildNow = false): void {
+    const all = this.groups(buildNow);
     const alive = new Set<string>();
     let todo: Iterable<ThreeWayGroup>;
     /** Grupos avaliados (só fecha oportunidade de grupo que passou pela conta); null = todos. */

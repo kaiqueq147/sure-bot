@@ -138,6 +138,55 @@ test('arbitragem de 3 vias: melhor casa/empate/fora entre casas, com times inver
   three.stop();
 });
 
+test('3 vias: lista de pares nova monta os grupos em fatias pela fila; lista igual não reavalia', async () => {
+  const store = new OddsStore();
+  const q3 = (key: string, book: Quote['book'], a: number, d: number, b: number) => quote({ key, book, teamA: 'Arsenal', teamB: 'Chelsea', oddsA: a, oddsB: b, oddsDraw: d });
+  const pair = (l: string, r: string) => ({ id: `${l}|${r}`, leftKey: l, rightKey: r, swapped: false, score: 1 });
+  // Dois jogos com o mesmo sure (1/2,9 + 1/3,9 + 1/3,1 < 1); o segundo só entra na lista depois.
+  for (const n of [1, 2]) {
+    store.upsert(q3(`stake:${n}`, 'stake', 2.9, 3.2, 2.6));
+    store.upsert(q3(`duel:${n}`, 'duel', 2.5, 3.3, 3.1));
+    store.upsert(q3(`cloudbet:${n}`, 'cloudbet', 2.5, 3.9, 2.7));
+  }
+  let pairs = [pair('stake:1', 'duel:1'), pair('stake:1', 'cloudbet:1')];
+  const three = new ThreeWayEngine(store, () => pairs, engineOpts);
+  const inner = three as unknown as { buildInSlices(p: unknown): void; run(...a: unknown[]): void };
+  let sliced = 0;
+  let runs = 0;
+  const build = inner.buildInSlices.bind(three);
+  inner.buildInSlices = (p) => {
+    sliced++;
+    build(p);
+  };
+  const run = inner.run.bind(three);
+  inner.run = (...a) => {
+    runs++;
+    run(...a);
+  };
+  const turns = async (n: number) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+  };
+  three.evaluate();
+  assert.equal(three.list().length, 1);
+  await turns(3);
+
+  pairs = [...pairs, pair('stake:2', 'duel:2'), pair('stake:2', 'cloudbet:2')];
+  // Odd nova pela fila: a avaliação vê a lista nova, monta em fatias e o jogo 2 entra quando acaba.
+  store.patch('stake:1', { oddsA: 2.95, updatedAt: Date.now() });
+  await turns(5);
+  assert.equal(sliced, 1, 'montou pela fila, não na hora');
+  assert.deepEqual(three.list().map((o) => o.pairId).sort(), ['cloudbet:1|duel:1|stake:1', 'cloudbet:2|duel:2|stake:2']);
+
+  // Mesmos pares num array novo: monta de novo, nada mudou, e não há avaliação extra.
+  pairs = [...pairs];
+  runs = 0;
+  store.patch('stake:1', { oddsA: 2.9, updatedAt: Date.now() });
+  await turns(5);
+  assert.equal(sliced, 2);
+  assert.equal(runs, 1, 'só a avaliação da odd nova');
+  three.stop();
+});
+
 test('3 vias: nunca duas pernas na mesma casa; lay da Polymarket como cobertura de 2 pernas', async () => {
   const store = new OddsStore();
   const engines = [new ArbitrageEngine(store, engineOpts, 'stake', 'polymarket')];
