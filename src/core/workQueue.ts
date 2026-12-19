@@ -58,15 +58,7 @@ function drain(): void {
       log.error(`tarefa da fila falhou${label ? ` (${label})` : ''}`, err instanceof Error ? err.stack : err);
     }
     const end = performance.now();
-    const ms = end - t;
-    const name = label ?? 'sem rótulo';
-    let s = stats.get(name);
-    if (!s) stats.set(name, (s = { n: 0, ms: 0, max: 0, over50: 0 }));
-    s.n++;
-    s.ms += ms;
-    if (ms > s.max) s.max = ms;
-    if (ms >= 50) s.over50++;
-    if (ms >= SLOW_MS) slow(name, ms);
+    recordTime(label ?? 'sem rótulo', end - t);
     t = end;
     if (end - start >= SLICE_MS) break;
   }
@@ -84,6 +76,20 @@ function drain(): void {
   labels.length = 0;
   head = 0;
   scheduled = false;
+}
+
+/**
+ * Trabalho síncrono medido (tarefa da fila, rota da API, snapshot do painel): entra nas contas de
+ * `/internal/perf` e, se passou de `SLOW_MS`, no aviso de tarefa lenta.
+ */
+export function recordTime(label: string, ms: number): void {
+  let s = stats.get(label);
+  if (!s) stats.set(label, (s = { n: 0, ms: 0, max: 0, over50: 0 }));
+  s.n++;
+  s.ms += ms;
+  if (ms > s.max) s.max = ms;
+  if (ms >= 50) s.over50++;
+  if (ms >= SLOW_MS) slow(label, ms);
 }
 
 /**
@@ -106,6 +112,22 @@ export function workStats(reset = false, top = 25): { sinceMs: number; tasks: nu
     statsSince = Date.now();
   }
   return out;
+}
+
+/**
+ * Para laços longos dentro de funções async (fora da fila): `await breathe()` devolve a vez ao
+ * event loop quando o trecho síncrono passou de `ms`, e não custa nada antes disso.
+ *
+ *     const breathe = breather();
+ *     for (const ev of events) { ...; await breathe(); }
+ */
+export function breather(ms = SLICE_MS): () => Promise<void> | undefined {
+  let since = performance.now();
+  const resume = (done: () => void) => () => {
+    since = performance.now();
+    done();
+  };
+  return () => (performance.now() - since < ms ? undefined : new Promise<void>((r) => setImmediate(resume(r))));
 }
 
 /** Tarefa que segurou o event loop: é por aqui que se descobre o próximo gargalo. */

@@ -7,6 +7,7 @@ import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { AuthService } from './auth/AuthService.js';
 import { createLogger } from './core/logger.js';
+import { recordTime } from './core/workQueue.js';
 
 const log = createLogger('server');
 
@@ -270,7 +271,10 @@ export function startServer(opts: ServerOptions) {
       }
       // Comprimido como a API: as promoções do alerta do Discord são ~670 KB a cada 20 s.
       res.setHeader('cache-control', 'no-store');
-      return void sendBody(req, res, 200, 'application/json', Buffer.from(JSON.stringify(handler(url.searchParams))));
+      const t = performance.now();
+      const body = Buffer.from(JSON.stringify(handler(url.searchParams)));
+      recordTime(`internal ${url.pathname.slice(10)}`, performance.now() - t);
+      return void sendBody(req, res, 200, 'application/json', body);
     }
 
     const auth = opts.auth;
@@ -289,6 +293,20 @@ export function startServer(opts: ServerOptions) {
       const indent = url.searchParams.has('pretty') ? 2 : undefined;
       const json = (code: number, body: unknown) =>
         sendBody(req, res, code, 'application/json', Buffer.from(JSON.stringify(body, (_k, v) => (typeof v === 'bigint' ? Number(v) : v), indent)));
+      /**
+       * Rota com o tempo síncrono dela (a parte até o primeiro `await` e a serialização) nas contas
+       * de `/internal/perf`: a espera de rede de uma rota async não segura o event loop.
+       */
+      const timed = async (run: () => unknown) => {
+        let t = performance.now();
+        const out = run();
+        let ms = performance.now() - t;
+        const value = await out;
+        t = performance.now();
+        json(200, value);
+        ms += performance.now() - t;
+        recordTime(`api ${name}`, ms);
+      };
       try {
         if (req.method === 'POST') {
           // Mesma origem e corpo JSON: um site de fora não consegue disparar essas ações.
@@ -296,11 +314,12 @@ export function startServer(opts: ServerOptions) {
             return void json(403, { error: 'requisição recusada' });
           const handler = opts.post?.[name];
           if (!handler) return void json(404, { error: `rota POST /api/${name} não existe` });
-          return void json(200, await handler(await readJson(req), url.searchParams, viewer));
+          const body = await readJson(req);
+          return void (await timed(() => handler(body, url.searchParams, viewer)));
         }
         const handler = opts.api[name];
         if (!handler) return void json(404, { error: `rota /api/${name} não existe` });
-        return void json(200, await handler(url.searchParams, viewer));
+        return void (await timed(() => handler(url.searchParams, viewer)));
       } catch (err) {
         log.error(`falha em ${url.pathname}`, err);
         return void json(500, { error: (err as Error).message });
@@ -455,13 +474,21 @@ export function startServer(opts: ServerOptions) {
         client.prefs = parsePrefs(msg.prefs);
         // O que está na fila sai antes, já filtrado pelas preferências novas; a resposta vem depois.
         flush();
+        const t = performance.now();
         const reply = opts.onPrefs?.(client);
         if (reply !== undefined && ws.readyState === WebSocket.OPEN) ws.send(wireJson(forClient(reply, client.admin)));
         opts.onClients?.();
+        recordTime('painel: prefs', performance.now() - t);
       }
     });
-    ws.send(wireJson(forClient(opts.snapshot(client), admin)));
+    // Carregar o painel: o snapshot inteiro (todas as operações do usuário) montado e serializado aqui.
+    let t = performance.now();
+    const snapshot = wireJson(forClient(opts.snapshot(client), admin));
+    recordTime('painel: snapshot', performance.now() - t);
+    ws.send(snapshot);
+    t = performance.now();
     opts.onClients?.();
+    recordTime('painel: onClients', performance.now() - t);
   });
 
   // Derruba clientes que não respondem ao ping (aba fechada sem FIN, rede caiu etc.).

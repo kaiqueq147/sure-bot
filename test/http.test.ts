@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { parsePrefs, pickEncoding, startServer, wireJson } from '../src/server.js';
+import { workStats } from '../src/core/workQueue.js';
 import { JsonClient, retryAfterMs } from '../src/sources/http.js';
 
 test('pickEncoding: brotli antes de gzip, respeitando q=0', () => {
@@ -80,6 +81,8 @@ test('servidor: arquivos com brotli e ETag (304), API compacta e comprimida', as
     // Cliente sem compressão recebe o corpo cru.
     const raw = await fetch(`${base}/api/list`, { headers: { 'accept-encoding': 'identity' } });
     assert.equal(raw.headers.get('content-encoding'), null);
+    // O tempo síncrono da rota entra no /internal/perf.
+    assert.ok((workStats().labels.find((l) => l.label === 'api list')?.n ?? 0) >= 3);
   } finally {
     await server.close();
   }
@@ -107,6 +110,7 @@ test('servidor: rota interna exige o token, recebe a query e sai comprimida', as
     assert.ok(Number(r.headers.get('content-length')) < JSON.stringify({ promos: big }).length / 5);
     assert.deepEqual(await r.json(), { promos: big });
     assert.equal(seen, 'reset=');
+    assert.ok(workStats().labels.some((l) => l.label === 'internal promos'));
   } finally {
     await server.close();
   }

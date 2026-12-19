@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
 import { perfSnapshot, startPerfStats, stopPerfStats } from '../src/core/perfStats.js';
-import { queueWork, SLICE_MS, workStats } from '../src/core/workQueue.js';
+import { breather, queueWork, recordTime, SLICE_MS, workStats } from '../src/core/workQueue.js';
 import { ArbitrageEngine } from '../src/engine/ArbitrageEngine.js';
 import { acceptPct, applyCommission, arbMargin, episodeStart, polymarketTakerOdds, profitPct, splitStakes, stakeMoved } from '../src/engine/math.js';
 import type { Opportunity, Quote } from '../src/types.js';
@@ -50,6 +50,38 @@ test('fila de trabalho: tempo por rótulo para /internal/perf, zerado na leitura
   assert.equal(s.labels[0].label, 'pesada', 'o que mais ocupou vem primeiro');
   assert.ok(s.busyMs >= 60 && s.tasks >= 3);
   assert.equal(workStats().tasks, 0, 'zerou');
+});
+
+test('breather: laço async devolve a vez ao event loop a cada ~SLICE_MS, e só aí', async () => {
+  const busy = (ms: number) => {
+    const t = performance.now();
+    while (performance.now() - t < ms);
+  };
+  const breathe = breather();
+  assert.equal(breathe(), undefined, 'antes da fatia: segue direto');
+  let network = 0;
+  const tick = setInterval(() => network++, 0);
+  try {
+    const seen: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      busy(SLICE_MS / 2 + 1);
+      seen.push(network);
+      await breathe();
+    }
+    // A cada ~2 voltas de trabalho o laço cede e o timer de "rede" roda.
+    assert.ok(network >= 2, `rede rodou ${network}x`);
+    assert.ok(seen[0] === 0, 'a primeira volta não cedeu');
+  } finally {
+    clearInterval(tick);
+  }
+});
+
+test('recordTime: trabalho fora da fila entra nas mesmas contas', () => {
+  workStats(true);
+  recordTime('api teste', 12);
+  recordTime('api teste', 70);
+  const s = workStats(true).labels.find((l) => l.label === 'api teste')!;
+  assert.deepEqual({ n: s.n, ms: s.ms, max: s.max, over50: s.over50 }, { n: 2, ms: 82, max: 70, over50: 1 });
 });
 
 test('perfSnapshot: atraso do event loop, memória e fila desde a última leitura', async () => {

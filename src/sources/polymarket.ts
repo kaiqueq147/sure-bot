@@ -1,6 +1,7 @@
 import type { OddsStore } from '../core/OddsStore.js';
 import { ReconnectingWebSocket } from '../core/ReconnectingWebSocket.js';
 import { createLogger, sleep } from '../core/logger.js';
+import { breather } from '../core/workQueue.js';
 import { Ewma } from '../core/Health.js';
 import { derivedQuoteFields, isHalfLine, isHandicapType, isMapNumber, marketKey, WINNER } from '../core/markets.js';
 import { depthOdds } from '../engine/math.js';
@@ -510,6 +511,9 @@ export class PolymarketSource implements Source {
   private async discover(): Promise<void> {
     /** Tags que falharam nesta rodada: com descoberta parcial nada é removido. */
     const failedTags: string[] = [];
+    // Milhares de eventos (e o JSON de páginas de ~1 MB logo antes) num trecho só seguravam o event
+    // loop por ~350 ms a cada descoberta: os laços devolvem a vez a cada ~8 ms.
+    const breathe = breather();
     try {
       const events = new Map<string, GammaEvent>();
       for (const tag of this.opts.tagSlugs) {
@@ -523,6 +527,7 @@ export class PolymarketSource implements Source {
 
       const games: Array<{ ev: GammaEvent; teamA: string; teamB: string; eventKey: string; game: Game; start?: number; entries: Entry[] }> = [];
       for (const ev of events.values()) {
+        await breathe();
         if (ev.closed) continue;
         const m = pickMatchWinner(ev);
         if (!m) continue;
@@ -543,6 +548,7 @@ export class PolymarketSource implements Source {
       const seen = new Set<string>();
       const newTokens: string[] = [];
       for (const { ev, teamA, teamB, eventKey, game, start, entries } of games) {
+        await breathe();
         const base = {
           teamA,
           teamB,
@@ -626,6 +632,7 @@ export class PolymarketSource implements Source {
     if (!tags.length) return [];
     const horizon = Date.now() + (this.opts.sportsHorizonH ?? 48) * 3_600_000;
     const events = new Map<string, GammaEvent>();
+    const breathe = breather();
     for (const tag of tags) {
       try {
         // O end_date do evento vem bem depois do jogo (tênis: ~1 semana): o corte fino é pelo início.
@@ -635,9 +642,11 @@ export class PolymarketSource implements Source {
         log.warn(`descoberta de esportes (${tag}) falhou`, err);
       }
     }
+    await breathe(); // a última página acabou de virar JSON
     const children = slugChildren(events.values());
     const out: Array<{ ev: GammaEvent; teamA: string; teamB: string; eventKey: string; game: Game; start?: number; entries: Entry[] }> = [];
     for (const ev of events.values()) {
+      await breathe();
       const game = sportOf(ev);
       if (!game || ev.closed || !/\svs\.?\s/i.test(ev.title)) continue;
       const siblings = children.get(ev.slug) ?? [];

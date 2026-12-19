@@ -1,5 +1,6 @@
 import type { OddsStore } from '../core/OddsStore.js';
 import { backoffDelay, createLogger, sleep } from '../core/logger.js';
+import { breather } from '../core/workQueue.js';
 import { detectGame } from '../matching/normalize.js';
 import { Ewma } from '../core/Health.js';
 import { derivedQuoteFields, isHalfLine, isMapNumber, marketKey, sameMarket, WINNER } from '../core/markets.js';
@@ -538,15 +539,22 @@ export class BetbySource implements Source {
     const versions = [...manifest.top_events_versions, ...manifest.rest_events_versions];
     const chunks = await Promise.all(versions.map((v) => this.get<Chunk>(this.url(feed, v))));
     const before = new Set(feed.events.keys());
-    feed.events = new Map();
+    // Milhares de eventos de uma vez seguravam o event loop por ~90 ms: devolve a vez a cada ~8 ms.
+    // A montagem do mapa novo não cede (o feed fica inteiro antes de valer); a publicação cede.
+    const events = new Map<string, BetbyEvent>();
     for (const chunk of chunks) {
       this.mergeDictionaries(chunk);
       for (const [id, ev] of Object.entries(chunk.events ?? {})) {
-        if (ev) feed.events.set(id, mergeEvent(feed.events.get(id), ev));
+        if (ev) events.set(id, mergeEvent(events.get(id), ev));
       }
     }
+    feed.events = events;
     feed.version = manifest.version;
-    for (const id of new Set([...before, ...feed.events.keys()])) this.sync(id);
+    const breathe = breather();
+    for (const id of new Set([...before, ...feed.events.keys()])) {
+      this.sync(id);
+      await breathe();
+    }
     this.log.info(`snapshot ${feed.name}: ${feed.events.size} eventos`);
   }
 
