@@ -415,6 +415,9 @@ const mountBook = (book: string): void => {
 const valueScanner = new ValueScanner(store, allPairs, {
   ...config.ev,
   commissionPct,
+  // Sem nenhum painel com a aba EV aberta, varre a cada 3s (as contagens da aba vão a cada 2s).
+  watched: () => evSubscribed(),
+  idleScanMs: 3_000,
 });
 
 const history = new OddsHistory(store);

@@ -15,6 +15,12 @@ export interface ValueOptions {
   commissionPct: Partial<Record<BookId, number>>;
   /** Mínimo de outras casas no consenso para calcular a odd justa (padrão 2) */
   minConsensusBooks?: number;
+  /**
+   * Alguém olha a lista de EV agora? Sem ninguém, a varredura roda a cada `idleScanMs` (só as
+   * contagens da aba dependem dela, enviadas a cada 2s); com alguém, a cada segundo.
+   */
+  watched?: () => boolean;
+  idleScanMs?: number;
   /** Ao vivo: preço parado por este tempo enquanto outras casas se mexem = odd congelada (0 desliga) */
   frozenMs?: number;
 }
@@ -147,8 +153,18 @@ export class ValueScanner extends EventEmitter {
   }
 
   start(): void {
-    this.timer = setInterval(() => this.scan(), 1_000);
+    this.timer = setInterval(() => {
+      const now = Date.now();
+      const every = this.opts.watched?.() === false ? (this.opts.idleScanMs ?? 1_000) : 1_000;
+      // Folga de 100ms: o timer de 1s atrasa um pouco a cada volta.
+      if (now - this.scannedAt < every - 100) return;
+      this.scan(now);
+    }, 1_000);
   }
+
+  /** Última varredura (ver `start`) e última limpeza das odds de abertura. */
+  private scannedAt = 0;
+  private openingCleanedAt = 0;
 
   stop(): void {
     clearInterval(this.timer);
@@ -186,7 +202,13 @@ export class ValueScanner extends EventEmitter {
   private readonly freshFlip: boolean[] = [];
 
   scan(now = Date.now()): void {
-    for (const key of this.opening.keys()) if (!this.store.get(key)) this.opening.delete(key);
+    this.scannedAt = now;
+    // Odd de abertura de mercado que saiu da loja: limpa a cada 10s (eram ~50 mil consultas por
+    // varredura, só para liberar memória).
+    if (now - this.openingCleanedAt >= 10_000) {
+      this.openingCleanedAt = now;
+      for (const key of this.opening.keys()) if (!this.store.get(key)) this.opening.delete(key);
+    }
 
     // Melhor odd + pelo menos `minConsensusBooks` outras casas no consenso (e ao menos uma).
     const need = 1 + Math.max(1, this.opts.minConsensusBooks ?? 2);

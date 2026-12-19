@@ -212,12 +212,17 @@ export class ArbitrageEngine extends EventEmitter {
     return this.pairs;
   }
 
-  /** Jogos pareados (só o mercado de vencedor; handicaps/totais ficam de fora da contagem). */
+  /**
+   * Jogos pareados (só o mercado de vencedor; handicaps/totais ficam de fora da contagem). Conta
+   * só os vencedores (os derivados nunca contavam): o painel pede isto a cada 2s.
+   */
   get pairCount(): number {
-    return this.pairs.filter((p) => {
+    let n = 0;
+    for (const p of this.winners) {
       const q = this.store.get(p.leftKey);
-      return q !== undefined && isAnchor(q);
-    }).length;
+      if (q !== undefined && isAnchor(q)) n++;
+    }
+    return n;
   }
 
   /**

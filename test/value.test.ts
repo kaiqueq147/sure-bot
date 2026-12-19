@@ -128,3 +128,37 @@ test('EV avisa odd congelada ao vivo quando as outras casas se mexeram', () => {
   assert.equal(pre.books[0].frozenMs, undefined);
   assert.ok(!pre.warnings.some((w) => w.includes('congelada')));
 });
+
+test('EV varre a cada 1s com a aba aberta e a cada idleScanMs sem ninguém olhando', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1_000_000 });
+  let watched = false;
+  const scanner = new ValueScanner(new OddsStore(), () => [], {
+    minEvPct: 2,
+    warnEvPct: 20,
+    maxOverroundPct: 12,
+    commissionPct: {},
+    watched: () => watched,
+    idleScanMs: 3_000,
+  });
+  let scans = 0;
+  const scan = scanner.scan.bind(scanner);
+  scanner.scan = (now?: number) => {
+    scans++;
+    scan(now);
+  };
+  // tick(ms) de uma vez põe o relógio no fim antes de disparar as voltas: avança 1s por vez.
+  const seconds = (n: number) => {
+    for (let i = 0; i < n; i++) t.mock.timers.tick(1_000);
+  };
+  scanner.start();
+  try {
+    seconds(9);
+    assert.equal(scans, 3, 'sem ninguém: uma varredura a cada 3s');
+    watched = true;
+    scans = 0;
+    seconds(5);
+    assert.equal(scans, 5, 'com a aba aberta: toda volta do timer');
+  } finally {
+    scanner.stop();
+  }
+});

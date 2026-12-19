@@ -52,12 +52,36 @@ const HANDICAP_MARKETS = new Set([16, 66, 187, 223, 256]);
 /** Vencedor da partida nos eSports -> vencedor da Betby (186). */
 const ESPORTS_WINNER = 30001;
 
-/** Jogo da Altenar no formato de evento da Betby (só o que `sportMarkets`/`winnerOdds` leem). */
-export function toBetbyEvent(list: AltenarList, eventId: number): BetbyEvent | null {
-  const ev = list.events?.find((e) => e.id === eventId);
+type AltenarEvent = NonNullable<AltenarList['events']>[number];
+
+/** Jogos, mercados e odds da lista por id: montado uma vez por lista (cada jogo consulta os seus). */
+export interface AltenarIndex {
+  events: Map<number, AltenarEvent>;
+  markets: Map<number, NonNullable<AltenarList['markets']>[number]>;
+  odds: Map<number, NonNullable<AltenarList['odds']>[number]>;
+}
+
+export function indexList(list: AltenarList): AltenarIndex {
+  const events = new Map<number, AltenarEvent>();
+  // O primeiro jogo com o id vale (como o `find` de antes).
+  for (const e of list.events ?? []) if (!events.has(e.id)) events.set(e.id, e);
+  return {
+    events,
+    markets: new Map((list.markets ?? []).map((m) => [m.id, m])),
+    odds: new Map((list.odds ?? []).map((o) => [o.id, o])),
+  };
+}
+
+/**
+ * Jogo da Altenar no formato de evento da Betby (só o que `sportMarkets`/`winnerOdds` leem). Com
+ * centenas de jogos por lista, passe o `indexList` da lista: remontar os mapas de mercados e odds
+ * da lista inteira para cada jogo travava o event loop por mais de 1 s no pré-jogo do futebol.
+ */
+export function toBetbyEvent(list: AltenarList, eventId: number, index: AltenarIndex = indexList(list)): BetbyEvent | null {
+  const ev = index.events.get(eventId);
   if (!ev) return null;
-  const marketsById = new Map((list.markets ?? []).map((m) => [m.id, m]));
-  const oddsById = new Map((list.odds ?? []).map((o) => [o.id, o]));
+  const marketsById = index.markets;
+  const oddsById = index.odds;
   const markets: NonNullable<BetbyEvent['markets']> = {};
   for (const mid of ev.marketIds ?? []) {
     const m = marketsById.get(mid) as { typeId?: number; sv?: string; oddIds?: number[] } | undefined;
@@ -205,6 +229,7 @@ export class AltenarSource implements Source {
     const champs = new Map((list.champs ?? []).map((c) => [c.id, c.name]));
     const categories = new Map(((list as { categories?: Array<{ id: number; name: string }> }).categories ?? []).map((c) => [c.id, c.name]));
     const seen = new Set<number>();
+    const index = indexList(list);
     for (const e of list.events ?? []) {
       if (!live && this.liveIds.has(e.id)) {
         seen.add(e.id);
@@ -213,7 +238,7 @@ export class AltenarSource implements Source {
       const game = altenarGame(e.sportId, e.catId, e.catId ? categories.get(e.catId) : undefined);
       const [home, away] = (e.competitorIds ?? []).map((id) => competitors.get(id));
       if (!game || !home || !away || e.competitorIds?.length !== 2) continue;
-      const ev = toBetbyEvent(list, e.id);
+      const ev = toBetbyEvent(list, e.id, index);
       if (!ev) continue;
       seen.add(e.id);
       if (live) this.liveIds.add(e.id);
