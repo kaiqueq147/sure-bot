@@ -692,6 +692,30 @@ const server = startServer({
     routes: {
       // Termômetro do processo (event loop, GC, fila por rótulo); `?reset` zera a janela.
       perf: (q) => perfSnapshot(q.has('reset')),
+      // Cópia da loja para conferir com dados reais se uma mudança no pareamento/grupos dá o mesmo
+      // resultado (`comparar-motores.mts` da skill otimizar-sure-bot). Só o que o pareamento e os
+      // grupos leem. São ~20 MB de JSON e ~0,2 s de event loop: uso manual, de vez em quando. Pelo
+      // inspector (`queryObjects`) a mesma cópia travava o processo por ~8 s.
+      quotes: () => ({
+        at: Date.now(),
+        opts: { matchThreshold: config.engine.matchThreshold, maxStartDiffMs: config.engine.maxStartDiffMs },
+        books,
+        quotes: [...store.values()].map((q) => ({
+          key: q.key,
+          eventKey: q.eventKey,
+          book: q.book,
+          game: q.game,
+          teamA: q.teamA,
+          teamB: q.teamB,
+          startTime: q.startTime,
+          league: q.league,
+          eventName: q.eventName,
+          market: q.market,
+          oddsA: q.oddsA,
+          oddsB: q.oddsB,
+          oddsDraw: q.oddsDraw,
+        })),
+      }),
       promos: () => {
         const list = promos();
         const analyses = bot?.alertAnalyses(list);

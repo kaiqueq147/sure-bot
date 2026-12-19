@@ -1,0 +1,3 @@
+# Scripts de shell rodam no Git Bash e no Linux: sempre LF (com core.autocrlf o checkout trocaria
+# por CRLF e o bash quebraria no "\r").
+*.sh text eol=lf

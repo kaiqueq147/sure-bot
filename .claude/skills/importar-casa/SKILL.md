@@ -56,6 +56,25 @@ Veja "Bloqueio por país" em plataformas.md.
   formato das outras fontes: um docblock com os endpoints no topo, uma requisição por vez,
   `retryAfter` no 429 e `reset()` no 403.
 
+**Performance (obrigatório, regra do usuário).** Toda casa nova ou alterada segue o padrão da
+skill `otimizar-sure-bot` (seção 2). O servidor é um processo só: uma fonte que segura o event
+loop atrasa o painel, a API, o bot e o alerta do Discord. Na fonte, isso quer dizer:
+
+- **JSON grande:** resposta de ~1 MB ou mais por `fetch` comum vai pelo `JsonFetchWorker`, com
+  `keep` só nos campos usados. Com impit, o parse fica no thread principal: tire o que não usa
+  logo depois.
+- **Laço longo:** normalizar milhares de eventos leva `await breathe()` (`breather()` de
+  `src/core/workQueue.ts`). Moldes: `discover` (polymarket.ts) e `loadSnapshot` (betby.ts).
+- **Snapshot:** monte num `Map` local e troque de uma vez.
+- **Preço igual não vira upsert:** renove só o `updatedAt` do quote que já está no store (molde:
+  `touch` em betby.ts). Cada `upsert` acorda os motores das casas envolvidas, o 3 vias, o boost, o
+  histórico e a saúde.
+- **WebSocket:** junte as mensagens da mesma volta e gere um quote por mercado (`pendingMarkets`
+  em polymarket.ts).
+- **Busca dentro de laço:** sem `find` ou `filter` numa lista grande; monte um índice em `Map`
+  antes do laço.
+- **Trabalho de motor ou varredura nova:** vai pela fila, com rótulo (`queueWork`).
+
 Antes de editar, rode `git status`. Outros agentes mexem neste repo em outras abas.
 
 ## 3. Ligar a casa
@@ -77,6 +96,15 @@ modalidades, a latência e se houve bloqueio. Teste de unidade sozinho não prov
 responde a partir do servidor. Rode a fonte também **dentro do Railway** (sonda do checklist,
 com `dist/`), porque o IP de lá é outro.
 
+A performance também entra na prova:
+
+- **Antes de subir:** o teste local da fonte mede o atraso do event loop (passo 4c do checklist).
+  Com a fonte rodando sozinha, o máximo fica abaixo de ~50 ms. Acima disso, ache o trecho e
+  fatie.
+- **Depois do deploy:** rode o `perf.js` da `otimizar-sure-bot` por 90 s e compare com a
+  referência de lá. Filtre `tarefa lenta` no log e veja os rótulos `repareamento <id>×…`. Se piorou
+  a referência, conserte antes de dar a casa por pronta.
+
 ## 5. Relatar e subir
 
 Conte ao usuário, em português e em poucas linhas:
@@ -84,7 +112,8 @@ Conte ao usuário, em português e em poucas linhas:
 - que plataforma é;
 - de onde vêm as odds;
 - o que entrou e com quantas odds;
-- o que ficou vazio e por quê.
+- o que ficou vazio e por quê;
+- o custo no servidor: o máximo do event loop no teste local e o `perf.js` depois do deploy.
 
 Suba sem perguntar depois de tudo validado (regra do usuário, salvo se ele mandar esperar):
 siga o final do checklist, com add arquivo por arquivo, push em `railway-origin main` e
