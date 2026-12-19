@@ -64,6 +64,8 @@ export class SofaLive {
   private subs = new Map<string, number>();
   private wanted = new Set<string>();
   private readonly events = new Map<number, LiveEvent>();
+  private opens = 0;
+  private openListeners: Array<(n: number) => void> = [];
   private listeners: Array<(id: number, e: LiveEvent, patch: Record<string, unknown>) => void> = [];
 
   constructor(private readonly url = SOFA_WS) {}
@@ -76,9 +78,17 @@ export class SofaLive {
     if (this.ws.readyState === WebSocket.OPEN) this.syncSubs();
   }
 
-  /** Começa a guardar o estado deste jogo (o completo, do REST). Os já guardados não são trocados. */
-  seed(e: SofaEvent): void {
-    if (!this.events.has(e.id)) this.events.set(e.id, structuredClone(e) as LiveEvent);
+  /**
+   * Começa a guardar o estado deste jogo (o completo, do REST). `replace` troca o já guardado (depois
+   * de uma queda do websocket, para corrigir o que se perdeu).
+   */
+  seed(e: SofaEvent, replace = false): void {
+    if (replace || !this.events.has(e.id)) this.events.set(e.id, structuredClone(e) as LiveEvent);
+  }
+
+  /** Avisado a cada conexão nova (`n` = quantas já houve; de 2 em diante é reconexão). */
+  onOpen(fn: (n: number) => void): void {
+    this.openListeners.push(fn);
   }
 
   /** Para de guardar os jogos fora de `keep`. */
@@ -123,6 +133,8 @@ export class SofaLive {
       ws.send('CONNECT {"protocol":1,"verbose":false,"pedantic":false,"user":"none","pass":"none","lang":"nats.ws","version":"1.29.2"}\r\nPING\r\n');
       this.syncSubs();
       log.info(`conectado (${[...this.wanted].join(', ')})`);
+      const n = ++this.opens;
+      for (const fn of this.openListeners) fn(n);
     });
     ws.on('message', (d) => {
       this.buf = parseNats(

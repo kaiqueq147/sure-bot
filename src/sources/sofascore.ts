@@ -95,7 +95,7 @@ export class Sofascore {
   private token?: { jwt: string; exp: number };
   private getting?: Promise<string>;
   private failedAt = 0;
-  private readonly cache = new Map<string, { at: number; value: unknown }>();
+  private readonly cache = new Map<string, { at: number; value: unknown; etag?: string }>();
   private solves = 0;
 
   constructor(
@@ -142,10 +142,15 @@ export class Sofascore {
     if (hit && Date.now() - hit.at < ttl) return hit.value as T | null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const jwt = await this.jwt(attempt > 0);
-      const r = await this.http.get(SOFA_API + path, { 'x-captcha': jwt, referer: 'https://www.sofascore.com/', accept: '*/*' });
+      // Já tem a resposta: pede com If-None-Match; sem mudança vem 304 sem corpo.
+      const r = await this.http.get(SOFA_API + path, { 'x-captcha': jwt, referer: 'https://www.sofascore.com/', accept: '*/*', ...(hit?.etag ? { 'if-none-match': hit.etag } : {}) });
       if (r.status === 403 && attempt === 0) {
         this.token = undefined;
         continue;
+      }
+      if (r.status === 304 && hit) {
+        hit.at = Date.now();
+        return hit.value as T | null;
       }
       if (r.status === 200 || r.status === 404) {
         let value: T | null = null;
@@ -154,7 +159,7 @@ export class Sofascore {
         } catch {
           value = null;
         }
-        this.cache.set(path, { at: Date.now(), value });
+        this.cache.set(path, { at: Date.now(), value, ...(r.status === 200 && r.etag ? { etag: r.etag } : {}) });
         if (this.cache.size > 5000) for (const k of [...this.cache.keys()].slice(0, 1000)) this.cache.delete(k);
         return value;
       }

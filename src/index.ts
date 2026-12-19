@@ -828,14 +828,15 @@ if (bot) {
   // Casa fechou aposta pega: o painel do dono mostra o green/red e o saldo novo na hora.
   b.onSettled = (userId, ev) => server.broadcastEach((c) => ((c.userId ?? 0) === userId ? { type: 'bot-settled', ...ev } : undefined));
   if (sofaClient && config.bot.captchaKey) {
-    // Cliente próprio do ao vivo (sessão e fila separadas da análise): estatística de jogador sem esperar a fila do modelo.
-    const liveSofa = new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, minGapMs: 120 }, 'sofascore-ao-vivo'), config.bot.captchaKey);
+    // Cliente próprio do ao vivo (sessão separada da análise e sem fila: os jogos saem juntos).
+    const liveSofa = new Sofascore(new HttpClient({ browser: config.http.browser, proxyUrl: config.bot.modelProxyUrl || undefined, parallel: true, timeoutMs: 8_000 }, 'sofascore-ao-vivo'), config.bot.captchaKey);
     liveBoard = new LiveBoard(
       (u) => b.liveBets(u),
       liveSofa,
       new SofaLive(),
       (userId, items) => server.broadcastEach((c) => (c.prefs.botLive === '1' && (c.userId ?? 0) === userId ? { type: 'bot-live', items } : undefined)),
-      { onDecided: (ids) => b.checkListings(ids) },
+      // Bateu/estourou: green/red na hora no painel (e no saldo); jogo acabou: confere na casa.
+      { onDecided: (items) => b.decided(items) },
     );
   }
 }

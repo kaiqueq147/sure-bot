@@ -4,6 +4,7 @@ import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BetResult, BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
 import { betLabel, type BoostAnalyzer, type Pick } from './boostModel.js';
+import type { LiveProgress } from './liveProgress.js';
 
 const log = createLogger('bot');
 
@@ -36,10 +37,24 @@ export interface BoostBotOptions {
 /** Uma análise é refeita depois disso (a odd e a forma mudam) */
 const MODEL_TTL = 20 * 60_000;
 /** Aumentada que o bot ignorou agora (sem registro no banco: muda quando o ajuste muda). */
-/** Apostas que a casa acabou de fechar e o saldo novo das contas (vai ao painel na hora). */
+/**
+ * Apostas fechadas (pela casa, ou `provisional` quando o ao vivo já decidiu e a casa ainda vai pagar)
+ * e o saldo das contas: `pending` é o que já bateu e a casa ainda não pagou. Vai ao painel na hora.
+ */
 export interface SettledEvent {
-  bets: { listingId: string; accountId: number; site: string; eventName: string; selection: string; odds: number; stake: number; result: BetResult; payout: number | null; profit: number | null }[];
-  accounts: { id: number; balance: number | null }[];
+  bets: (ReturnType<typeof settledView> & { provisional?: boolean; was?: 'won' | 'lost' | null })[];
+  accounts: { id: number; balance: number | null; pending: number }[];
+}
+
+const cents = (v: number) => Math.round(v * 100) / 100;
+/** O ao vivo já decidiu: bateu (won) ou estourou (lost). */
+export const isDecided = (l: LiveProgress | null | undefined): l is LiveProgress & { state: 'won' | 'lost' } => l?.state === 'won' || l?.state === 'lost';
+/** O que a casa vai pagar pela aposta que já bateu no ao vivo. */
+const expectedPayout = (b: BotBet) => (b.live?.state === 'won' ? cents((b.stake ?? 0) * b.odds) : 0);
+
+function settledView(b: BotBet, result: BetResult, payout: number | null) {
+  const stake = b.stake ?? 0;
+  return { id: b.id, listingId: b.listingId, accountId: b.accountId, site: b.site, eventName: b.eventName, selection: b.selection, odds: b.odds, stake, result, payout, profit: payout == null ? null : cents(payout - stake) };
 }
 
 export interface IgnoredBoost {
@@ -84,6 +99,8 @@ export class BoostBot {
   private checking = false;
   /** Avisado quando a casa fecha apostas pegas (green, red...), com o saldo novo */
   onSettled?: (userId: number, ev: SettledEvent) => void;
+  /** Sequência de conferência de cada aumentada (a mais nova vale) */
+  private readonly checkGen = new Map<string, number>();
   private modelRunning = false;
   private running = false;
   private again = false;
@@ -263,6 +280,10 @@ export class BoostBot {
     try {
       acc = this.account(a);
       await acc.ensureSession();
+      // O que já bateu e a casa pode ter pago agora: confere antes de ler o saldo (senão o painel
+      // somaria o green duas vezes, no saldo e no "a receber").
+      const decided = this.store.decidedOpen({ accountId: a.id });
+      if (decided.length) await this.checkBets(decided);
       balance = await acc.balance().catch(() => undefined);
       // Confere o saldo antes de tentar qualquer aposta: sem saldo, não tenta nenhuma.
       if (balance !== undefined && balance < MIN_BALANCE) {
@@ -395,13 +416,19 @@ export class BoostBot {
 
   // ---------------------------------------------------------------- API do painel
 
+  /** Contas com `pending`: o que já bateu no ao vivo e a casa ainda não pagou (o painel soma no saldo). */
+  private accountsView(userId: number) {
+    const pending = this.pending({ userId });
+    return this.store.accounts(userId).map((a) => ({ ...a, pending: pending.get(a.id) ?? 0 }));
+  }
+
   /** Estado do bot para o usuário (nunca devolve senha). */
   view(userId: number, hidden: ReadonlySet<string> = new Set(), days = 7) {
     return {
       settings: this.store.settings(userId),
       floorOdds: this.opts.floorOdds,
       sites: this.sites.filter((s) => !hidden.has(s.book)).map((s) => ({ id: s.book, name: s.name, url: s.siteUrl })),
-      accounts: this.store.accounts(userId),
+      accounts: this.accountsView(userId),
       bets: this.withActivity(this.store.bets(userId, Date.now() - days * 86_400_000)),
       ignored: this.ignored(userId),
       open: this.openBoosts(userId, hidden),
@@ -578,18 +605,44 @@ export class BoostBot {
   }
 
   /**
-   * Aposta decidida no ao vivo (bateu, estourou, jogo acabou): confere na casa logo e mais algumas
-   * vezes (a casa demora para fechar), até sair o resultado.
+   * O ao vivo decidiu a aposta (bateu ou estourou) ou o jogo acabou: guarda o andamento, conta o
+   * green no saldo na hora (a receber, até a casa pagar), avisa o painel e confere na casa logo.
    */
-  checkListings(listingIds: string[], delays = [5_000, 30_000, 90_000, 240_000, 600_000]): void {
-    const ids = new Set(listingIds);
+  decided(items: { listingId: string; live: LiveProgress | null }[]): void {
+    const fresh: BotBet[] = [];
+    for (const it of items) {
+      if (!isDecided(it.live)) continue;
+      for (const b of this.store.openFor([it.listingId])) {
+        if (b.live?.state === it.live.state) continue;
+        this.store.setLive(b.id, it.live);
+        fresh.push({ ...b, live: it.live });
+      }
+    }
+    if (fresh.length) this.announceDecided(fresh);
+    this.checkListings(items.map((i) => i.listingId));
+  }
+
+  /**
+   * Confere na casa logo e mais algumas vezes (a casa costuma fechar só depois do jogo), até sair o
+   * resultado. Chamar de novo para a mesma aumentada recomeça a sequência.
+   */
+  checkListings(listingIds: string[], delays = [3_000, 15_000, 40_000, 90_000, 180_000, 360_000, 720_000, 1_200_000]): void {
+    const gen = new Map<string, number>();
+    for (const id of listingIds) {
+      const g = (this.checkGen.get(id) ?? 0) + 1;
+      this.checkGen.set(id, g);
+      gen.set(id, g);
+    }
+    if (this.checkGen.size > 2000) for (const k of [...this.checkGen.keys()].slice(0, 1000)) this.checkGen.delete(k);
     const run = async (i: number): Promise<void> => {
-      if (this.checking) return void setTimeout(() => void run(i), 3_000).unref?.();
-      const open = this.store.openFor([...ids]);
+      // Chamada mais nova para a mesma aumentada: esta sequência para.
+      const ids = [...gen.keys()].filter((id) => this.checkGen.get(id) === gen.get(id));
+      if (!ids.length) return;
+      if (this.checking) return void setTimeout(() => void run(i), 2_000).unref?.();
+      const open = this.store.openFor(ids);
       if (!open.length) return;
       await this.checkBets(open);
-      for (const b of open) if (!this.store.openFor([b.listingId]).length) ids.delete(b.listingId);
-      if (ids.size && i + 1 < delays.length) setTimeout(() => void run(i + 1), delays[i + 1] - delays[i]).unref?.();
+      if (i + 1 < delays.length && this.store.openFor(ids).length) setTimeout(() => void run(i + 1), delays[i + 1] - delays[i]).unref?.();
     };
     setTimeout(() => void run(0), delays[0]).unref?.();
   }
@@ -601,6 +654,7 @@ export class BoostBot {
     let n = 0;
     const down = new Set<number>();
     const settled: (BotBet & { result: BetResult; payout: number | null })[] = [];
+    const nowDecided: BotBet[] = [];
     try {
       for (const b of list) {
         const a = this.store.account(b.accountId);
@@ -611,9 +665,11 @@ export class BoostBot {
         try {
           const r = await this.account(a).betResult(b.betId!);
           if (r) {
-            const live = r.result === 'open' ? await this.liveOf(b, r.score) : null;
+            // Já decidida no ao vivo: guarda como está (e não gasta outra consulta ao Sofascore).
+            const live = r.result !== 'open' ? null : isDecided(b.live) ? b.live : await this.liveOf(b, r.score);
             this.store.setResult(b.id, { ...r, live });
             if (r.result !== 'open') settled.push({ ...b, result: r.result, payout: r.payout, score: r.score ?? b.score });
+            else if (isDecided(live) && !isDecided(b.live)) nowDecided.push({ ...b, live });
             n++;
           } else this.store.touchChecked(b.id);
         } catch (err) {
@@ -624,35 +680,66 @@ export class BoostBot {
         }
       }
       if (settled.length) await this.announce(settled);
+      if (nowDecided.length) this.announceDecided(nowDecided);
     } finally {
       this.checking = false;
     }
     return n;
   }
 
+  /** Quanto cada conta tem a receber pelo que já bateu no ao vivo e a casa ainda não pagou. */
+  private pending(where: { userId?: number; accountId?: number }): Map<number, number> {
+    const out = new Map<number, number>();
+    for (const b of this.store.decidedOpen(where)) out.set(b.accountId, cents((out.get(b.accountId) ?? 0) + expectedPayout(b)));
+    return out;
+  }
+
+  private accountsNow(ids: Iterable<number>, balances = new Map<number, number | null>()) {
+    return [...new Set(ids)].map((id) => {
+      const a = this.store.account(id);
+      return { id, balance: balances.get(id) ?? a?.balance ?? null, pending: this.pending({ accountId: id }).get(id) ?? 0 };
+    });
+  }
+
+  /** Green/red decidido no ao vivo: o painel move a aposta para as encerradas e soma o green no saldo. */
+  private announceDecided(list: BotBet[]): void {
+    for (const userId of new Set(list.map((b) => b.userId))) {
+      const mine = list.filter((b) => b.userId === userId);
+      const bets = mine.map((b) => {
+        const won = b.live?.state === 'won';
+        const payout = won ? expectedPayout(b) : 0;
+        return { ...settledView(b, won ? 'green' : 'red', payout), provisional: true };
+      });
+      this.emitSettled(userId, { bets, accounts: this.accountsNow(mine.map((b) => b.accountId)) });
+    }
+  }
+
   /** Apostas que a casa fechou: lê o saldo novo das contas e avisa o painel de cada usuário. */
   private async announce(settled: (BotBet & { result: BetResult; payout: number | null })[]): Promise<void> {
     const balances = new Map<number, number | null>();
-    for (const id of new Set(settled.map((b) => b.accountId))) {
-      const a = this.store.account(id);
-      if (!a) continue;
-      const balance = await this.account(a).balance().catch(() => undefined);
-      if (balance !== undefined) this.store.setAccountStatus(a.id, balance < MIN_BALANCE ? `${NO_BALANCE} (${brl(balance)})` : 'ok', balance);
-      balances.set(id, balance ?? this.store.account(id)?.balance ?? null);
-    }
+    // Saldos das contas em paralelo (uma consulta por conta).
+    await Promise.all(
+      [...new Set(settled.map((b) => b.accountId))].map(async (id) => {
+        const a = this.store.account(id);
+        if (!a) return;
+        const balance = await this.account(a).balance().catch(() => undefined);
+        if (balance !== undefined) this.store.setAccountStatus(a.id, balance < MIN_BALANCE ? `${NO_BALANCE} (${brl(balance)})` : 'ok', balance);
+        balances.set(id, balance ?? this.store.account(id)?.balance ?? null);
+      }),
+    );
     for (const userId of new Set(settled.map((b) => b.userId))) {
       const mine = settled.filter((b) => b.userId === userId);
-      const bets = mine.map((b) => {
-        const stake = b.stake ?? 0;
-        const profit = b.payout == null ? null : Math.round((b.payout - stake) * 100) / 100;
-        return { listingId: b.listingId, accountId: b.accountId, site: b.site, eventName: b.eventName, selection: b.selection, odds: b.odds, stake, result: b.result, payout: b.payout, profit };
-      });
-      const accounts = [...new Set(mine.map((b) => b.accountId))].map((id) => ({ id, balance: balances.get(id) ?? null }));
-      try {
-        this.onSettled?.(userId, { bets, accounts });
-      } catch (err) {
-        log.warn('aviso de resultado falhou', err);
-      }
+      // `was`: o que o ao vivo já tinha dito (o painel não repete o aviso se a casa confirmou).
+      const bets = mine.map((b) => ({ ...settledView(b, b.result, b.payout), was: isDecided(b.live) ? b.live.state : null }));
+      this.emitSettled(userId, { bets, accounts: this.accountsNow(mine.map((b) => b.accountId), balances) });
+    }
+  }
+
+  private emitSettled(userId: number, ev: SettledEvent): void {
+    try {
+      this.onSettled?.(userId, ev);
+    } catch (err) {
+      log.warn('aviso de resultado falhou', err);
     }
   }
 
@@ -661,9 +748,7 @@ export class BoostBot {
    * aumentada, com o tipo da aposta do modelo: o que o ao vivo em tempo real acompanha.
    */
   liveBets(userId: number, now = Date.now()) {
-    const bets = this.store
-      .bets(userId, now - 3 * 86_400_000, 5000)
-      .filter((b) => b.status === 'placed' && (b.result == null || b.result === 'open') && b.startTime != null && b.startTime <= now + 2 * 60_000 && now - b.startTime < 6 * 3_600_000);
+    const bets = this.store.inPlay(userId, now - 6 * 3_600_000, now + 2 * 60_000);
     const models = this.store.models([...new Set(bets.map((b) => b.listingId))]);
     const out = new Map<string, { listingId: string; eventName: string; market: string; selection: string; score: string | null; sport: string | null; pick: Pick | null }>();
     for (const b of bets) {
@@ -698,8 +783,11 @@ export class BoostBot {
     const logins = new Map(this.store.accounts(userId).map((a) => [a.id, a.login]));
     const rows = bets.map((b) => {
       const m = models.get(b.listingId);
-      const result = b.result ?? 'open';
       const stake = b.stake ?? 0;
+      // Ainda aberta na casa, mas o ao vivo já decidiu: entra como green/red (provisório) com o que a casa vai pagar.
+      const provisional = (b.result == null || b.result === 'open') && isDecided(b.live);
+      const result = provisional ? (b.live!.state === 'won' ? 'green' : 'red') : (b.result ?? 'open');
+      const payout = provisional ? expectedPayout(b) : (b.payout ?? null);
       return {
         id: b.id,
         listingId: b.listingId,
@@ -716,10 +804,13 @@ export class BoostBot {
         result,
         /** a conferência na casa ainda não aconteceu (jogo não começou ou ainda vai olhar) */
         checkedAt: b.checkedAt ?? null,
-        payout: b.payout ?? null,
-        profit: result === 'open' || b.payout == null ? null : Math.round((b.payout - stake) * 100) / 100,
-        score: b.score ?? null,
-        live: result === 'open' ? (b.live ?? null) : null,
+        payout,
+        profit: result === 'open' || payout == null ? null : cents(payout - stake),
+        /** o ao vivo já decidiu; a casa ainda vai pagar */
+        provisional,
+        accountId: b.accountId,
+        score: b.live?.score ?? b.score ?? null,
+        live: result === 'open' || provisional ? (b.live ?? null) : null,
         verdict: m?.verdict ?? null,
         pHist: m?.pHist ?? null,
         histGames: m?.histGames ?? 0,

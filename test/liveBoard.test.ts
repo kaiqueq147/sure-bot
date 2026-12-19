@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LiveBoard, type LiveBet, type LiveItem } from '../src/bot/liveBoard.js';
 import { sofaTimer } from '../src/bot/liveProgress.js';
-import type { Sofascore, SofaEvent } from '../src/sources/sofascore.js';
+import { Sofascore, type SofaEvent } from '../src/sources/sofascore.js';
+import type { HttpClient } from '../src/sources/impit.js';
 import { parseNats, setPath, SofaLive } from '../src/sources/sofaLive.js';
 
 test('cronômetro: quarto do basquete descendo (parado e correndo) e minutos do futebol subindo', () => {
@@ -63,17 +64,18 @@ test('quadro ao vivo: acha o jogo, manda o andamento e depois só o que mudou', 
   };
   const lineups = { home: { players: [{ player: { name: 'Jakob Poeltl' }, statistics: { minutesPlayed: 30, points: 8, rebounds: 9, assists: 2 } }] }, away: { players: [] } };
   const sofa = {
-    get: async (path: string) => (path.includes('events/live') ? { events: [ev] } : path.includes('lineups') ? lineups : null),
+    get: async (path: string) => (path.includes('events/live') ? (listCalls++, { events: [ev] }) : path.includes('lineups') ? lineups : null),
   } as unknown as Sofascore;
   const feed = new SofaLive('ws://nunca');
   feed.watchSports = () => undefined; // sem rede no teste
+  let listCalls = 0;
   const bets: LiveBet[] = [
     { listingId: 'p', eventName: 'Toronto Raptors vs. Golden State Warriors', market: 'Reb.-Ast', selection: 'Jakob Poeltl (TOR) mais 12,5', score: null, sport: 'Basquete', pick: null },
     { listingId: 't', eventName: 'Toronto Raptors vs. Golden State Warriors', market: 'Total de pontos', selection: 'Mais de 200,5', score: null, sport: 'Basquete', pick: { kind: 'total', over: true, line: 200.5 } },
   ];
   const pushed: LiveItem[][] = [];
   const decided: string[] = [];
-  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0, onDecided: (ids) => decided.push(...ids) });
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0, onDecided: (items) => decided.push(...items.map((i) => i.listingId)) });
   board.watch(new Set([1])); // já atualiza sozinho
   // O placar sai na hora; a estatística do jogador chega logo depois (lineups).
   const textOf = (id: string) => pushed.flat().filter((i) => i.listingId === id).at(-1)?.live?.text;
@@ -100,5 +102,27 @@ test('quadro ao vivo: acha o jogo, manda o andamento e depois só o que mudou', 
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(pushed.length, 0);
   assert.equal(decided.length, 2);
+
+  // Jogo já achado: a lista ao vivo (pesada) não é baixada de novo.
+  assert.equal(listCalls, 1);
+  await board.refresh();
+  assert.equal(listCalls, 1);
   board.watch(new Set());
+});
+
+test('Sofascore: pede com If-None-Match e o 304 reaproveita o que já tinha', async () => {
+  const sent: Array<Record<string, string> | undefined> = [];
+  let n = 0;
+  const http = {
+    get: async (_url: string, headers?: Record<string, string>) => {
+      sent.push(headers);
+      return n++ === 0 ? { status: 200, text: '{"v":1}', etag: 'W/"a"' } : { status: 304, text: '', etag: 'W/"a"' };
+    },
+  } as unknown as HttpClient;
+  const s = new Sofascore(http, 'chave');
+  (s as unknown as { token: unknown }).token = { jwt: 'jwt', exp: Date.now() + 3_600_000 };
+  assert.deepEqual(await s.get('event/1/lineups', 0), { v: 1 });
+  assert.equal(sent[0]?.['if-none-match'], undefined);
+  assert.deepEqual(await s.get('event/1/lineups', 0), { v: 1 });
+  assert.equal(sent[1]?.['if-none-match'], 'W/"a"');
 });

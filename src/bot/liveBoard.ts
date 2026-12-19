@@ -42,16 +42,18 @@ interface Watched {
   users: Set<number>;
   /** Assinatura do último enviado (para mandar só o que mudou) */
   sent?: string;
-  /** Já avisou que a aposta foi decidida */
-  decided?: boolean;
+  /** Etapas já avisadas em `onDecided` ("won"/"lost" e "ended") */
+  stages?: Set<string>;
   live: LiveProgress | null;
 }
 
 export interface LiveBoardOptions {
   refreshMs?: number;
   lineupsMs?: number;
-  /** Aposta decidida no jogo (bateu, estourou ou o jogo acabou): hora de pedir o resultado à casa */
-  onDecided?: (listingIds: string[]) => void;
+  /** De quanto em quanto tempo relê a lista ao vivo inteira para corrigir o estado (ms) */
+  reseedMs?: number;
+  /** Aposta decidida no jogo (bateu, estourou) ou o jogo acabou: hora de pedir o resultado à casa */
+  onDecided?: (items: LiveItem[]) => void;
 }
 
 export class LiveBoard {
@@ -60,9 +62,13 @@ export class LiveBoard {
   private lineups = new Map<number, { at: number; value: SofaLineups | null; busy?: boolean; again?: boolean; timer?: NodeJS.Timeout }>();
   private refreshTimer?: NodeJS.Timeout;
   private refreshing = false;
+  private seededAt = 0;
+  private mustReseed = false;
+  private readonly reseedMs: number;
+  private pullTimer?: NodeJS.Timeout;
   private readonly refreshMs: number;
   private readonly lineupsMs: number;
-  private readonly onDecided?: (listingIds: string[]) => void;
+  private readonly onDecided?: (items: LiveItem[]) => void;
 
   constructor(
     private readonly bets: (userId: number) => LiveBet[],
@@ -75,7 +81,14 @@ export class LiveBoard {
     this.refreshMs = opts.refreshMs ?? 15_000;
     this.lineupsMs = opts.lineupsMs ?? 2_000;
     this.onDecided = opts.onDecided;
+    this.reseedMs = opts.reseedMs ?? 120_000;
     feed.onChange((id) => this.changed(id));
+    // Reconectou: o que mudou durante a queda se perdeu; relê o estado completo.
+    feed.onOpen((n) => {
+      if (n < 2 || !this.users.size) return;
+      this.mustReseed = true;
+      void this.refresh();
+    });
   }
 
   /** Usuários com a aba Resultados aberta agora. Sem ninguém, para tudo. */
@@ -84,7 +97,9 @@ export class LiveBoard {
     this.users = new Set(users);
     if (!this.users.size) {
       clearInterval(this.refreshTimer);
+      clearInterval(this.pullTimer);
       this.refreshTimer = undefined;
+      this.pullTimer = undefined;
       this.watched.clear();
       this.feed.watchSports([]);
       this.feed.prune(new Set());
@@ -93,6 +108,11 @@ export class LiveBoard {
     if (!this.refreshTimer) {
       this.refreshTimer = setInterval(() => void this.refresh(), this.refreshMs);
       this.refreshTimer.unref?.();
+    }
+    // Estatística de jogador não vem pelo websocket (no futebol nem o relógio dá sinal): busca no ritmo de `lineupsMs`.
+    if (!this.pullTimer && this.lineupsMs > 0) {
+      this.pullTimer = setInterval(() => this.pullPlaying(), this.lineupsMs);
+      this.pullTimer.unref?.();
     }
     if (added) void this.refresh();
   }
@@ -118,18 +138,27 @@ export class LiveBoard {
           next.set(bet.listingId, item);
         }
       this.watched = next;
-      // Jogo de cada aposta na lista ao vivo do Sofascore (uma busca por esporte).
+      // Lista ao vivo do Sofascore (pesada, ~100 KB por esporte) só quando falta achar o jogo de
+      // alguma aposta, depois de uma queda do websocket ou a cada `reseedMs` (corrige o que se perdeu).
       const slugs = new Set([...next.values()].map((w) => w.slug).filter((s): s is string => !!s));
-      for (const slug of slugs) {
-        const list = await this.sofa.get<{ events?: SofaEvent[] }>(`sport/${slug}/events/live`, 15_000).catch(() => null);
+      const reseed = this.mustReseed || now - this.seededAt >= this.reseedMs;
+      const need = new Set([...next.values()].filter((w) => w.slug && (!w.eventId || reseed)).map((w) => w.slug!));
+      if (reseed) {
+        this.mustReseed = false;
+        this.seededAt = now;
+      }
+      const lists = await Promise.all(
+        [...need].map(async (slug) => [slug, await this.sofa.get<{ events?: SofaEvent[] }>(`sport/${slug}/events/live`, 5_000).catch(() => null)] as const),
+      );
+      for (const [slug, list] of lists) {
         for (const w of next.values()) {
           if (w.slug !== slug || w.eventId) continue;
           const teams = splitTeams(w.bet.eventName);
           const e = teams ? findLiveEvent(list?.events ?? [], teams[0], teams[1]) : undefined;
           if (e) w.eventId = e.id;
         }
-        // Estado novo do REST para todos os jogos acompanhados (corrige o que o websocket perdeu).
-        for (const e of list?.events ?? []) if ([...next.values()].some((w) => w.eventId === e.id)) this.feed.seed(e);
+        const ids = new Set([...next.values()].map((w) => w.eventId));
+        for (const e of list?.events ?? []) if (ids.has(e.id)) this.feed.seed(e, reseed);
       }
       this.feed.prune(new Set([...next.values()].map((w) => w.eventId).filter((x): x is number => x != null)));
       this.feed.watchSports(slugs);
@@ -179,6 +208,18 @@ export class LiveBoard {
     }
     // Mercado sem andamento calculado: só placar e cronômetro.
     w.live = { state: 'even', text: '', ...base };
+  }
+
+  /** Jogos com aposta de jogador rolando agora (fora do intervalo): pede as estatísticas. */
+  private pullPlaying(): void {
+    const ids = new Set<number>();
+    for (const w of this.watched.values()) {
+      if (!w.player || !w.eventId) continue;
+      const e = this.feed.event(w.eventId);
+      if (!e || e.status?.type !== 'inprogress' || /half|pause|break|interval/i.test(e.status.description ?? '')) continue;
+      ids.add(w.eventId);
+    }
+    for (const id of ids) this.pullLineups(id);
   }
 
   /**
@@ -231,12 +272,18 @@ export class LiveBoard {
       }
     }
     for (const [u, items] of byUser) this.push(u, items);
-    const decided: string[] = [];
+    // Bateu/estourou e, depois, o jogo acabou: cada etapa avisa uma vez (a casa costuma pagar no fim).
+    const decided: LiveItem[] = [];
     for (const w of this.watched.values()) {
       const l = w.live;
-      if (w.decided || !l || !(l.state === 'won' || l.state === 'lost' || l.clock === 'Encerrado')) continue;
-      w.decided = true;
-      decided.push(w.bet.listingId);
+      if (!l) continue;
+      const stage = l.state === 'won' || l.state === 'lost' ? l.state : null;
+      const ended = l.clock === 'Encerrado';
+      w.stages ??= new Set();
+      const fresh = (stage && !w.stages.has(stage)) || (ended && !w.stages.has('ended'));
+      if (stage) w.stages.add(stage);
+      if (ended) w.stages.add('ended');
+      if (fresh) decided.push({ listingId: w.bet.listingId, live: l });
     }
     if (decided.length) this.onDecided?.(decided);
   }

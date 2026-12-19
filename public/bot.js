@@ -213,7 +213,7 @@
       .join('');
     const accs = state.accounts;
     const live = accs.filter((a) => a.enabled && a.status === 'ok').length;
-    const total = accs.reduce((sum, a) => sum + (a.balance || 0), 0);
+    const total = accs.reduce((sum, a) => sum + balOf(a), 0);
     const issues = botIssues();
     const stuck = s.enabled && issues.length > 0;
     $('bot-summary').innerHTML = `
@@ -298,7 +298,7 @@
     <div class="acc-id"><span class="acc-name">${esc(a.login)}</span>${statusOf(a)}</div>
     <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
   </div>
-  <div class="acc-balance"><small>Saldo</small><strong data-bal="acc-${a.id}">${brl(a.balance)}</strong><small>Teto por aposta: ${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</small></div>
+  <div class="acc-balance"><small>Saldo</small><strong data-bal="acc-${a.id}">${brl(a.balance == null && !a.pending ? null : balOf(a))}</strong>${a.pending ? `<small class="acc-pending" title="Já bateu no jogo; a casa ainda vai pagar">inclui ${brl(a.pending)} a receber</small>` : ''}<small>Teto por aposta: ${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</small></div>
   <div class="acc-money-btns">
     <button type="button" class="btn small" data-act="deposit" aria-expanded="${busy && money.kind === 'deposit'}">Depositar</button>
     <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${busy && money.kind === 'withdraw'}">Sacar</button>
@@ -334,7 +334,7 @@
       .map(
         (g) => `<section class="house" aria-label="${esc(g.site.name)}">
   <header class="house-head">${icon(g.site.id, 28)}<strong>${esc(g.site.name)}</strong><span class="n">${g.accs.length}</span>
-    <span class="house-bal" data-bal="site-${esc(g.site.id)}">${brl(g.accs.reduce((sum, a) => sum + (a.balance || 0), 0))}</span>
+    <span class="house-bal" data-bal="site-${esc(g.site.id)}">${brl(g.accs.reduce((sum, a) => sum + balOf(a), 0))}</span>
     <a class="house-link" href="${esc(g.site.url)}" target="_blank" rel="noopener">Abrir site</a></header>
   <ul class="accounts">${g.accs.map(accountCard).join('')}</ul>
 </section>`,
@@ -346,7 +346,11 @@
   const isClosed = (b) => b.status === 'pending' && b.active === false;
 
   /** Pega que a casa já fechou (green, red, anulada, cashout): sai de "Apostas" e fica só em "Resultados". */
-  const isSettled = (b) => b.status === 'placed' && b.result != null && b.result !== 'open';
+  /** O ao vivo já decidiu (bateu ou estourou): conta como resolvida antes de a casa pagar. */
+  const decidedLive = (b) => b.live?.state === 'won' || b.live?.state === 'lost';
+  const isSettled = (b) => b.status === 'placed' && ((b.result != null && b.result !== 'open') || decidedLive(b));
+  /** Saldo com o que já bateu e a casa ainda vai pagar. */
+  const balOf = (a) => (a.balance || 0) + (a.pending || 0);
 
   function betItems() {
     const live = state.bets.filter((b) => !isSettled(b));
@@ -590,6 +594,7 @@
       g.live ??= r.live;
       g.score ??= r.score;
       g.checkedAt = Math.max(g.checkedAt ?? 0, r.checkedAt ?? 0) || null;
+      g.provisional ||= r.provisional;
     }
     return [...map.values()];
   }
@@ -811,19 +816,20 @@
   /** Lê os saldos na tela agora (para animar do antigo ao novo). */
   function balancesNow() {
     const accs = state?.accounts ?? [];
-    const out = { total: accs.reduce((s, a) => s + (a.balance || 0), 0) };
+    const out = { total: accs.reduce((s, a) => s + balOf(a), 0) };
     for (const a of accs) {
-      out[`acc-${a.id}`] = a.balance;
-      out[`site-${a.site}`] = (out[`site-${a.site}`] ?? 0) + (a.balance || 0);
+      out[`acc-${a.id}`] = balOf(a);
+      out[`site-${a.site}`] = (out[`site-${a.site}`] ?? 0) + balOf(a);
     }
     return out;
   }
 
   /**
-   * A casa fechou aposta pega (websocket): aviso de green/red, saldo novo animado e a aposta sai de
-   * Em andamento para as encerradas, sem recarregar a página.
+   * Green/red pelo websocket, de dois jeitos: `provisional` quando o ao vivo decidiu (bateu ou
+   * estourou; a casa ainda vai pagar) e o da casa (com o saldo lido nela). A aposta sai de Em
+   * andamento na hora, o saldo conta até o valor novo e nada é pedido de novo ao servidor.
    */
-  async function settled(msg) {
+  function settled(msg) {
     const bets = msg.bets ?? [];
     // Mesma aposta em várias contas: um aviso só, com o lucro somado.
     const byListing = new Map();
@@ -835,33 +841,49 @@
     }
     for (const g of byListing.values()) {
       const good = g.result === 'green' || (g.profit ?? 0) > 0;
-      window.HeroToast?.({
-        good,
-        title: `${RES[g.result] ?? g.result}${g.profit != null ? ` · ${signed(g.profit)}` : ''}`,
-        body: `${g.selection} @ ${odd(g.odds)} · ${vsName(g.eventName)}${g.n > 1 ? ` · ${g.n} contas` : ''}`,
-        badge: RES[g.result] ?? g.result,
-      });
+      // A casa só confirmou o que o ao vivo já tinha mostrado: sem aviso repetido.
+      const confirmed = !g.provisional && ((g.was === 'won' && g.result === 'green') || (g.was === 'lost' && g.result === 'red'));
+      if (!confirmed)
+        window.HeroToast?.({
+          good,
+          title: `${g.provisional ? (good ? 'Bateu' : 'Estourou') : (RES[g.result] ?? g.result)}${g.profit != null ? ` · ${signed(g.profit)}` : ''}`,
+          body: `${g.selection} @ ${odd(g.odds)} · ${vsName(g.eventName)}${g.n > 1 ? ` · ${g.n} contas` : ''}${g.provisional && good ? ' · a casa ainda vai pagar' : ''}`,
+          badge: g.provisional ? (good ? 'Green' : 'Red') : (RES[g.result] ?? g.result),
+        });
       const li = mounted && document.querySelector(`#bot-res-body li.ri[data-lid="${CSS.escape(g.listingId)}"]`);
-      if (li) pulse(li, good ? 'flash-good' : 'flash-bad');
+      if (li && !confirmed) pulse(li, good ? 'flash-good' : 'flash-bad');
     }
     if (!state) return;
     const before = balancesNow();
     for (const a of msg.accounts ?? []) {
       const acc = state.accounts.find((x) => x.id === a.id);
-      if (acc && a.balance != null) acc.balance = a.balance;
+      if (!acc) continue;
+      if (a.balance != null) acc.balance = a.balance;
+      acc.pending = a.pending ?? 0;
     }
     const after = balancesNow();
-    if (mounted) {
-      renderSettings();
-      renderAccounts();
-      for (const el of document.querySelectorAll('#tab-bot [data-bal]')) {
-        const k = el.dataset.bal;
-        countTo(el, before[k], after[k]);
+    // Apostas (aba Apostas) e Resultados: troca só as linhas destas apostas.
+    for (const b of bets) {
+      const sb = state.bets.find((x) => x.id === b.id);
+      if (sb) {
+        if (b.provisional) sb.live = { ...(sb.live ?? {}), state: b.result === 'green' ? 'won' : 'lost' };
+        else sb.result = b.result;
       }
+      const row = results?.find((r) => r.id === b.id);
+      const sc = liveNow.get(b.listingId)?.live?.score;
+      if (row) Object.assign(row, { result: b.result, payout: b.payout, profit: b.profit, provisional: !!b.provisional }, sc ? { score: sc } : {});
+      liveNow.delete(b.listingId);
     }
-    for (const b of bets) liveNow.delete(b.listingId);
-    // Dá tempo de ver o cartão piscar antes de ele mudar de seção.
-    if (mounted && results) setTimeout(() => loadResults(false), 1200);
+    if (!mounted) return;
+    renderSettings();
+    renderAccounts();
+    renderBets();
+    for (const el of document.querySelectorAll('#tab-bot [data-bal]')) countTo(el, before[el.dataset.bal], after[el.dataset.bal]);
+    // Dá tempo de ver o cartão piscar antes de ele ir para as encerradas.
+    if (results) {
+      clearTimeout(settled.t);
+      settled.t = setTimeout(renderResults, 900);
+    }
   }
 
   /** Cronômetros correndo: atualiza o texto a cada segundo enquanto a aba está na tela. */
@@ -895,10 +917,10 @@
       const d = new Date(ms).toDateString();
       return d === today.toDateString() ? 'Hoje' : d === yesterday.toDateString() ? 'Ontem' : new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
     };
-    const item = (g) => `<li class="ri done">
-  <span class="ri-badge ${esc(g.result)}">${RES[g.result] ?? esc(g.result)}</span>
+    const item = (g) => `<li class="ri done" data-lid="${esc(g.listingId)}">
+  <span class="ri-badge ${esc(g.result)}${g.provisional ? ' prov' : ''}" ${g.provisional ? 'title="Decidida no jogo; a casa ainda vai pagar"' : ''}>${RES[g.result] ?? esc(g.result)}</span>
   <a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a>
-  <div class="ri-sub">${[vsName(g.eventName), scoreText(g.score)].filter(Boolean).map(esc).join(' · ')}</div>
+  <div class="ri-sub">${[vsName(g.eventName), scoreText(g.score)].filter(Boolean).map(esc).join(' · ')}${g.provisional ? ' · <span class="ri-prov">a casa ainda vai pagar</span>' : ''}</div>
   <div class="ri-money">${g.profit != null ? `<strong class="${tone(g.profit)}">${signed(g.profit)}</strong>` : ''}<small>${icon(g.site, 14)} ${brl(g.stake)} · ${odd(g.odds)}${accountsHtml(g)}</small></div>
 </li>`;
     const blocks = [...days.values()].map((list) => {

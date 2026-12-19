@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BoostBot } from '../src/bot/BoostBot.js';
+import { BoostBot, type SettledEvent } from '../src/bot/BoostBot.js';
 import { BotStore, SecretBox } from '../src/bot/BotStore.js';
 import { buildPlaceBody, listingTarget, parseBalance, parseBetResult, parsePlaceResponse, type BotSite, type EventDetails } from '../src/bot/altenarBet.js';
 import type { HttpClient, HttpResponse } from '../src/sources/impit.js';
@@ -387,14 +387,68 @@ test('aposta decidida no ao vivo: confere na casa na hora e avisa o green com o 
   bot.onSettled = (userId, ev) => got.push({ userId, ...ev });
   bot.checkListings(['br365:7:7'], [0]);
   for (let i = 0; i < 100 && !got.length; i++) await new Promise((r) => setTimeout(r, 5));
+  const betId = (got[0] as { bets: { id: number }[] }).bets[0]!.id;
   assert.deepEqual(got, [
     {
       userId: 1,
-      bets: [{ listingId: 'br365:7:7', accountId: id, site: 'br365', eventName: 'A vs B', selection: 'X mais 20,5', odds: 2.5, stake: 20, result: 'green', payout: 50, profit: 30 }],
-      accounts: [{ id, balance: 130 }],
+      bets: [{ id: betId, listingId: 'br365:7:7', accountId: id, site: 'br365', eventName: 'A vs B', selection: 'X mais 20,5', odds: 2.5, stake: 20, result: 'green', payout: 50, profit: 30, was: null }],
+      accounts: [{ id, balance: 130, pending: 0 }],
     },
   ]);
   assert.equal(store.account(id)!.balance, 130);
   assert.equal(store.openFor(['br365:7:7']).length, 0);
+  store.close();
+});
+
+test('bateu no ao vivo: green na hora (a receber no saldo) e a casa confirma depois sem somar duas vezes', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const houseBets: Record<number, unknown> = { 41: { status: 0, totalStake: 20, totalWin: 50 }, 42: { status: 0, totalStake: 10, totalWin: 20 } };
+  let balance = 100;
+  const http = () => {
+    const h = fakeHttp([], { bets: houseBets });
+    const get = h.get.bind(h);
+    h.get = async (url: string) => (url.includes('/bonus/balance') ? { status: 200, text: JSON.stringify({ data: { balance } }) } : get(url));
+    return h;
+  };
+  const bot = new BoostBot(store, [SITE], () => [], http, OPTS);
+  const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
+  assert.ok('ok' in add);
+  const id = add.account!.id;
+  const now = Date.now();
+  const base = { userId: 1, accountId: id, site: 'br365', market: 'Pontos', odds: 2.5, status: 'placed' as const, reason: null, url: '#', startTime: now - 600_000 };
+  store.recordBet({ ...base, listingId: 'L-won', eventName: 'A vs B', selection: 'X mais 20,5', stake: 20, betId: '41' });
+  store.recordBet({ ...base, listingId: 'L-lost', eventName: 'A vs B', selection: 'Y menos 5,5', odds: 2, stake: 10, betId: '42' });
+  const got: SettledEvent[] = [];
+  bot.onSettled = (_u, ev) => got.push(ev);
+
+  // O ao vivo decide as duas: green e red provisórios, com 50 a receber na conta.
+  bot.decided([
+    { listingId: 'L-won', live: { state: 'won', text: '21 pontos · já bateu', current: 21, target: 21, at: now } },
+    { listingId: 'L-lost', live: { state: 'lost', text: '6 pontos · passou', current: 6, target: 5, at: now } },
+  ]);
+  assert.equal(got.length, 1);
+  assert.deepEqual(got[0]!.bets.map((b) => [b.listingId, b.result, b.payout, b.profit, b.provisional]).sort(), [
+    ['L-lost', 'red', 0, -10, true],
+    ['L-won', 'green', 50, 30, true],
+  ]);
+  assert.deepEqual(got[0]!.accounts, [{ id, balance: 100, pending: 50 }]);
+  assert.equal(bot.view(1).accounts[0]!.pending, 50);
+  const rows = (await bot.results(1)).rows;
+  assert.deepEqual(rows.map((r) => [r.listingId, r.result, r.profit, r.provisional]).sort(), [
+    ['L-lost', 'red', -10, true],
+    ['L-won', 'green', 30, true],
+  ]);
+  // Repetir a mesma decisão não avisa de novo.
+  bot.decided([{ listingId: 'L-won', live: { state: 'won', text: '22 pontos · já bateu', at: now } }]);
+  assert.equal(got.length, 1);
+
+  // A casa paga: saldo lido nela já tem os 50, e o "a receber" zera (não soma duas vezes).
+  houseBets[41] = { status: 1, totalStake: 20, totalWin: 50 };
+  balance = 150;
+  bot.checkListings(['L-won'], [0]);
+  for (let i = 0; i < 100 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(got.length, 2);
+  assert.deepEqual(got[1]!.bets.map((b) => [b.listingId, b.result, b.was]), [['L-won', 'green', 'won']]);
+  assert.deepEqual(got[1]!.accounts, [{ id, balance: 150, pending: 0 }]);
   store.close();
 });

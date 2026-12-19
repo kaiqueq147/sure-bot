@@ -515,6 +515,39 @@ export class BotStore {
     ).map(toBet);
   }
 
+  /** Pegas sem resultado final cujo jogo começou entre `from` e `to` (o que o ao vivo acompanha). */
+  inPlay(userId: number, from: number, to: number): BotBet[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM bot_bets WHERE user_id = ? AND status = 'placed' AND (result IS NULL OR result = 'open')
+             AND start_time IS NOT NULL AND start_time > ? AND start_time <= ? ORDER BY at DESC LIMIT 500`,
+        )
+        .all(userId, from, to) as unknown as BetRow[]
+    ).map(toBet);
+  }
+
+  /**
+   * Pegas em aberto na casa que o ao vivo já decidiu (bateu ou estourou): o green conta no saldo
+   * antes de a casa pagar.
+   */
+  decidedOpen(where: { userId?: number; accountId?: number }): BotBet[] {
+    const [col, val] = where.accountId != null ? ['account_id', where.accountId] : ['user_id', where.userId ?? -1];
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM bot_bets WHERE ${col} = ? AND status = 'placed' AND (result IS NULL OR result = 'open')
+             AND live IS NOT NULL AND json_extract(live, '$.state') IN ('won', 'lost') AND at > ?`,
+        )
+        .all(val, Date.now() - 30 * 86_400_000) as unknown as BetRow[]
+    ).map(toBet);
+  }
+
+  /** Andamento ao vivo de uma pega ainda em aberto (sem mexer no resultado nem na hora da conferência). */
+  setLive(id: number, live: LiveProgress): void {
+    this.db.prepare("UPDATE bot_bets SET live = ? WHERE id = ? AND (result IS NULL OR result = 'open')").run(JSON.stringify(live), id);
+  }
+
   setResult(id: number, r: { result: BetResult; payout: number | null; score: string | null; live?: LiveProgress | null }): void {
     this.db
       .prepare('UPDATE bot_bets SET result = ?, payout = ?, score = COALESCE(?, score), checked_at = ?, live = ? WHERE id = ?')

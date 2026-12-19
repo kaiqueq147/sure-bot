@@ -372,3 +372,6 @@
 @media (prefers-reduced-motion: reduce) { .bot-tab :is(.ri-pop, .bal-up, .bal-down) { animation: none; } .bot-tab .ri-pop { display: none; } }
 .bot-tab .ri-live-text.bump { transform-origin: left center; }
 .bot-tab .res-list { overflow-x: clip; }
+.bot-tab .ri-badge.prov { box-shadow: inset 0 0 0 1px currentColor; }
+.bot-tab .ri-prov { color: var(--b-muted); font-style: italic; }
+.bot-tab .acc-balance .acc-pending { color: var(--b-green); }

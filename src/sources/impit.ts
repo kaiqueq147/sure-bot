@@ -38,12 +38,16 @@ export interface HttpClientOptions {
   timeoutMs?: number;
   /** Cabeçalhos fixos de todas as requisições */
   headers?: Record<string, string>;
+  /** Sem fila: as requisições saem juntas (API sem WAF sensível a rajada, ex.: Sofascore ao vivo) */
+  parallel?: boolean;
 }
 
 export interface HttpResponse {
   status: number;
   text: string;
   retryAfter?: string | null;
+  /** ETag da resposta (para pedir de novo com If-None-Match e receber 304 sem corpo) */
+  etag?: string | null;
 }
 
 export class HttpClient {
@@ -90,12 +94,13 @@ export class HttpClient {
           headers: { accept: "application/json", ...this.opts.headers, ...init.headers },
           body: init.body,
         });
-        return { status: res.status, text: await res.text(), retryAfter: res.headers.get("retry-after") };
+        return { status: res.status, text: await res.text(), retryAfter: res.headers.get("retry-after"), etag: res.headers.get("etag") };
       } catch (err) {
         this.logger.warn(`requisição falhou (${method} ${url})`, err);
         return { status: 0, text: err instanceof Error ? err.message : String(err) };
       }
     };
+    if (this.opts.parallel) return run();
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => undefined);
     return p;
