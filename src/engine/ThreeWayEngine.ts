@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { bookName } from '../core/books.js';
 import type { OddsStore } from '../core/OddsStore.js';
+import { queueWork } from '../core/workQueue.js';
 import { drawLabel, marketLabel } from '../core/markets.js';
 import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
@@ -59,6 +60,8 @@ export class ThreeWayEngine extends EventEmitter {
   /** Casas fixadas em algum painel (variantes de casa fixa só para elas) */
   private pinBooks = new Set<BookId>();
   private evalScheduled = false;
+  private sweepQueued = false;
+  private stopped = false;
   private sweepTimer?: NodeJS.Timeout;
 
   constructor(
@@ -80,11 +83,21 @@ export class ThreeWayEngine extends EventEmitter {
   }
 
   start(): void {
+    this.stopped = false;
     // Varredura: confirmação, odd vencida e congelada dependem do relógio, não de odd nova.
-    this.sweepTimer = setInterval(() => this.run(Date.now(), true), 1_000);
+    // Pela fila de trabalho, como a dos motores de 2 vias (ver `queueWork`).
+    this.sweepTimer = setInterval(() => {
+      if (this.sweepQueued) return;
+      this.sweepQueued = true;
+      queueWork(() => {
+        this.sweepQueued = false;
+        if (!this.stopped) this.run(Date.now(), true);
+      });
+    }, 1_000);
   }
 
   stop(): void {
+    this.stopped = true;
     clearInterval(this.sweepTimer);
   }
 
@@ -95,7 +108,7 @@ export class ThreeWayEngine extends EventEmitter {
   private scheduleEvaluate(): void {
     if (this.evalScheduled) return;
     this.evalScheduled = true;
-    setImmediate(() => {
+    queueWork(() => {
       this.evalScheduled = false;
       this.run();
     });

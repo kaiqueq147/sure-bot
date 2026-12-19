@@ -129,7 +129,7 @@ test('EV avisa odd congelada ao vivo quando as outras casas se mexeram', () => {
   assert.ok(!pre.warnings.some((w) => w.includes('congelada')));
 });
 
-test('EV varre a cada 1s com a aba aberta e a cada idleScanMs sem ninguém olhando', (t) => {
+test('EV varre a cada 1s com a aba aberta e a cada idleScanMs sem ninguém olhando', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1_000_000 });
   let watched = false;
   const scanner = new ValueScanner(new OddsStore(), () => [], {
@@ -140,25 +140,76 @@ test('EV varre a cada 1s com a aba aberta e a cada idleScanMs sem ninguém olhan
     watched: () => watched,
     idleScanMs: 3_000,
   });
+  // Cada varredura (direta ou em fatias) passa uma vez por `begin`.
   let scans = 0;
-  const scan = scanner.scan.bind(scanner);
-  scanner.scan = (now?: number) => {
+  const s = scanner as unknown as { begin(pass: unknown): void };
+  const begin = s.begin.bind(scanner);
+  s.begin = (pass) => {
     scans++;
-    scan(now);
+    begin(pass);
   };
+  // As fatias andam pela fila (setImmediate de verdade): deixa a fila esvaziar a cada segundo.
   // tick(ms) de uma vez põe o relógio no fim antes de disparar as voltas: avança 1s por vez.
-  const seconds = (n: number) => {
-    for (let i = 0; i < n; i++) t.mock.timers.tick(1_000);
+  const seconds = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      t.mock.timers.tick(1_000);
+      for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
+    }
   };
   scanner.start();
   try {
-    seconds(9);
+    await seconds(9);
     assert.equal(scans, 3, 'sem ninguém: uma varredura a cada 3s');
     watched = true;
     scans = 0;
-    seconds(5);
+    await seconds(5);
     assert.equal(scans, 5, 'com a aba aberta: toda volta do timer');
   } finally {
     scanner.stop();
   }
+});
+
+test('EV em fatias dá a mesma lista da varredura de uma vez', async () => {
+  // 1.500 jogos em 3 casas; um terço com a Duel acima do consenso. Cada fatia de teste para a
+  // cada 128 grupos (ms = 0), então a varredura retoma do meio umas 12 vezes.
+  const store = new OddsStore();
+  const pairs: MatchPair[] = [];
+  const base = Date.now() + 3600_000;
+  for (let i = 0; i < 1_500; i++) {
+    const q = (book: BookId, a: number, b: number): Quote => ({ ...quote(book, `T${i}a`, `T${i}b`, a, b), key: `${book}:${i}`, eventKey: `${book}:${i}`, startTime: base + i });
+    store.upsert(q('polymarket', 2.0, 2.0));
+    store.upsert(q('thunderpick', 1.95 + (i % 7) * 0.01, 1.95));
+    store.upsert(q('duel', i % 3 === 0 ? 2.3 + (i % 5) * 0.02 : 1.96, 1.9));
+    pairs.push(pair(`polymarket:${i}`, `thunderpick:${i}`), pair(`polymarket:${i}`, `duel:${i}`), pair(`thunderpick:${i}`, `duel:${i}`));
+  }
+  const opts = { minEvPct: 2, warnEvPct: 20, maxOverroundPct: 12, commissionPct: {} };
+  const now = Date.now();
+  const whole = new ValueScanner(store, () => pairs, opts);
+  whole.scan(now);
+  const sliced = new ValueScanner(store, () => pairs, opts);
+  type Inner = { newPass(now: number): object; begin(p: object): void; scanGroups(p: object, ms: number): boolean; finish(p: object): void };
+  const inner = sliced as unknown as Inner;
+  const pass = inner.newPass(now);
+  inner.begin(pass);
+  let slices = 1;
+  while (!inner.scanGroups(pass, 0)) slices++;
+  inner.finish(pass);
+  assert.ok(slices >= 10, `${slices} fatias`);
+  assert.ok(whole.list().length >= 400, `${whole.list().length} apostas`);
+  assert.deepEqual(sliced.list(), whole.list());
+
+  // A varredura direta cancela a que está em fatias (a lista não volta para a de antes).
+  let changed = 0;
+  sliced.on('changed', () => changed++);
+  sliced.start();
+  (sliced as unknown as { scanInSlices(now: number): void }).scanInSlices(now);
+  store.upsert({ ...store.get('duel:0')!, oddsA: 1.96 });
+  sliced.scan(now);
+  for (let k = 0; k < 20; k++) await new Promise((r) => setImmediate(r));
+  sliced.stop();
+  assert.equal(changed, 1, 'só a varredura direta emitiu');
+  const after = new ValueScanner(store, () => pairs, opts);
+  after.scan(now);
+  assert.ok(after.list().length < whole.list().length);
+  assert.deepEqual(sliced.list().map((b) => b.id), after.list().map((b) => b.id));
 });

@@ -2,6 +2,7 @@ import { bookName } from '../core/books.js';
 import { EventEmitter } from 'node:events';
 import { marketSig, type EventMarkets, type OddsStore } from '../core/OddsStore.js';
 import { createLogger } from '../core/logger.js';
+import { queueWork } from '../core/workQueue.js';
 import { isHandicapType, isOrderIndependent, isThreeWayType, marketLabel, sameMarket } from '../core/markets.js';
 import { matchQuotes, type MatchPair } from '../matching/matcher.js';
 import type { BookId, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
@@ -132,6 +133,10 @@ export class ArbitrageEngine extends EventEmitter {
   private readonly recentlyClosed = new Map<string, { firstSeen: number; profitPct: number; at: number }>();
   private evalScheduled = false;
   private rematchTimer?: NodeJS.Timeout;
+  /** Repareamento na fila de trabalho (o timer venceu e ele ainda não rodou) */
+  private rematchQueued = false;
+  private sweepQueued = false;
+  private stopped = false;
   private lastRematchAt = 0;
   /** Vencedores pareados no último repareamento (reaproveitados enquanto as âncoras não mudam) */
   private winners: MatchPair[] = [];
@@ -171,8 +176,17 @@ export class ArbitrageEngine extends EventEmitter {
   }
 
   start(): void {
+    this.stopped = false;
     // Varredura periódica: promove pending -> confirmed e expira odds stale mesmo sem novos ticks.
-    this.sweepTimer = setInterval(() => this.run(true), 1_000);
+    // Vai pela fila: os timers dos motores vencem juntos e, rodando direto, seguravam a rede.
+    this.sweepTimer = setInterval(() => {
+      if (this.sweepQueued) return;
+      this.sweepQueued = true;
+      queueWork(() => {
+        this.sweepQueued = false;
+        if (!this.stopped) this.run(true);
+      });
+    }, 1_000);
   }
 
   /**
@@ -187,6 +201,7 @@ export class ArbitrageEngine extends EventEmitter {
   }
 
   stop(): void {
+    this.stopped = true;
     clearInterval(this.sweepTimer);
     clearTimeout(this.rematchTimer);
     this.rematchTimer = undefined;
@@ -232,11 +247,17 @@ export class ArbitrageEngine extends EventEmitter {
    * `rematchGapMs`.
    */
   private scheduleRematch(): void {
-    if (this.rematchTimer) return;
+    // Já na fila: o repareamento lê as versões da loja quando roda, então cobre esta mudança.
+    if (this.rematchTimer || this.rematchQueued) return;
     const wait = Math.max(REMATCH_DEBOUNCE_MS, this.lastRematchAt + (this.opts.rematchGapMs ?? 0) - Date.now());
     this.rematchTimer = setTimeout(() => {
       this.rematchTimer = undefined;
-      this.rematch();
+      // Pela fila: uma dúzia de motores repareando no mesmo instante travava o event loop por ~0,5 s.
+      this.rematchQueued = true;
+      queueWork(() => {
+        this.rematchQueued = false;
+        if (!this.stopped) this.rematch();
+      });
     }, wait);
   }
 
@@ -289,7 +310,7 @@ export class ArbitrageEngine extends EventEmitter {
   private scheduleEvaluate(): void {
     if (this.evalScheduled) return;
     this.evalScheduled = true;
-    setImmediate(() => {
+    queueWork(() => {
       this.evalScheduled = false;
       this.run();
     });

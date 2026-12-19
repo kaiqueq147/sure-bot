@@ -1,6 +1,7 @@
 import { bookName } from '../core/books.js';
 import { EventEmitter } from 'node:events';
 import type { OddsStore } from '../core/OddsStore.js';
+import { queueWork, SLICE_MS } from '../core/workQueue.js';
 import { marketLabel } from '../core/markets.js';
 import type { MatchPair } from '../matching/matcher.js';
 import type { BookId, Quote, ValueBet, ValueBookOdds } from '../types.js';
@@ -130,6 +131,27 @@ function oriented(q: Quote, flip: boolean, outcome: Outcome): { odds: number; ma
 }
 const scratch = { odds: 0, margin: 0 };
 
+/** Mesmas apostas com as mesmas odds em cada casa: só aí a lista do painel muda. */
+function sameBets(a: ReadonlyMap<string, ValueBet>, b: ReadonlyMap<string, ValueBet>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, x] of b) {
+    const y = a.get(id);
+    if (!y || y.books.length !== x.books.length) return false;
+    for (let i = 0; i < x.books.length; i++) if (x.books[i].odds !== y.books[i].odds) return false;
+  }
+  return true;
+}
+
+/** Uma varredura: os grupos saem na primeira volta, as apostas vão para `next` grupo a grupo. */
+interface ScanPass {
+  now: number;
+  need: number;
+  next: Map<string, ValueBet>;
+  groups?: EventGroup[];
+  /** Próximo grupo a varrer */
+  i: number;
+}
+
 /**
  * Apostas de valor: para cada seleção, compara a melhor odd entre as casas com a probabilidade
  * justa (margem removida) que as outras casas atribuem a ela. Não exige arbitragem.
@@ -139,8 +161,9 @@ const scratch = { odds: 0, margin: 0 };
 export class ValueScanner extends EventEmitter {
   private bets = new Map<string, ValueBet>();
   private readonly opening = new Map<string, { a: number; b: number; d?: number }>();
-  private signature = '';
   private timer?: NodeJS.Timeout;
+  /** Varredura em fatias rodando (ver `scanInSlices`); `scan()` direta e `stop()` cancelam. */
+  private pass?: ScanPass;
   /** Grupos da última lista de pares: só mudam quando os motores repareiam. */
   private groupsFor?: { pairs: readonly MatchPair[]; groups: EventGroup[] };
 
@@ -154,11 +177,13 @@ export class ValueScanner extends EventEmitter {
 
   start(): void {
     this.timer = setInterval(() => {
+      // A anterior ainda está nas voltas da fila (loja enorme ou event loop cheio): espera ela.
+      if (this.pass) return;
       const now = Date.now();
       const every = this.opts.watched?.() === false ? (this.opts.idleScanMs ?? 1_000) : 1_000;
       // Folga de 100ms: o timer de 1s atrasa um pouco a cada volta.
       if (now - this.scannedAt < every - 100) return;
-      this.scan(now);
+      this.scanInSlices(now);
     }, 1_000);
   }
 
@@ -168,6 +193,7 @@ export class ValueScanner extends EventEmitter {
 
   stop(): void {
     clearInterval(this.timer);
+    this.pass = undefined;
   }
 
   list(): ValueBet[] {
@@ -201,52 +227,104 @@ export class ValueScanner extends EventEmitter {
   private readonly freshQ: Quote[] = [];
   private readonly freshFlip: boolean[] = [];
 
+  /** Varredura completa agora, de uma vez (testes, casa apagada); cancela a que estiver em fatias. */
   scan(now = Date.now()): void {
+    this.pass = undefined;
+    const pass = this.newPass(now);
+    this.begin(pass);
+    this.scanGroups(pass, Infinity);
+    this.finish(pass);
+  }
+
+  /**
+   * A mesma varredura em fatias de ~`SLICE_MS` pela fila de trabalho: os ~18 mil grupos de uma vez
+   * seguravam o event loop por 100–300 ms a cada segundo (requisições e WebSocket esperando). A
+   * lista nova só entra no fim (até lá vale a anterior); fatias diferentes podem ler a loja de
+   * instantes diferentes, como já acontecia entre uma varredura e a seguinte.
+   */
+  private scanInSlices(now: number): void {
+    const pass = this.newPass(now);
+    this.pass = pass;
+    const step = (): void => {
+      if (this.pass !== pass) return; // cancelada
+      try {
+        if (!pass.groups) {
+          // Primeira volta: grupos (refeitos quando os pares mudaram) e limpeza; varre na próxima.
+          this.begin(pass);
+          return void queueWork(step);
+        }
+        if (!this.scanGroups(pass, SLICE_MS)) return void queueWork(step);
+      } catch (err) {
+        this.pass = undefined;
+        throw err;
+      }
+      this.pass = undefined;
+      this.finish(pass);
+    };
+    queueWork(step);
+  }
+
+  private newPass(now: number): ScanPass {
     this.scannedAt = now;
+    // Melhor odd + pelo menos `minConsensusBooks` outras casas no consenso (e ao menos uma).
+    return { now, need: 1 + Math.max(1, this.opts.minConsensusBooks ?? 2), next: new Map(), i: 0 };
+  }
+
+  private begin(pass: ScanPass): void {
     // Odd de abertura de mercado que saiu da loja: limpa a cada 10s (eram ~50 mil consultas por
     // varredura, só para liberar memória).
-    if (now - this.openingCleanedAt >= 10_000) {
-      this.openingCleanedAt = now;
+    if (pass.now - this.openingCleanedAt >= 10_000) {
+      this.openingCleanedAt = pass.now;
       for (const key of this.opening.keys()) if (!this.store.get(key)) this.opening.delete(key);
     }
+    pass.groups = this.groups();
+  }
 
-    // Melhor odd + pelo menos `minConsensusBooks` outras casas no consenso (e ao menos uma).
-    const need = 1 + Math.max(1, this.opts.minConsensusBooks ?? 2);
+  /** Varre grupos a partir de `pass.i` por até `ms`; true quando acabou. */
+  private scanGroups(pass: ScanPass, ms: number): boolean {
+    const groups = pass.groups!;
+    const until = ms === Infinity ? Infinity : performance.now() + ms;
+    while (pass.i < groups.length) {
+      this.scanGroup(groups[pass.i++], pass);
+      // O relógio a cada 128 grupos (~0,5 ms de conta): olhar a cada grupo custaria mais que a conta.
+      if ((pass.i & 127) === 0 && performance.now() >= until) break;
+    }
+    return pass.i >= groups.length;
+  }
+
+  private scanGroup(g: EventGroup, pass: ScanPass): void {
+    const { now, need, next } = pass;
     const qs = this.freshQ;
     const flips = this.freshFlip;
-    const next = new Map<string, ValueBet>();
-    for (const g of this.groups()) {
-      qs.length = 0;
-      flips.length = 0;
-      let threeWay = 0;
-      for (const m of g.members) {
-        const q = this.store.get(m.key);
-        if (!q || !this.store.isFresh(q, now)) continue;
-        this.trackOpening(q);
-        qs.push(q);
-        flips.push(m.flip);
-        if (isThreeWay(q)) threeWay++;
-      }
-      // 1X2 (com empate) não se compara com um mercado de 2 vias: vai para a passada de 3 vias.
-      if (threeWay) {
-        if (threeWay >= need && this.mayHaveValue3(qs, flips)) {
-          const fresh = qs.flatMap((q, i) => (isThreeWay(q) ? [{ key: q.key, flip: flips[i], q }] : []));
-          this.scanThreeWay(g.id, fresh, now, next);
-        }
-        continue;
-      }
-      if (qs.length < need) continue;
-      for (const side of ['A', 'B'] as const) {
-        if (this.mayHaveValue2(qs, flips, side)) this.scanSide(g, qs.map((q, i) => ({ key: q.key, flip: flips[i], q })), side, now, next);
-      }
+    qs.length = 0;
+    flips.length = 0;
+    let threeWay = 0;
+    for (const m of g.members) {
+      const q = this.store.get(m.key);
+      if (!q || !this.store.isFresh(q, now)) continue;
+      this.trackOpening(q);
+      qs.push(q);
+      flips.push(m.flip);
+      if (isThreeWay(q)) threeWay++;
     }
+    // 1X2 (com empate) não se compara com um mercado de 2 vias: vai para a passada de 3 vias.
+    if (threeWay) {
+      if (threeWay >= need && this.mayHaveValue3(qs, flips)) {
+        const fresh = qs.flatMap((q, i) => (isThreeWay(q) ? [{ key: q.key, flip: flips[i], q }] : []));
+        this.scanThreeWay(g.id, fresh, now, next);
+      }
+      return;
+    }
+    if (qs.length < need) return;
+    for (const side of ['A', 'B'] as const) {
+      if (this.mayHaveValue2(qs, flips, side)) this.scanSide(g, qs.map((q, i) => ({ key: q.key, flip: flips[i], q })), side, now, next);
+    }
+  }
 
-    this.bets = next;
-    const sig = [...next.values()].map((b) => `${b.id}:${b.books.map((r) => r.odds).join(',')}`).sort().join(';');
-    if (sig !== this.signature) {
-      this.signature = sig;
-      this.emit('changed', this.list());
-    }
+  private finish(pass: ScanPass): void {
+    const prev = this.bets;
+    this.bets = pass.next;
+    if (!sameBets(prev, pass.next)) this.emit('changed', this.list());
   }
 
   /**

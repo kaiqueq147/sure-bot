@@ -1,9 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
+import { queueWork, SLICE_MS } from '../src/core/workQueue.js';
 import { ArbitrageEngine } from '../src/engine/ArbitrageEngine.js';
 import { acceptPct, applyCommission, arbMargin, episodeStart, polymarketTakerOdds, profitPct, splitStakes, stakeMoved } from '../src/engine/math.js';
 import type { Opportunity, Quote } from '../src/types.js';
+
+test('fila de trabalho: ordem de chegada, devolve a vez ao event loop e erro não trava', async () => {
+  await new Promise((r) => setTimeout(r, 20)); // sobra de outro teste na fila
+  const order: string[] = [];
+  const busy = (ms: number) => {
+    const t = performance.now();
+    while (performance.now() - t < ms);
+  };
+  queueWork(() => {
+    order.push('t1');
+    busy(SLICE_MS + 2);
+  });
+  queueWork(() => {
+    order.push('t2');
+    throw new Error('falha de teste (esperada)');
+  });
+  queueWork(() => order.push('t3'));
+  // Chegou "da rede" depois das três: roda assim que a primeira estoura a fatia.
+  setImmediate(() => order.push('rede'));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(order, ['t1', 'rede', 't2', 't3']);
+});
 
 test('margem e lucro seguem a fórmula 1/o1 + 1/o2', () => {
   const m = arbMargin(2.1, 2.05);
