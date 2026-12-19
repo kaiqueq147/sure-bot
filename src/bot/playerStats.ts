@@ -62,6 +62,16 @@ function overUnder(s: string): { over: boolean; line: number } | null {
 
 function basketStat(market: string): PlayerStat | null {
   const m = norm(market);
+  // Siglas da Altenar: "Reb.-Ast", "Pts.-Reb.-Ast", "Pts.+Reb.", "Pts.-Ast", "Reb.", "Ast.", "Pts."
+  const ab = m.replace(/\b(incluindo|incl|prorrogacao|do jogador|jogador)\b.*$/, '').trim();
+  if (/^(pts|pontos) (reb|rebotes) (ast|assist|assistencias)$/.test(ab)) return 'pra';
+  if (/^(pts|pontos) (reb|rebotes)$/.test(ab)) return 'pr';
+  if (/^(pts|pontos) (ast|assist|assistencias)$/.test(ab)) return 'pa';
+  if (/^(reb|rebotes) (ast|assist|assistencias)$/.test(ab)) return 'ra';
+  if (/^reb$/.test(ab)) return 'reb';
+  if (/^(ast|assist)$/.test(ab)) return 'ast';
+  if (/^pts$/.test(ab)) return 'pts';
+  if (/^(3pt|3pts|3 pt|3 pts|tri|triplos)$/.test(ab)) return '3pm';
   if (/^pontos rebotes (e )?assistencias/.test(m)) return 'pra';
   if (/^pontos (e )?rebotes/.test(m)) return 'pr';
   if (/^pontos (e )?assistencias/.test(m)) return 'pa';

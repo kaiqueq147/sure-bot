@@ -75,3 +75,13 @@ test('alerta do Discord mostra o jogo a jogo do jogador no lugar dos times', () 
   assert.match(pl.value, /✅ \*\*13\*\* vs SAC · 13\/12/);
   assert.ok(!f.some((x) => x.name.startsWith('Hawks')), 'sem os times quando é aposta de jogador');
 });
+
+test('siglas da Altenar no basquete: Reb.-Ast, Pts.-Reb.-Ast, Pts.+Reb., Reb.', () => {
+  const sel = 'AJ Dybantsa (WAS) mais 7,5';
+  assert.deepEqual(parsePlayerPick('Reb.-Ast', sel, 'Basquete'), { sport: 'basketball', player: 'AJ Dybantsa', team: 'WAS', stat: 'ra', over: true, line: 7.5 });
+  assert.equal(parsePlayerPick('Reb.-Ast · Odds Turbinadas', sel, 'Basquete')?.stat, 'ra');
+  assert.equal(parsePlayerPick('Pts.-Reb.-Ast', sel, 'Basquete')?.stat, 'pra');
+  assert.equal(parsePlayerPick('Pts.+Reb.', sel, 'Basquete')?.stat, 'pr');
+  assert.equal(parsePlayerPick('Pts.-Ast', sel, 'Basquete')?.stat, 'pa');
+  assert.equal(parsePlayerPick('Reb.', sel, 'Basquete')?.stat, 'reb');
+});
