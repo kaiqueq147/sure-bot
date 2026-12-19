@@ -1,6 +1,6 @@
 import { isSport } from '../core/sports.js';
-import type { Quote } from '../types.js';
-import { gamesCompatible, sportKeys, teamSimilarity } from './normalize.js';
+import type { Game, Quote } from '../types.js';
+import { gamesCompatible, modeOf, prepareName, preparedSimilarity, sportKeys, type Mode, type PreparedTeam } from './normalize.js';
 
 export interface MatchPair {
   id: string;
@@ -29,155 +29,251 @@ export function setPairBlocklist(fn?: (a: string, b: string) => boolean): void {
 /** Chave canônica de um par de eventos, independente da ordem. */
 export const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-interface Bucket {
-  /** Ordenados por `startTime` */
-  timed: Quote[];
-  untimed: Quote[];
-  /** Esportes tradicionais: prefixo de palavra dos times -> eventos (ver `sportKeys`) */
-  byKey?: Map<string, Quote[]>;
-  /** Chaves presentes em muitos jogos ("unit", "city", "real"): só usadas se não houver outra */
-  common?: Set<string>;
-}
-
-/** Chaves de nome por evento: os mesmos nomes voltam a cada repareamento, normaliza uma vez só. */
-const keysCache = new Map<string, string[]>();
-const keysOf = (q: Quote): string[] => {
-  const id = `${q.game}\u0000${q.teamA}\u0000${q.teamB}`;
-  let keys = keysCache.get(id);
-  if (!keys) {
-    if (keysCache.size > 100_000) keysCache.clear();
-    keysCache.set(id, (keys = sportKeys([q.teamA, q.teamB], q.game)));
-  }
-  return keys;
-};
-
-/**
- * Candidatos de esporte tradicional: só eventos que compartilham uma chave de nome e estão na
- * janela de horário. Com milhares de jogos de futebol por dia, a janela sozinha ainda deixa
- * centenas de candidatos por jogo.
- */
-function nearByKey(b: Bucket | undefined, l: Quote, maxDiff: number): Quote[] {
-  if (!b) return [];
-  if (!b.byKey) {
-    b.byKey = new Map();
-    for (const r of [...b.timed, ...b.untimed]) {
-      for (const k of keysOf(r)) {
-        let list = b.byKey.get(k);
-        if (!list) b.byKey.set(k, (list = []));
-        list.push(r);
-      }
-    }
-    const limit = Math.max(50, (b.timed.length + b.untimed.length) * 0.02);
-    b.common = new Set([...b.byKey].filter(([, list]) => list.length > limit).map(([k]) => k));
-  }
-  const keys = keysOf(l);
-  const rare = keys.filter((k) => !b.common!.has(k));
-  const out = new Set<Quote>();
-  for (const k of rare.length ? rare : keys) {
-    for (const r of b.byKey.get(k) ?? []) {
-      if (l.startTime && r.startTime && Math.abs(l.startTime - r.startTime) > maxDiff) continue;
-      out.add(r);
-    }
-  }
-  return [...out];
-}
-
-/** Primeiro índice com startTime >= t (busca binária). */
-function lowerBound(qs: Quote[], t: number): number {
-  let lo = 0;
-  let hi = qs.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (qs[mid].startTime! < t) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** Eventos do balde que podem ser o mesmo jogo: horário na janela ±maxDiff, ou sem horário. */
-function near(b: Bucket | undefined, startTime: number | undefined, maxDiff: number): Quote[] {
-  if (!b) return [];
-  if (!startTime) return [...b.timed, ...b.untimed];
-  const from = lowerBound(b.timed, startTime - maxDiff);
-  const to = lowerBound(b.timed, startTime + maxDiff + 1);
-  return [...b.timed.slice(from, to), ...b.untimed];
-}
-
 /** Jogo simulado por computador (Simulated Reality League, virtuais): não é a partida real de mesmo nome. */
 const SIMULATED = /simulated reality|\bsrl\b|\bvirtual\b|\(sim\)/i;
 /** Categoria de base (sub-17 a sub-23, Youth League): não é o time profissional de mesmo nome. */
 const YOUTH = /\bu-?(1[5-9]|2[0-3])\b|\bsub-?(1[5-9]|2[0-3])\b|youth league|\bprimavera\b/i;
-const tagText = (q: Quote) => `${q.eventName} ${q.league ?? ''} ${q.teamA} ${q.teamB}`;
+
+/**
+ * O que o pareamento usa de um evento, guardado entre repareamentos pela chave do quote (vale
+ * enquanto os campos forem os mesmos). Cada evento é comparado com dezenas de candidatos em cada
+ * par de casas: normalizar nomes e testar as regex uma vez só tira quase toda a alocação.
+ */
+interface Meta {
+  readonly game: Game;
+  readonly teamA: string;
+  readonly teamB: string;
+  readonly eventName: string;
+  readonly league?: string;
+  /** 1 = simulado, 2 = categoria de base (ver `categoryMismatch`) */
+  readonly cat: number;
+  /** Chaves de nome (esportes tradicionais, ver `sportKeys`) */
+  keys?: string[];
+  /** Times preparados no modo da última comparação */
+  mode?: Mode;
+  a?: PreparedTeam;
+  b?: PreparedTeam;
+}
+
+const metas = new Map<string, Meta>();
+
+function metaOf(q: Quote): Meta {
+  const m = metas.get(q.key);
+  if (m && m.teamA === q.teamA && m.teamB === q.teamB && m.game === q.game && m.eventName === q.eventName && m.league === q.league) return m;
+  const text = `${q.eventName} ${q.league ?? ''} ${q.teamA} ${q.teamB}`;
+  const next: Meta = {
+    game: q.game,
+    teamA: q.teamA,
+    teamB: q.teamB,
+    eventName: q.eventName,
+    league: q.league,
+    cat: (SIMULATED.test(text) ? 1 : 0) | (YOUTH.test(text) ? 2 : 0),
+  };
+  if (metas.size > 200_000) metas.clear();
+  metas.set(q.key, next);
+  return next;
+}
+
+const keysOf = (m: Meta): string[] => (m.keys ??= sportKeys([m.teamA, m.teamB], m.game));
+
+/** Times do evento preparados no modo pedido (o mesmo quase sempre: o do próprio jogo). */
+function teams(m: Meta, mode: Mode): Meta & { a: PreparedTeam; b: PreparedTeam } {
+  if (m.mode !== mode || !m.a || !m.b) {
+    m.mode = mode;
+    m.a = prepareName(m.teamA, mode);
+    m.b = prepareName(m.teamB, mode);
+  }
+  return m as Meta & { a: PreparedTeam; b: PreparedTeam };
+}
+
 /** Um lado é simulado ou de base e o outro não: mesmos nomes, jogos diferentes. */
 export function categoryMismatch(l: Quote, r: Quote): boolean {
-  const a = tagText(l);
-  const b = tagText(r);
-  return SIMULATED.test(a) !== SIMULATED.test(b) || YOUTH.test(a) !== YOUTH.test(b);
+  return metaOf(l).cat !== metaOf(r).cat;
+}
+
+/**
+ * Score de dois times contra dois, nas duas orientações. Uma orientação só conta se os dois times
+ * passarem de `minTeam`: com o primeiro abaixo, o segundo nem é calculado.
+ */
+function scoreTeams(la: PreparedTeam, lb: PreparedTeam, ra: PreparedTeam, rb: PreparedTeam, minTeam: number): number {
+  let straight = 0;
+  const sA = preparedSimilarity(la, ra);
+  if (sA >= minTeam) {
+    const sB = preparedSimilarity(lb, rb);
+    if (sB >= minTeam) straight = (sA + sB) / 2;
+  }
+  let crossed = 0;
+  const xA = preparedSimilarity(la, rb);
+  if (xA >= minTeam) {
+    const xB = preparedSimilarity(lb, ra);
+    if (xB >= minTeam) crossed = (xA + xB) / 2;
+  }
+  if (!straight && !crossed) return 0;
+  // Negativo = cruzado (teamA de um lado é o teamB do outro).
+  return crossed > straight ? -crossed : straight;
 }
 
 /** Score de correspondência entre dois eventos, considerando as duas orientações possíveis. */
 export function scoreEvents(l: Quote, r: Quote, minTeam = 0.7): { score: number; swapped: boolean } | null {
   // O jogo liga as regras de nome de esportes tradicionais ('other' de uma casa herda o da outra).
-  const game = l.game === 'other' ? r.game : l.game;
-  const sA = teamSimilarity(l.teamA, r.teamA, game);
-  const sB = teamSimilarity(l.teamB, r.teamB, game);
-  const xA = teamSimilarity(l.teamA, r.teamB, game);
-  const xB = teamSimilarity(l.teamB, r.teamA, game);
+  const mode = modeOf(l.game === 'other' ? r.game : l.game);
+  const lm = teams(metaOf(l), mode);
+  const la = lm.a;
+  const lb = lm.b;
+  const rm = teams(metaOf(r), mode);
+  const s = scoreTeams(la, lb, rm.a, rm.b, minTeam);
+  if (!s) return null;
+  return s < 0 ? { score: -s, swapped: true } : { score: s, swapped: false };
+}
 
-  const straight = Math.min(sA, sB) >= minTeam ? (sA + sB) / 2 : 0;
-  const crossed = Math.min(xA, xB) >= minTeam ? (xA + xB) / 2 : 0;
-  if (!straight && !crossed) return null;
-  return crossed > straight ? { score: crossed, swapped: true } : { score: straight, swapped: false };
+/** Eventos da direita de um jogo, por índice no array da direita. */
+interface Bucket {
+  /** Ordenados por `startTime` */
+  timed: number[];
+  untimed: number[];
+  /** Esportes tradicionais: prefixo de palavra dos times -> eventos (ver `sportKeys`) */
+  byKey?: Map<string, number[]>;
+  /** Chaves presentes em muitos jogos ("unit", "city", "real"): só usadas se não houver outra */
+  common?: Set<string>;
+}
+
+/** Primeiro índice com startTime >= t (busca binária). */
+function lowerBound(idx: number[], right: readonly Quote[], t: number): number {
+  let lo = 0;
+  let hi = idx.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (right[idx[mid]].startTime! < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Eventos de uma casa prontos para parear: por jogo e, dentro do jogo, por horário (e por chave de
+ * nome nos esportes tradicionais, montado na primeira consulta). Quem pareia vários eventos soltos
+ * contra a mesma casa (aumentadas) monta isto uma vez e reaproveita.
+ */
+export interface RightIndex {
+  readonly right: readonly Quote[];
+  readonly meta: readonly Meta[];
+  readonly byGame: Map<Game, Bucket>;
+  readonly others?: Bucket;
+  /** Candidato já visto para o evento atual da esquerda (o mesmo evento pode vir por várias chaves) */
+  readonly seen: Int32Array;
+  stamp: number;
+}
+
+export function indexRight(right: readonly Quote[]): RightIndex {
+  // Separa a direita por jogo (cada evento só é comparado com o mesmo jogo ou com 'other') e,
+  // dentro do jogo, por horário: com milhares de jogos de futebol, só a janela ±maxStartDiff conta.
+  const byGame = new Map<Game, Bucket>();
+  for (let i = 0; i < right.length; i++) {
+    const r = right[i];
+    let b = byGame.get(r.game);
+    if (!b) byGame.set(r.game, (b = { timed: [], untimed: [] }));
+    (r.startTime ? b.timed : b.untimed).push(i);
+  }
+  for (const b of byGame.values()) b.timed.sort((x, y) => right[x].startTime! - right[y].startTime!);
+  return { right, meta: right.map(metaOf), byGame, others: byGame.get('other'), seen: new Int32Array(right.length), stamp: 0 };
 }
 
 /**
  * Cruza os eventos de duas casas. Atribuição gulosa pelo maior score, garantindo que
  * cada evento participe de no máximo um par (evita parear a mesma série com dois jogos diferentes).
  */
-export function matchQuotes(left: Quote[], right: Quote[], opts: MatchOptions): MatchPair[] {
+export function matchQuotes(left: readonly Quote[], right: readonly Quote[], opts: MatchOptions): MatchPair[] {
+  return matchIndexed(left, indexRight(right), opts);
+}
+
+/** `matchQuotes` contra uma casa já indexada (`indexRight`). */
+export function matchIndexed(left: readonly Quote[], index: RightIndex, opts: MatchOptions): MatchPair[] {
   const candidates: Array<MatchPair & { rank: number }> = [];
+  const maxDiff = opts.maxStartDiffMs;
+  const minTeam = opts.minTeamScore ?? 0.7;
+  const { right, meta: rightMeta, byGame, others, seen } = index;
+  let l: Quote;
+  let lMeta: Meta;
 
-  // Separa a direita por jogo (cada evento só é comparado com o mesmo jogo ou com 'other') e,
-  // dentro do jogo, por horário: com milhares de jogos de futebol, só a janela ±maxStartDiff conta.
-  const byGame = new Map<string, Bucket>();
-  for (const r of right) {
-    let b = byGame.get(r.game);
-    if (!b) byGame.set(r.game, (b = { timed: [], untimed: [] }));
-    (r.startTime ? b.timed : b.untimed).push(r);
-  }
-  for (const b of byGame.values()) b.timed.sort((x, y) => x.startTime! - y.startTime!);
-  const others = byGame.get('other');
+  const consider = (ri: number): void => {
+    const r = right[ri];
+    if (!gamesCompatible(l.game, r.game)) return;
+    if (isBlocked(l.eventKey, r.eventKey)) return;
+    const rMeta = rightMeta[ri];
+    if (lMeta.cat !== rMeta.cat) return;
+    let startPenalty = 0;
+    if (l.startTime && r.startTime) {
+      const diff = Math.abs(l.startTime - r.startTime);
+      if (diff > maxDiff) return;
+      startPenalty = (diff / maxDiff) * 0.05;
+    }
+    const mode = modeOf(l.game === 'other' ? r.game : l.game);
+    const lt = teams(lMeta, mode);
+    const rt = teams(rMeta, mode);
+    const s = scoreTeams(lt.a, lt.b, rt.a, rt.b, minTeam);
+    const score = s < 0 ? -s : s;
+    if (!s || score < opts.threshold) return;
+    candidates.push({ id: `${l.key}|${r.key}`, leftKey: l.key, rightKey: r.key, swapped: s < 0, score, rank: score - startPenalty });
+  };
 
-  for (const l of left) {
-    const pool =
-      l.game === 'other'
-        ? [...byGame.values()].flatMap((b) => near(b, l.startTime, opts.maxStartDiffMs))
-        : [
-            ...(isSport(l.game)
-              ? nearByKey(byGame.get(l.game), l, opts.maxStartDiffMs)
-              : near(byGame.get(l.game), l.startTime, opts.maxStartDiffMs)),
-            ...near(others, l.startTime, opts.maxStartDiffMs),
-          ];
-    for (const r of pool) {
-      if (!gamesCompatible(l.game, r.game)) continue;
-      if (isBlocked(l.eventKey, r.eventKey)) continue;
-      if (categoryMismatch(l, r)) continue;
-      let startPenalty = 0;
-      if (l.startTime && r.startTime) {
-        const diff = Math.abs(l.startTime - r.startTime);
-        if (diff > opts.maxStartDiffMs) continue;
-        startPenalty = (diff / opts.maxStartDiffMs) * 0.05;
+  /** Eventos do balde que podem ser o mesmo jogo: horário na janela ±maxDiff, ou sem horário. */
+  const near = (b: Bucket | undefined): void => {
+    if (!b) return;
+    if (!l.startTime) {
+      for (const ri of b.timed) consider(ri);
+    } else {
+      const to = lowerBound(b.timed, right, l.startTime + maxDiff + 1);
+      for (let k = lowerBound(b.timed, right, l.startTime - maxDiff); k < to; k++) consider(b.timed[k]);
+    }
+    for (const ri of b.untimed) consider(ri);
+  };
+
+  /**
+   * Candidatos de esporte tradicional: só eventos que compartilham uma chave de nome e estão na
+   * janela de horário. Com milhares de jogos de futebol por dia, a janela sozinha ainda deixa
+   * centenas de candidatos por jogo.
+   */
+  const nearByKey = (b: Bucket | undefined): void => {
+    if (!b) return;
+    if (!b.byKey) {
+      const byKey = new Map<string, number[]>();
+      for (const ri of [...b.timed, ...b.untimed]) {
+        for (const k of keysOf(rightMeta[ri])) {
+          const list = byKey.get(k);
+          if (list) list.push(ri);
+          else byKey.set(k, [ri]);
+        }
       }
-      const res = scoreEvents(l, r, opts.minTeamScore);
-      if (!res || res.score < opts.threshold) continue;
-      candidates.push({
-        id: `${l.key}|${r.key}`,
-        leftKey: l.key,
-        rightKey: r.key,
-        swapped: res.swapped,
-        score: res.score,
-        rank: res.score - startPenalty,
-      });
+      const limit = Math.max(50, (b.timed.length + b.untimed.length) * 0.02);
+      b.byKey = byKey;
+      b.common = new Set([...byKey].filter(([, list]) => list.length > limit).map(([k]) => k));
+    }
+    const keys = keysOf(lMeta);
+    const common = b.common!;
+    const rare = keys.some((k) => !common.has(k));
+    const stamp = index.stamp;
+    for (const k of keys) {
+      if (rare && common.has(k)) continue;
+      for (const ri of b.byKey.get(k) ?? []) {
+        if (seen[ri] === stamp) continue;
+        const r = right[ri];
+        if (l.startTime && r.startTime && Math.abs(l.startTime - r.startTime) > maxDiff) continue;
+        seen[ri] = stamp;
+        consider(ri);
+      }
+    }
+  };
+
+  for (const q of left) {
+    l = q;
+    lMeta = metaOf(q);
+    index.stamp++;
+    if (q.game === 'other') {
+      for (const b of byGame.values()) near(b);
+    } else {
+      if (isSport(q.game)) nearByKey(byGame.get(q.game));
+      else near(byGame.get(q.game));
+      near(others);
     }
   }
 

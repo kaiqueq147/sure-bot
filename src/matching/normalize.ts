@@ -109,21 +109,36 @@ export function canonicalTeam(name: string): string {
   return ALIASES[n] ?? ALIASES[compact] ?? compact;
 }
 
+/** Linhas da tabela do Levenshtein, reaproveitadas: a conta roda milhões de vezes e não aloca nada. */
+let rowPrev = new Int32Array(64);
+let rowCurr = new Int32Array(64);
+
 export function levenshtein(a: string, b: string): number {
   if (a === b) return 0;
   if (!a.length) return b.length;
   if (!b.length) return a.length;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  let curr = new Array<number>(b.length + 1);
+  const m = b.length;
+  if (rowPrev.length <= m) {
+    rowPrev = new Int32Array(m + 33);
+    rowCurr = new Int32Array(m + 33);
+  }
+  let prev = rowPrev;
+  let curr = rowCurr;
+  for (let j = 0; j <= m; j++) prev[j] = j;
   for (let i = 1; i <= a.length; i++) {
     curr[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= m; j++) {
+      const del = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + (ca === b.charCodeAt(j - 1) ? 0 : 1);
+      curr[j] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
     }
-    [prev, curr] = [curr, prev];
+    const t = prev;
+    prev = curr;
+    curr = t;
   }
-  return prev[b.length];
+  return prev[m];
 }
 
 export function levenshteinRatio(a: string, b: string): number {
@@ -131,21 +146,118 @@ export function levenshteinRatio(a: string, b: string): number {
   return max === 0 ? 1 : 1 - levenshtein(a, b) / max;
 }
 
-const initials = (normalized: string) =>
-  normalized
-    .split(' ')
-    .filter(Boolean)
-    .map((t) => t[0])
-    .join('');
-
-const simCache = new Map<string, number>();
-
-type Mode = 'esports' | 'sport' | 'tennis';
+export type Mode = 'esports' | 'sport' | 'tennis';
 
 /** Esportes individuais: nomes de pessoas ("Fury, Tyson" = "Tyson Fury"), comparados como no tênis. */
 const isPlayerGame = (game?: Game): boolean => game === 'tennis' || game === 'boxing' || game === 'mma';
 
-const modeOf = (game?: Game): Mode => (isPlayerGame(game) ? 'tennis' : game && isSport(game) ? 'sport' : 'esports');
+export const modeOf = (game?: Game): Mode => (isPlayerGame(game) ? 'tennis' : game && isSport(game) ? 'sport' : 'esports');
+
+/**
+ * Nome de time pronto para comparar. Nomes que normalizam igual ("FC Barcelona", "Barcelona")
+ * dividem o mesmo `id`, e a similaridade é guardada por par de `id`: o mesmo par de times aparece
+ * em dezenas de pares de casas e a cada repareamento.
+ */
+export interface PreparedTeam {
+  readonly id: number;
+  readonly mode: Mode;
+  /** Nome original (tênis compara sobrenome e inicial do nome como veio). */
+  readonly raw: string;
+  readonly n: string;
+  readonly c: string;
+  /** Palavras do nome normalizado, sem repetição */
+  readonly tokens: readonly string[];
+  readonly set: ReadonlySet<string>;
+  /** Palavras que separam equipes da mesma organização (academy, u21, women...) */
+  readonly dist: readonly string[];
+  readonly initials: string;
+}
+
+/** Nome cru -> preparado, por modo. Os ids nunca se repetem, então limpar estes mapas nunca troca um resultado. */
+const preparedCache: Record<Mode, Map<string, PreparedTeam>> = { esports: new Map(), sport: new Map(), tennis: new Map() };
+const internIds = new Map<string, number>();
+let nextId = 1;
+
+export function prepareName(name: string, mode: Mode): PreparedTeam {
+  const cache = preparedCache[mode];
+  let p = cache.get(name);
+  if (p) return p;
+  let n: string;
+  let c: string;
+  let distinguishing: ReadonlySet<string>;
+  if (mode === 'esports') {
+    n = normalizeTeam(name);
+    const compact = n.replace(/ /g, '');
+    c = ALIASES[n] ?? ALIASES[compact] ?? compact;
+    distinguishing = DISTINGUISHING;
+  } else {
+    n = mode === 'sport' ? normalizeSportTeam(name) : name;
+    c = n.replace(/ /g, '');
+    distinguishing = SPORT_DISTINGUISHING;
+  }
+  // Tênis compara o nome como veio (playerSimilarity); os outros, só o normalizado.
+  const internKey = `${mode}\u0000${mode === 'tennis' ? name : n}`;
+  let id = internIds.get(internKey);
+  if (id === undefined) {
+    if (internIds.size > 500_000) internIds.clear();
+    internIds.set(internKey, (id = nextId++));
+  }
+  const set = new Set(n.split(' '));
+  const tokens = [...set];
+  p = {
+    id,
+    mode,
+    raw: name,
+    n,
+    c,
+    tokens,
+    set,
+    dist: tokens.filter((t) => distinguishing.has(t)),
+    initials: n
+      .split(' ')
+      .filter(Boolean)
+      .map((t) => t[0])
+      .join(''),
+  };
+  if (cache.size > 100_000) cache.clear();
+  cache.set(name, p);
+  return p;
+}
+
+/** Nome preparado para o jogo (`game` escolhe as regras: eSports, esporte tradicional ou tênis). */
+export const prepareTeam = (name: string, game?: Game): PreparedTeam => prepareName(name, modeOf(game));
+
+/**
+ * Similaridade por par de ids (o menor primeiro: a conta é simétrica), em duas gerações: quando a
+ * nova enche, a velha sai e os pares ainda em uso voltam para a nova. Limpar tudo de uma vez, com
+ * milhões de pares entre dezenas de casas, fazia o cache esvaziar a cada repareamento.
+ */
+const SIM_GENERATION = 400_000;
+let simNew = new Map<number, Map<number, number>>();
+let simOld = new Map<number, Map<number, number>>();
+let simCount = 0;
+
+/** Similaridade 0..1 entre dois nomes já preparados no mesmo modo. */
+export function preparedSimilarity(a: PreparedTeam, b: PreparedTeam): number {
+  if (a.id === b.id && a.mode !== 'tennis') return 1;
+  const lo = a.id < b.id ? a : b;
+  const hi = lo === a ? b : a;
+  let row = simNew.get(lo.id);
+  const hit = row?.get(hi.id);
+  if (hit !== undefined) return hit;
+  const old = simOld.get(lo.id)?.get(hi.id);
+  const value = old ?? (lo.mode === 'tennis' ? playerSimilarity(lo.raw, hi.raw) : computeSimilarity(lo, hi));
+  if (simCount >= SIM_GENERATION) {
+    simOld = simNew;
+    simNew = new Map();
+    simCount = 0;
+    row = undefined;
+  }
+  if (!row) simNew.set(lo.id, (row = new Map()));
+  row.set(hi.id, value);
+  simCount++;
+  return value;
+}
 
 /**
  * Similaridade 0..1 entre dois nomes de time. `game` liga as regras de esportes tradicionais
@@ -153,80 +265,53 @@ const modeOf = (game?: Game): Mode => (isPlayerGame(game) ? 'tennis' : game && i
  */
 export function teamSimilarity(a: string, b: string, game?: Game): number {
   const mode = modeOf(game);
-  const cacheKey = `${mode}\u0000${a}\u0000${b}`;
-  const cached = simCache.get(cacheKey);
-  if (cached !== undefined) return cached;
-
-  const result = mode === 'tennis' ? playerSimilarity(a, b) : computeSimilarity(a, b, mode);
-  // Esportes tradicionais têm milhares de nomes: cache maior para não recalcular a cada rematch.
-  if (simCache.size > 200_000) simCache.clear();
-  simCache.set(cacheKey, result);
-  return result;
+  return preparedSimilarity(prepareName(a, mode), prepareName(b, mode));
 }
 
-interface Prepared {
-  n: string;
-  c: string;
-  tokens: Set<string>;
-  distinguishing: Set<string>;
-}
+function computeSimilarity(a: PreparedTeam, b: PreparedTeam): number {
+  for (const t of a.dist) if (!b.set.has(t)) return 0.4;
+  for (const t of b.dist) if (!a.set.has(t)) return 0.4;
 
-/** Cada nome aparece em centenas de comparações: normaliza uma vez só. */
-const preparedCache = new Map<string, Prepared>();
-
-function prepare(name: string, mode: Mode = 'esports'): Prepared {
-  const cacheKey = `${mode}\u0000${name}`;
-  let p = preparedCache.get(cacheKey);
-  if (!p) {
-    if (mode === 'esports') {
-      const n = normalizeTeam(name);
-      p = { n, c: canonicalTeam(name), tokens: new Set(n.split(' ')), distinguishing: DISTINGUISHING };
-    } else {
-      const n = normalizeSportTeam(name);
-      p = { n, c: n.replace(/ /g, ''), tokens: new Set(n.split(' ')), distinguishing: SPORT_DISTINGUISHING };
-    }
-    if (preparedCache.size > 20_000) preparedCache.clear();
-    preparedCache.set(cacheKey, p);
-  }
-  return p;
-}
-
-function computeSimilarity(a: string, b: string, mode: Mode = 'esports'): number {
-  const { n: na, c: ca, tokens: ta, distinguishing } = prepare(a, mode);
-  const { n: nb, c: cb, tokens: tb } = prepare(b, mode);
-  const distinct = [...ta].some((t) => distinguishing.has(t) && !tb.has(t)) ||
-    [...tb].some((t) => distinguishing.has(t) && !ta.has(t));
-  if (distinct) return 0.4;
-
+  const ca = a.c;
+  const cb = b.c;
   if (ca === cb) return 1;
 
   let score = levenshteinRatio(ca, cb);
 
-  const [short, long] = ca.length <= cb.length ? [ca, cb] : [cb, ca];
+  const short = ca.length <= cb.length ? ca : cb;
+  const long = short === ca ? cb : ca;
   if (short.length >= 3 && long.includes(short)) score = Math.max(score, 0.88);
 
-  const inter = [...ta].filter((t) => tb.has(t)).length;
-  const union = new Set([...ta, ...tb]).size;
+  let inter = 0;
+  for (const t of a.tokens) if (b.set.has(t)) inter++;
+  const union = a.tokens.length + b.tokens.length - inter;
   if (union) score = Math.max(score, inter / union);
 
-  const ia = initials(na);
-  const ib = initials(nb);
-  if ((ia.length >= 2 && ia === cb) || (ib.length >= 2 && ib === ca)) return Math.max(score, 0.9);
+  if ((a.initials.length >= 2 && a.initials === cb) || (b.initials.length >= 2 && b.initials === ca)) return Math.max(score, 0.9);
 
   // Clubes da mesma cidade/organização (Manchester United x City, Real Madrid x Sociedad): cada
   // lado tem uma palavra própria que não é só outra grafia da do outro lado.
-  if (mode === 'sport' && differentClubs(ta, tb)) return Math.min(score, 0.6);
+  if (a.mode === 'sport' && hasUnmatched(a, b) && hasUnmatched(b, a)) return Math.min(score, 0.6);
   return score;
 }
 
-/** Palavras exclusivas dos dois lados, sem par de grafia parecida (Olympiakos ~ Olympiacos). */
-function differentClubs(ta: Set<string>, tb: Set<string>): boolean {
-  const onlyA = [...ta].filter((t) => !tb.has(t));
-  const onlyB = [...tb].filter((t) => !ta.has(t));
-  if (!onlyA.length || !onlyB.length) return false;
-  const unmatchedA = onlyA.filter((x) => !onlyB.some((y) => levenshteinRatio(x, y) >= 0.75));
-  const unmatchedB = onlyB.filter((y) => !onlyA.some((x) => levenshteinRatio(x, y) >= 0.75));
-  return unmatchedA.length > 0 && unmatchedB.length > 0;
+/** `a` tem palavra que `b` não tem e que não é só outra grafia (Olympiakos ~ Olympiacos) de uma palavra só de `b`. */
+function hasUnmatched(a: PreparedTeam, b: PreparedTeam): boolean {
+  outer: for (const x of a.tokens) {
+    if (b.set.has(x)) continue;
+    for (const y of b.tokens) {
+      if (!a.set.has(y) && similarWord(x, y)) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Grafias da mesma palavra (Levenshtein >= 0.75). A distância nunca é menor que a diferença de tamanho. */
+function similarWord(x: string, y: string): boolean {
+  const max = Math.max(x.length, y.length);
+  if (Math.abs(x.length - y.length) > max * 0.25) return false;
+  return levenshteinRatio(x, y) >= 0.75;
 }
 
 /**

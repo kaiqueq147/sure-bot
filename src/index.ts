@@ -425,9 +425,19 @@ const db = config.db.enabled ? await Persistence.open(config.db) : null;
  * Sem banco, a lista vale só até reiniciar.
  */
 const blocked = new Map<string, BlockedPair>((db?.blockedPairs() ?? []).map((p) => [pairKey(p.a, p.b), p]));
-setPairBlocklist((a, b) => blocked.has(pairKey(a, b)));
+/**
+ * Eventos que estão em algum par bloqueado: o matcher consulta a lista para cada candidato (centenas
+ * de milhares por rodada), e sem os dois eventos aqui nem monta a chave do par.
+ */
+let blockedEvents = new Set<string>();
+const syncBlockedEvents = () => (blockedEvents = new Set([...blocked.values()].flatMap((p) => [p.a, p.b])));
+syncBlockedEvents();
+setPairBlocklist((a, b) => blockedEvents.has(a) && blockedEvents.has(b) && blocked.has(pairKey(a, b)));
 /** Os motores só repareiam quando o conjunto de mercados muda: força um rematch. */
-const rematchAll = () => store.emit('keys');
+const rematchAll = () => {
+  syncBlockedEvents();
+  store.emit('keys');
+};
 
 /** `eventKey` de uma chave de quote (vencedor = o próprio evento; demais = `<evento>:<mercado>`). */
 const eventKeyOf = (key: string) => store.get(key)?.eventKey ?? key.split(':').slice(0, 2).join(':');
@@ -578,7 +588,7 @@ const systemInfo = () => {
     uptimeS: Math.round((Date.now() - startedAt) / 1000),
     memoryMb: { rss: Math.round(mem.rss / 1048576), heap: Math.round(mem.heapUsed / 1048576) },
     clients: server.clientCount(),
-    quotes: store.all().length,
+    quotes: store.size,
     opportunities: arbSources.reduce((n, e) => n + e.list().length, 0),
     ev: valueScanner.list().length,
     promos: promos().length,

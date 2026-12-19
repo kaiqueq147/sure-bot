@@ -1,6 +1,6 @@
 import { bookName } from '../core/books.js';
 import { EventEmitter } from 'node:events';
-import type { OddsStore } from '../core/OddsStore.js';
+import { marketSig, type EventMarkets, type OddsStore } from '../core/OddsStore.js';
 import { createLogger } from '../core/logger.js';
 import { isHandicapType, isOrderIndependent, isThreeWayType, marketLabel, sameMarket } from '../core/markets.js';
 import { matchQuotes, type MatchPair } from '../matching/matcher.js';
@@ -51,32 +51,57 @@ export const isAnchor = (q: Quote): boolean => q.key === q.eventKey;
  */
 export const isThreeWay = (q: Quote): boolean => q.oddsDraw != null || isThreeWayType(q.market.type);
 
+/** Mercados derivados (não âncora) por evento: o índice da loja ou um montado na hora. */
+type DerivedIndex = Map<string, EventMarkets>;
+
+function indexOf(qs: readonly Quote[] | DerivedIndex): DerivedIndex {
+  if (qs instanceof Map) return qs;
+  const m: DerivedIndex = new Map();
+  for (const q of qs) {
+    if (isAnchor(q)) continue;
+    const e = m.get(q.eventKey);
+    if (e) e.list.push(q);
+    else m.set(q.eventKey, { list: [q] });
+  }
+  return m;
+}
+
+/** Primeiro quote de cada mercado do evento (o `find` de antes, por mapa). */
+function bySig(e: EventMarkets): Map<string, Quote> {
+  if (!e.bySig) {
+    const m = new Map<string, Quote>();
+    for (const q of e.list) {
+      const k = marketSig(q.market.type, q.market.line, q.market.map, q.market.period);
+      if (!m.has(k)) m.set(k, q);
+    }
+    e.bySig = m;
+  }
+  return e.bySig;
+}
+
 /**
  * Pareia handicaps e totais a partir dos jogos já pareados pelo vencedor: mesmo tipo e mesma
- * linha. Com os times invertidos entre as casas, a linha do teamA da direita é −linha.
+ * linha. Com os times invertidos entre as casas, a linha do teamA da direita é −linha. Aceita os
+ * quotes das casas ou o índice por evento da loja (`OddsStore.derivedIndex`), que os motores dividem.
  */
-export function derivedPairs(winners: readonly MatchPair[], left: Quote[], right: Quote[]): MatchPair[] {
-  const byEvent = (qs: Quote[]) => {
-    const m = new Map<string, Quote[]>();
-    for (const q of qs) {
-      if (isAnchor(q)) continue;
-      if (!m.has(q.eventKey)) m.set(q.eventKey, []);
-      m.get(q.eventKey)!.push(q);
-    }
-    return m;
-  };
-  const leftBy = byEvent(left);
-  const rightBy = byEvent(right);
+export function derivedPairs(winners: readonly MatchPair[], left: readonly Quote[] | DerivedIndex, right: readonly Quote[] | DerivedIndex): MatchPair[] {
+  const leftBy = indexOf(left);
+  const rightBy = indexOf(right);
   const out: MatchPair[] = [];
   for (const p of winners) {
-    const rs = rightBy.get(p.rightKey) ?? [];
-    for (const dl of leftBy.get(p.leftKey) ?? []) {
+    const ls = leftBy.get(p.leftKey);
+    const rs = ls && rightBy.get(p.rightKey);
+    if (!ls || !rs) continue;
+    const markets = bySig(rs);
+    for (const dl of ls.list) {
       // Total/ambas marcam não dependem da ordem dos times; handicap troca o lado e nega a linha;
       // mapa, empate anula e vencedor de período só trocam o lado.
-      const swapped = !isOrderIndependent(dl.market.type) && p.swapped;
-      const negate = isHandicapType(dl.market.type) && swapped;
-      const want = { ...dl.market, line: negate ? -dl.market.line! : dl.market.line };
-      const dr = rs.find((q) => sameMarket(q.market, want));
+      const m = dl.market;
+      const swapped = !isOrderIndependent(m.type) && p.swapped;
+      const line = isHandicapType(m.type) && swapped ? -m.line! : m.line;
+      // Linha que não é número (handicap sem linha) não casa com nada, como no `sameMarket`.
+      if (line !== undefined && Number.isNaN(line)) continue;
+      const dr = markets.get(marketSig(m.type, line, m.map, m.period));
       if (dr) out.push({ id: `${dl.key}|${dr.key}`, leftKey: dl.key, rightKey: dr.key, swapped, score: p.score });
     }
   }
@@ -104,6 +129,12 @@ export class ArbitrageEngine extends EventEmitter {
   private evalScheduled = false;
   private rematchTimer?: NodeJS.Timeout;
   private lastRematchAt = 0;
+  /** Vencedores pareados no último repareamento (reaproveitados enquanto as âncoras não mudam) */
+  private winners: MatchPair[] = [];
+  /** Versões da loja usadas no último repareamento (ver `OddsStore.anchorVersion`/`keysVersion`) */
+  private seen = { lv: -1, rv: -1, lk: -1, rk: -1 };
+  /** Repareia do zero mesmo com as âncoras iguais (lista de pares bloqueados mudou) */
+  private forceMatch = true;
   private sweepTimer?: NodeJS.Timeout;
 
   constructor(
@@ -126,6 +157,7 @@ export class ArbitrageEngine extends EventEmitter {
       this.scheduleEvaluate();
     });
     store.on('keys', (book?: BookId) => {
+      if (book === undefined) this.forceMatch = true;
       if (book === undefined || this.involves(book)) this.scheduleRematch();
     });
   }
@@ -202,14 +234,22 @@ export class ArbitrageEngine extends EventEmitter {
   private rematch(): void {
     this.lastRematchAt = Date.now();
     const before = this.pairs.length;
-    const left = this.store.byBook(this.left);
-    const right = this.store.byBook(this.right);
-    const winners = matchQuotes(
-      left.filter(isAnchor),
-      right.filter(isAnchor),
-      { threshold: this.opts.matchThreshold, maxStartDiffMs: this.opts.maxStartDiffMs },
-    );
-    const next = [...winners, ...derivedPairs(winners, left, right)];
+    const s = this.store;
+    const now = { lv: s.anchorVersion(this.left), rv: s.anchorVersion(this.right), lk: s.keysVersion(this.left), rk: s.keysVersion(this.right) };
+    // Mercado que entra e sai (linha nova de handicap, ao vivo) muda as chaves, mas quase nunca os
+    // jogos: com as âncoras iguais o pareamento dos vencedores daria o mesmo, só os derivados mudam.
+    const matchAgain = this.forceMatch || now.lv !== this.seen.lv || now.rv !== this.seen.rv;
+    if (!matchAgain && now.lk === this.seen.lk && now.rk === this.seen.rk) return;
+    if (matchAgain) {
+      this.winners = matchQuotes(s.anchors(this.left), s.anchors(this.right), {
+        threshold: this.opts.matchThreshold,
+        maxStartDiffMs: this.opts.maxStartDiffMs,
+      });
+      this.forceMatch = false;
+    }
+    this.seen = now;
+    const winners = this.winners;
+    const next = [...winners, ...derivedPairs(winners, s.derivedIndex(this.left), s.derivedIndex(this.right))];
     // Pareamento igual ao anterior: mantém o mesmo array, e quem montou grupos a partir dele
     // (ValueScanner, ThreeWayEngine) não precisa refazer nada.
     if (samePairs(this.pairs, next)) return;

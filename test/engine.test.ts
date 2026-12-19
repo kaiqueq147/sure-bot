@@ -226,3 +226,75 @@ test('motor: odd nova reavalia só o próprio par; odd vencida sai na varredura'
     engine.stop();
   }
 });
+
+test('loja: índice por casa e versões de âncora/mercados (preço não muda versão)', () => {
+  const store = new OddsStore();
+  store.upsert(quote({ key: 'duel:1', book: 'duel', teamA: 'A', teamB: 'B' }));
+  store.upsert(quote({ key: 'stake:1', book: 'stake', teamA: 'A', teamB: 'B' }));
+  store.upsert(quote({ key: 'duel:2', book: 'duel', teamA: 'C', teamB: 'D' }));
+  assert.deepEqual(store.byBook('duel').map((q) => q.key), ['duel:1', 'duel:2']);
+  assert.equal(store.count('duel'), 2);
+  assert.equal(store.count('polymarket'), 0);
+  assert.equal(store.size, 3);
+
+  const av = store.anchorVersion('duel');
+  const kv = store.keysVersion('duel');
+  const anchors = store.anchors('duel');
+  // Tick de preço: nada que o pareamento usa mudou.
+  store.upsert(quote({ key: 'duel:1', book: 'duel', teamA: 'A', teamB: 'B', oddsA: 3 }));
+  store.patch('duel:2', { oddsB: 1.5 });
+  assert.equal(store.anchorVersion('duel'), av);
+  assert.equal(store.keysVersion('duel'), kv);
+  assert.equal(store.anchors('duel'), anchors, 'mesma lista enquanto a versão não muda');
+
+  // Mercado derivado entra: muda só a versão de mercados.
+  store.upsert(quote({ key: 'duel:1:hcp', eventKey: 'duel:1', book: 'duel', teamA: 'A', teamB: 'B', market: { type: 'handicap', line: 1.5 } }));
+  assert.equal(store.anchorVersion('duel'), av);
+  assert.notEqual(store.keysVersion('duel'), kv);
+  assert.deepEqual([...store.derivedIndex('duel').keys()], ['duel:1']);
+  assert.equal(store.derivedIndex('duel'), store.derivedIndex('duel'));
+
+  // Nome ou horário da âncora mudou: o pareamento precisa rodar de novo.
+  store.upsert(quote({ key: 'duel:2', book: 'duel', teamA: 'C', teamB: 'D', startTime: Date.now() + 3600_000 }));
+  assert.notEqual(store.anchorVersion('duel'), av);
+  const av2 = store.anchorVersion('duel');
+  store.remove('duel:1:hcp');
+  assert.equal(store.anchorVersion('duel'), av2);
+  store.remove('duel:2');
+  assert.notEqual(store.anchorVersion('duel'), av2);
+  assert.deepEqual(store.anchors('duel').map((q) => q.key), ['duel:1']);
+  assert.equal(store.removeBook('duel'), 1);
+  assert.deepEqual(store.byBook('duel'), []);
+  assert.deepEqual(store.byBook('stake').map((q) => q.key), ['stake:1']);
+});
+
+test('motor: repareia só quando muda algo que o pareamento usa', async () => {
+  const store = new OddsStore();
+  const engine = new ArbitrageEngine(store, {
+    minProfitPct: 0, maxProfitPct: 15, confirmMs: 0, matchThreshold: 0.78, maxStartDiffMs: 6 * 3600_000,
+    commissionPct: {},
+  }, 'polymarket', 'thunderpick');
+  store.upsert(quote({ key: 'polymarket:1', book: 'polymarket', teamA: 'Natus Vincere', teamB: 'FaZe Clan' }));
+  store.upsert(quote({ key: 'thunderpick:9', book: 'thunderpick', teamA: 'FaZe', teamB: 'NAVI' }));
+  await flush();
+  const first = engine.matchedPairs();
+  assert.equal(first.length, 1);
+  assert.equal(first[0].swapped, true);
+
+  // Handicap novo nas duas casas: os vencedores continuam, o derivado entra (lado trocado, linha negada).
+  store.upsert(quote({ key: 'polymarket:1:h', eventKey: 'polymarket:1', book: 'polymarket', teamA: 'Natus Vincere', teamB: 'FaZe Clan', market: { type: 'handicap', line: -1.5 } }));
+  store.upsert(quote({ key: 'thunderpick:9:h', eventKey: 'thunderpick:9', book: 'thunderpick', teamA: 'FaZe', teamB: 'NAVI', market: { type: 'handicap', line: 1.5 } }));
+  (engine as unknown as { lastRematchAt: number }).lastRematchAt = 0;
+  await flush();
+  const second = engine.matchedPairs();
+  assert.deepEqual(second.map((p) => p.id), ['polymarket:1|thunderpick:9', 'polymarket:1:h|thunderpick:9:h']);
+  assert.equal(second[0], first[0], 'vencedores reaproveitados sem parear de novo');
+
+  // Time renomeado na casa: o pareamento roda de novo e desfaz o par.
+  store.upsert(quote({ key: 'thunderpick:9', book: 'thunderpick', teamA: 'Fnatic', teamB: 'G2' }));
+  store.upsert(quote({ key: 'thunderpick:10', book: 'thunderpick', teamA: 'x', teamB: 'y' }));
+  (engine as unknown as { lastRematchAt: number }).lastRematchAt = 0;
+  await flush();
+  assert.deepEqual(engine.matchedPairs(), []);
+  engine.stop();
+});

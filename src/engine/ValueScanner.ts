@@ -31,42 +31,98 @@ export interface EventGroup {
  * Grupos com orientação contraditória ou duas entradas da mesma casa são descartados.
  */
 export function buildGroups(pairs: readonly MatchPair[], bookOf: (key: string) => BookId | undefined): EventGroup[] {
-  const adj = new Map<string, Array<{ to: string; swapped: boolean }>>();
-  const link = (a: string, b: string, swapped: boolean) => {
-    if (!adj.has(a)) adj.set(a, []);
-    adj.get(a)!.push({ to: b, swapped });
+  // Chaves por índice e arestas na ordem dos pares (a ordem da busca define a ordem dos membros).
+  const index = new Map<string, number>();
+  const keys: string[] = [];
+  const idOf = (k: string): number => {
+    let i = index.get(k);
+    if (i === undefined) {
+      i = keys.length;
+      index.set(k, i);
+      keys.push(k);
+    }
+    return i;
+  };
+  const adj: number[][] = [];
+  const swappedOf: boolean[][] = [];
+  const link = (a: number, b: number, swapped: boolean) => {
+    (adj[a] ??= []).push(b);
+    (swappedOf[a] ??= []).push(swapped);
+  };
+  // Componentes por union-find: o grupo começa pela menor chave, como no laço pelas chaves em
+  // ordem de antes, mas ordenando só um nome por grupo (milhares) em vez de todas as chaves.
+  const parent: number[] = [];
+  const find = (x: number): number => {
+    while (parent[x] !== x) x = parent[x] = parent[parent[x]];
+    return x;
   };
   for (const p of pairs) {
-    link(p.leftKey, p.rightKey, p.swapped);
-    link(p.rightKey, p.leftKey, p.swapped);
+    const a = idOf(p.leftKey);
+    const b = idOf(p.rightKey);
+    if (parent[a] === undefined) parent[a] = a;
+    if (parent[b] === undefined) parent[b] = b;
+    link(a, b, p.swapped);
+    link(b, a, p.swapped);
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
   }
+  const minOf = new Map<number, number>();
+  for (let i = 0; i < keys.length; i++) {
+    const r = find(i);
+    const m = minOf.get(r);
+    if (m === undefined || keys[i] < keys[m]) minOf.set(r, i);
+  }
+  const starts = [...minOf.values()].sort((x, y) => (keys[x] < keys[y] ? -1 : keys[x] > keys[y] ? 1 : 0));
 
-  const seen = new Set<string>();
+  // Busca em largura a partir da menor chave: a orientação (`flip`) é relativa a ela.
+  const flipOf = new Int8Array(keys.length).fill(-1);
   const groups: EventGroup[] = [];
-  for (const start of [...adj.keys()].sort()) {
-    if (seen.has(start)) continue;
-    const flip = new Map<string, boolean>([[start, false]]);
-    const queue = [start];
+  for (const start of starts) {
+    flipOf[start] = 0;
+    const order = [start];
     let consistent = true;
-    while (queue.length) {
-      const k = queue.shift()!;
-      seen.add(k);
-      for (const e of adj.get(k) ?? []) {
-        const expected = flip.get(k)! !== e.swapped;
-        const known = flip.get(e.to);
-        if (known === undefined) {
-          flip.set(e.to, expected);
-          queue.push(e.to);
+    for (let head = 0; head < order.length; head++) {
+      const k = order[head];
+      const to = adj[k];
+      const sw = swappedOf[k];
+      for (let e = 0; e < to.length; e++) {
+        const expected = (flipOf[k] === 1) !== sw[e] ? 1 : 0;
+        const known = flipOf[to[e]];
+        if (known === -1) {
+          flipOf[to[e]] = expected;
+          order.push(to[e]);
         } else if (known !== expected) consistent = false;
       }
     }
-    const members = [...flip].map(([key, f]) => ({ key, flip: f }));
+    if (!consistent) continue;
+    const members = order.map((i) => ({ key: keys[i], flip: flipOf[i] === 1 }));
     const books = members.map((m) => bookOf(m.key));
-    if (!consistent || new Set(books).size !== books.length || books.includes(undefined)) continue;
+    if (new Set(books).size !== books.length || books.includes(undefined)) continue;
     groups.push({ id: members.map((m) => m.key).sort().join('|'), members });
   }
   return groups;
 }
+
+/** Folga do filtro rápido de EV: somar as mesmas probabilidades em outra ordem muda só os últimos dígitos. */
+const FAST_EPS = 1e-9;
+
+const valid = (o: number | null | undefined): o is number => typeof o === 'number' && Number.isFinite(o) && o > 1;
+
+/**
+ * Odd de um resultado do 1X2 orientada para o grupo e a margem da casa, com as mesmas contas de
+ * `orient` e `margin3` (na mesma ordem); undefined quando falta alguma das três odds.
+ */
+function oriented(q: Quote, flip: boolean, outcome: Outcome): { odds: number; margin: number } | undefined {
+  const home = flip ? q.oddsB : q.oddsA;
+  const away = flip ? q.oddsA : q.oddsB;
+  const draw = q.oddsDraw;
+  if (!valid(home) || !valid(away) || !valid(draw)) return undefined;
+  scratch.odds = outcome === 'home' ? home : outcome === 'away' ? away : draw;
+  scratch.margin = margin3(home, draw, away);
+  return scratch;
+}
+const scratch = { odds: 0, margin: 0 };
 
 /**
  * Apostas de valor: para cada seleção, compara a melhor odd entre as casas com a probabilidade
@@ -125,88 +181,41 @@ export class ValueScanner extends EventEmitter {
     return o;
   }
 
+  /** Quotes frescos do grupo da vez (reaproveitados: a varredura passa por milhares de grupos por segundo). */
+  private readonly freshQ: Quote[] = [];
+  private readonly freshFlip: boolean[] = [];
+
   scan(now = Date.now()): void {
     for (const key of this.opening.keys()) if (!this.store.get(key)) this.opening.delete(key);
 
+    // Melhor odd + pelo menos `minConsensusBooks` outras casas no consenso (e ao menos uma).
+    const need = 1 + Math.max(1, this.opts.minConsensusBooks ?? 2);
+    const qs = this.freshQ;
+    const flips = this.freshFlip;
     const next = new Map<string, ValueBet>();
     for (const g of this.groups()) {
-      const fresh = g.members
-        .map((m) => ({ ...m, q: this.store.get(m.key)! }))
-        .filter((m) => m.q && this.store.isFresh(m.q, now));
-      for (const m of fresh) this.trackOpening(m.q);
+      qs.length = 0;
+      flips.length = 0;
+      let threeWay = 0;
+      for (const m of g.members) {
+        const q = this.store.get(m.key);
+        if (!q || !this.store.isFresh(q, now)) continue;
+        this.trackOpening(q);
+        qs.push(q);
+        flips.push(m.flip);
+        if (isThreeWay(q)) threeWay++;
+      }
       // 1X2 (com empate) não se compara com um mercado de 2 vias: vai para a passada de 3 vias.
-      const threeWay = fresh.filter((m) => isThreeWay(m.q));
-      if (threeWay.length) {
-        this.scanThreeWay(g.id, threeWay, now, next);
+      if (threeWay) {
+        if (threeWay >= need && this.mayHaveValue3(qs, flips)) {
+          const fresh = qs.flatMap((q, i) => (isThreeWay(q) ? [{ key: q.key, flip: flips[i], q }] : []));
+          this.scanThreeWay(g.id, fresh, now, next);
+        }
         continue;
       }
-      const members = fresh;
-      if (members.length < 2) continue;
-
+      if (qs.length < need) continue;
       for (const side of ['A', 'B'] as const) {
-        const rows = members.map(({ q, flip }): { q: Quote; own: 'A' | 'B'; row: ValueBookOdds } => {
-          const own: 'A' | 'B' = (side === 'A') !== flip ? 'A' : 'B';
-          const odds = (own === 'A' ? q.oddsA : q.oddsB)!;
-          const other = (own === 'A' ? q.oddsB : q.oddsA)!;
-          const open = this.opening.get(q.key)!;
-          const overroundPct = (1 / odds + 1 / other - 1) * 100;
-          return {
-            q,
-            own,
-            row: {
-              book: q.book,
-              key: q.key,
-              side: own,
-              odds,
-              effectiveOdds: effectiveOdds(q, odds, this.opts.commissionPct),
-              openingOdds: own === 'A' ? open.a : open.b,
-              fairProb: fairProbA(odds, other),
-              overroundPct,
-              inConsensus: overroundPct <= this.opts.maxOverroundPct,
-              maxStake: own === 'A' ? q.maxStakeA : q.maxStakeB,
-              url: q.url,
-              updatedAt: q.updatedAt,
-            } satisfies ValueBookOdds,
-          };
-        });
-        rows.sort((a, b) => b.row.effectiveOdds - a.row.effectiveOdds);
-        const best = rows[0];
-        // A odd justa vem só das outras casas dentro do consenso; com poucas, um erro de uma casa vira "EV".
-        const others = rows.slice(1).filter((r) => r.row.inConsensus);
-        if (!others.length || others.length < (this.opts.minConsensusBooks ?? 2)) continue;
-        const fairProb = others.reduce((s, r) => s + r.row.fairProb, 0) / others.length;
-        const evPct = (best.row.effectiveOdds * fairProb - 1) * 100;
-        if (evPct < this.opts.minEvPct) continue;
-
-        const id = `${g.id}#${side}`;
-        const prev = this.bets.get(id);
-        const ref = best.q;
-        const live = !!ref.startTime && ref.startTime <= now;
-        const warnings = this.warnings(evPct, best, rows.slice(1).map((r) => r.q), others.length, live, now);
-
-        const minOdds = Math.min(...rows.map((r) => r.row.odds));
-        next.set(id, {
-          id,
-          game: ref.game,
-          eventName: ref.eventName,
-          market: ref.market,
-          marketLabel: marketLabel(ref.market, ref.game),
-          league: ref.league,
-          startTime: ref.startTime,
-          live,
-          selection: best.own === 'A' ? (ref.selA ?? ref.teamA) : (ref.selB ?? ref.teamB),
-          opponent: best.own === 'A' ? (ref.selB ?? ref.teamB) : (ref.selA ?? ref.teamA),
-          books: rows.map((r) => r.row),
-          bestBook: best.row.book,
-          fairProb,
-          fairOdds: 1 / fairProb,
-          evPct,
-          disparityPct: (best.row.odds / minOdds - 1) * 100,
-          oddsDiff: best.row.odds - minOdds,
-          firstSeen: prev?.firstSeen ?? now,
-          updatedAt: now,
-          warnings,
-        });
+        if (this.mayHaveValue2(qs, flips, side)) this.scanSide(g, qs.map((q, i) => ({ key: q.key, flip: flips[i], q })), side, now, next);
       }
     }
 
@@ -216,6 +225,146 @@ export class ValueScanner extends EventEmitter {
       this.signature = sig;
       this.emit('changed', this.list());
     }
+  }
+
+  /**
+   * Filtro rápido, sem montar nada: o lado pode dar EV? Mesma conta de `scanSide` (melhor odd
+   * efetiva contra a média justa das outras casas no consenso), só que somando na ordem dos
+   * membros; a folga cobre a diferença de arredondamento. Quase nenhum grupo passa daqui.
+   */
+  private mayHaveValue2(qs: readonly Quote[], flips: readonly boolean[], side: 'A' | 'B'): boolean {
+    const c = this.opts.commissionPct;
+    let bestI = -1;
+    let bestEff = -Infinity;
+    for (let i = 0; i < qs.length; i++) {
+      const q = qs[i];
+      const odds = ((side === 'A') !== flips[i] ? q.oddsA : q.oddsB)!;
+      const eff = effectiveOdds(q, odds, c);
+      if (Number.isNaN(eff)) return true;
+      if (eff > bestEff) {
+        bestEff = eff;
+        bestI = i;
+      }
+    }
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < qs.length; i++) {
+      if (i === bestI) continue;
+      const q = qs[i];
+      const ownA = (side === 'A') !== flips[i];
+      const odds = (ownA ? q.oddsA : q.oddsB)!;
+      const other = (ownA ? q.oddsB : q.oddsA)!;
+      if ((1 / odds + 1 / other - 1) * 100 > this.opts.maxOverroundPct) continue;
+      const fair = fairProbA(odds, other);
+      if (Number.isNaN(fair)) return true;
+      sum += fair;
+      count++;
+    }
+    if (!count || count < (this.opts.minConsensusBooks ?? 2)) return false;
+    return (bestEff * (sum / count) - 1) * 100 >= this.opts.minEvPct - FAST_EPS;
+  }
+
+  /** Como `mayHaveValue2`, para os três resultados do 1X2 (só membros de 3 vias com as três odds). */
+  private mayHaveValue3(qs: readonly Quote[], flips: readonly boolean[]): boolean {
+    const c = this.opts.commissionPct;
+    for (const outcome of OUTCOMES) {
+      let bestI = -1;
+      let bestEff = -Infinity;
+      for (let i = 0; i < qs.length; i++) {
+        const q = qs[i];
+        const o = isThreeWay(q) ? oriented(q, flips[i], outcome) : undefined;
+        if (!o) continue;
+        const eff = effectiveOdds(q, o.odds, c);
+        if (Number.isNaN(eff)) return true;
+        if (eff > bestEff) {
+          bestEff = eff;
+          bestI = i;
+        }
+      }
+      let sum = 0;
+      let count = 0;
+      for (let i = 0; i < qs.length; i++) {
+        if (i === bestI) continue;
+        const q = qs[i];
+        const o = isThreeWay(q) ? oriented(q, flips[i], outcome) : undefined;
+        if (!o) continue;
+        if ((o.margin - 1) * 100 > this.opts.maxOverroundPct) continue;
+        const fair = 1 / o.odds / o.margin;
+        if (Number.isNaN(fair)) return true;
+        sum += fair;
+        count++;
+      }
+      if (!count || count < (this.opts.minConsensusBooks ?? 2)) continue;
+      if ((bestEff * (sum / count) - 1) * 100 >= this.opts.minEvPct - FAST_EPS) return true;
+    }
+    return false;
+  }
+
+  /** Um lado de um grupo de 2 vias: monta a aposta de valor se a melhor odd passar do EV mínimo. */
+  private scanSide(g: EventGroup, members: Array<{ key: string; flip: boolean; q: Quote }>, side: 'A' | 'B', now: number, next: Map<string, ValueBet>): void {
+    const rows = members.map(({ q, flip }): { q: Quote; own: 'A' | 'B'; row: ValueBookOdds } => {
+      const own: 'A' | 'B' = (side === 'A') !== flip ? 'A' : 'B';
+      const odds = (own === 'A' ? q.oddsA : q.oddsB)!;
+      const other = (own === 'A' ? q.oddsB : q.oddsA)!;
+      const open = this.opening.get(q.key)!;
+      const overroundPct = (1 / odds + 1 / other - 1) * 100;
+      return {
+        q,
+        own,
+        row: {
+          book: q.book,
+          key: q.key,
+          side: own,
+          odds,
+          effectiveOdds: effectiveOdds(q, odds, this.opts.commissionPct),
+          openingOdds: own === 'A' ? open.a : open.b,
+          fairProb: fairProbA(odds, other),
+          overroundPct,
+          inConsensus: overroundPct <= this.opts.maxOverroundPct,
+          maxStake: own === 'A' ? q.maxStakeA : q.maxStakeB,
+          url: q.url,
+          updatedAt: q.updatedAt,
+        } satisfies ValueBookOdds,
+      };
+    });
+    rows.sort((a, b) => b.row.effectiveOdds - a.row.effectiveOdds);
+    const best = rows[0];
+    // A odd justa vem só das outras casas dentro do consenso; com poucas, um erro de uma casa vira "EV".
+    const others = rows.slice(1).filter((r) => r.row.inConsensus);
+    if (!others.length || others.length < (this.opts.minConsensusBooks ?? 2)) return;
+    const fairProb = others.reduce((s, r) => s + r.row.fairProb, 0) / others.length;
+    const evPct = (best.row.effectiveOdds * fairProb - 1) * 100;
+    if (evPct < this.opts.minEvPct) return;
+
+    const id = `${g.id}#${side}`;
+    const prev = this.bets.get(id);
+    const ref = best.q;
+    const live = !!ref.startTime && ref.startTime <= now;
+    const warnings = this.warnings(evPct, best, rows.slice(1).map((r) => r.q), others.length, live, now);
+
+    const minOdds = Math.min(...rows.map((r) => r.row.odds));
+    next.set(id, {
+      id,
+      game: ref.game,
+      eventName: ref.eventName,
+      market: ref.market,
+      marketLabel: marketLabel(ref.market, ref.game),
+      league: ref.league,
+      startTime: ref.startTime,
+      live,
+      selection: best.own === 'A' ? (ref.selA ?? ref.teamA) : (ref.selB ?? ref.teamB),
+      opponent: best.own === 'A' ? (ref.selB ?? ref.teamB) : (ref.selA ?? ref.teamA),
+      books: rows.map((r) => r.row),
+      bestBook: best.row.book,
+      fairProb,
+      fairOdds: 1 / fairProb,
+      evPct,
+      disparityPct: (best.row.odds / minOdds - 1) * 100,
+      oddsDiff: best.row.odds - minOdds,
+      firstSeen: prev?.firstSeen ?? now,
+      updatedAt: now,
+      warnings,
+    });
   }
 
   /** Avisos comuns de uma aposta de valor; marca `frozenMs` na melhor linha quando congelada. */

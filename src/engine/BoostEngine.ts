@@ -2,9 +2,9 @@ import { EventEmitter } from 'node:events';
 import { bookName } from '../core/books.js';
 import type { OddsStore } from '../core/OddsStore.js';
 import { drawLabel, isHandicapType, isOrderIndependent, marketKey, WINNER } from '../core/markets.js';
-import { matchQuotes, type MatchOptions } from '../matching/matcher.js';
+import { indexRight, matchIndexed, type MatchOptions, type RightIndex } from '../matching/matcher.js';
 import type { BoostOffer } from '../sources/stakeBoosts.js';
-import type { BookId, BoostInfo, ClosedReason, Leg, Opportunity, Quote } from '../types.js';
+import type { BookId, BoostInfo, ClosedReason, Game, Leg, Opportunity, Quote } from '../types.js';
 import { acceptPct, effectiveOdds, episodeStart, profitPct } from './math.js';
 import { isAnchor, isThreeWay } from './ArbitrageEngine.js';
 
@@ -141,21 +141,29 @@ export class BoostEngine extends EventEmitter {
     const fixtures = new Map<string, BoostOffer>();
     for (const o of this.offers) if (!fixtures.has(fixtureKey(o))) fixtures.set(fixtureKey(o), o);
     const games = new Set([...fixtures.values()].map((o) => o.game));
-    const others = this.store.all().filter((q) => isAnchor(q) && games.has(q.game));
+    // Jogos das outras casas por jogo e casa (na ordem da loja), montados uma vez por repareamento:
+    // antes cada aumentada varria a loja inteira e reindexava cada casa para parear um evento só.
+    const byGame = new Map<Game, Map<BookId, Quote[]>>();
+    for (const q of this.store.values()) {
+      if (!isAnchor(q) || !games.has(q.game)) continue;
+      let books = byGame.get(q.game);
+      if (!books) byGame.set(q.game, (books = new Map()));
+      const list = books.get(q.book);
+      if (list) list.push(q);
+      else books.set(q.book, [q]);
+    }
+    const indexes = new Map<Quote[], RightIndex>();
     const covers = new Map<string, Cover[]>();
     for (const [fk, o] of fixtures) {
       const left = [this.anchorOf(o)];
       const list: Cover[] = [];
       // Uma casa por vez: o matcher pareia cada evento com no máximo um da outra lista.
-      const byBook = new Map<BookId, Quote[]>();
-      for (const q of others) {
+      for (const [book, qs] of byGame.get(o.game) ?? []) {
         // A própria casa da aumentada já entra com as odds normais do mesmo mercado.
-        if (q.game !== o.game || q.book === bookOf(o)) continue;
-        if (!byBook.has(q.book)) byBook.set(q.book, []);
-        byBook.get(q.book)!.push(q);
-      }
-      for (const qs of byBook.values()) {
-        for (const p of matchQuotes(left, qs, this.opts.match)) list.push({ key: p.rightKey, swapped: p.swapped, score: p.score });
+        if (book === bookOf(o)) continue;
+        let index = indexes.get(qs);
+        if (!index) indexes.set(qs, (index = indexRight(qs)));
+        for (const p of matchIndexed(left, index, this.opts.match)) list.push({ key: p.rightKey, swapped: p.swapped, score: p.score });
       }
       covers.set(fk, list);
     }

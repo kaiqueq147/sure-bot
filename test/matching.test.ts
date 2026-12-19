@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { matchQuotes, pairKey, setPairBlocklist } from '../src/matching/matcher.js';
-import { canonicalTeam, detectGame, teamSimilarity } from '../src/matching/normalize.js';
+import { canonicalTeam, detectGame, levenshtein, teamSimilarity } from '../src/matching/normalize.js';
 import type { Quote } from '../src/types.js';
 
 test('aliases e variações de nome convergem', () => {
@@ -105,4 +105,51 @@ test('jogo simulado ou de base não pareia com o profissional de mesmo nome', as
   assert.equal(categoryMismatch(pro, srl), true);
   assert.equal(categoryMismatch(pro, pro2), false);
   assert.equal(categoryMismatch(u19, u19b), false);
+});
+
+test('similaridade é simétrica e igual para grafias que normalizam igual', () => {
+  const names: Array<[string, string, 'soccer' | 'cs2' | 'tennis']> = [
+    ['FC Barcelona', 'Barcelona', 'soccer'],
+    ['Manchester United', 'Man City', 'soccer'],
+    ['Real Madrid', 'Real Sociedad', 'soccer'],
+    ['Olympiakos', 'Olympiacos Piraeus', 'soccer'],
+    ['Team Spirit', 'Spirit Academy', 'cs2'],
+    ['Sinner J.', 'Jannik Sinner', 'tennis'],
+    ['Fury, Tyson', 'Tyson Fury', 'tennis'],
+  ];
+  for (const [a, b, game] of names) assert.equal(teamSimilarity(a, b, game), teamSimilarity(b, a, game), `${a} x ${b}`);
+  assert.equal(teamSimilarity('FC Barcelona', 'Sevilla', 'soccer'), teamSimilarity('Barcelona', 'Sevilla', 'soccer'));
+  assert.equal(teamSimilarity('Barcelona', 'barcelona', 'soccer'), 1);
+});
+
+test('levenshtein sem alocação bate com a conta direta', () => {
+  const naive = (a: string, b: string): number => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+    for (let i = 1; i <= a.length; i++)
+      for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  };
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const word = (n: number) => Array.from({ length: n }, () => 'abcde'[Math.floor(rnd() * 5)]).join('');
+  for (let k = 0; k < 300; k++) {
+    const a = word(Math.floor(rnd() * 12));
+    const b = word(Math.floor(rnd() * (k === 299 ? 150 : 12)));
+    assert.equal(levenshtein(a, b), naive(a, b), `${a} x ${b}`);
+  }
+});
+
+test('matcher percebe evento que mudou com a mesma chave (liga de base, nome novo)', () => {
+  const now = Date.now();
+  const q = (key: string, teamA: string, teamB: string, league = 'Premier League'): Quote => ({
+    key, eventKey: key, book: key.split(':')[0] as Quote['book'], game: 'soccer', teamA, teamB, eventName: `${teamA} vs ${teamB}`, league,
+    market: { type: 'winner' }, marketId: key, oddsA: 2, oddsB: 2, url: '', updatedAt: now, startTime: now + 3600_000,
+  });
+  const opts = { threshold: 0.78, maxStartDiffMs: 6 * 3600_000 };
+  assert.equal(matchQuotes([q('duel:1', 'Arsenal', 'Chelsea')], [q('stake:1', 'Arsenal FC', 'Chelsea FC')], opts).length, 1);
+  // Mesma chave, agora jogo da categoria de base de um lado: não pareia mais.
+  assert.equal(matchQuotes([q('duel:1', 'Arsenal', 'Chelsea', 'UEFA Youth League')], [q('stake:1', 'Arsenal FC', 'Chelsea FC')], opts).length, 0);
+  // Mesma chave com outros times: pareia com o evento certo.
+  const pairs = matchQuotes([q('duel:1', 'Liverpool', 'Everton')], [q('stake:1', 'Arsenal FC', 'Chelsea FC'), q('stake:2', 'Liverpool FC', 'Everton FC')], opts);
+  assert.deepEqual(pairs.map((p) => p.rightKey), ['stake:2']);
 });
