@@ -201,6 +201,14 @@ export class Sofascore {
     return this.get<SofaPlayerEvents>(`player/${playerId}/events/last/0`, 3 * 3_600_000);
   }
 
+  /**
+   * Próximos jogos do time (o endpoint do jogador vem vazio quando ele está lesionado), para saber se
+   * o jogador está na lista de desfalques.
+   */
+  async teamNext(teamId: number): Promise<{ events?: SofaEvent[] } | null> {
+    return this.get<{ events?: SofaEvent[] }>(`team/${teamId}/events/next/0`, 10 * 60_000);
+  }
+
   /** Estatísticas do jogador num jogo (jogo terminado não muda: cache longo). */
   async playerEventStats(eventId: number, playerId: number): Promise<Record<string, number> | null> {
     const r = await this.get<{ statistics?: Record<string, number> }>(`event/${eventId}/player/${playerId}/statistics`, 7 * 86_400_000);

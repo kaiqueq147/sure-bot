@@ -305,12 +305,15 @@ export class BoostBot {
 
   /** Boa pelo histórico: a odd de agora é maior que 100/% de acerto (x > 100/y). Sem histórico, não. */
   private goodByHistory(l: { id: string; odds: number }): boolean {
-    return beatsHistory(l.odds, this.store.model(l.id)?.pHist);
+    const m = this.store.model(l.id);
+    return !m?.form?.player?.out && beatsHistory(l.odds, m?.pHist);
   }
 
   /** Motivo mostrado na lista de ignoradas: o histórico não paga a odd ("bateu 62%, precisa de 66,7% para a odd 1,50"). */
   private whyNotGood(l: { id: string; odds: number }): string {
-    const p = this.store.model(l.id)?.pHist;
+    const m = this.store.model(l.id);
+    if (m?.form?.player?.out) return `modelo: ${m.form.player.name} está fora do jogo (desfalque)`;
+    const p = m?.pHist;
     const min = p != null ? minOddsFor(p) : null;
     if (p == null || min == null) return 'modelo: sem histórico para esta aposta';
     return `modelo: odd abaixo do mínimo do histórico (bateu ${(p * 100).toFixed(0)}%, a odd precisa passar de ${min.toFixed(2)})`;

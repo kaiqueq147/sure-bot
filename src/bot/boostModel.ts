@@ -550,13 +550,33 @@ export class BoostAnalyzer {
   ) {}
 
   /** Jogador pelo Sofascore: jogos em que entrou em quadra/campo, com a estatística da aposta. */
-  private async sofaPlayer(pick: PlayerPick): Promise<PlayerHistory | null> {
+  /**
+   * O jogador está na lista de desfalques (`missingPlayers`) do próximo jogo dele? Acha o jogo pela hora
+   * da aumentada e lê as escalações (cache de 5 min). Sem lista ainda ou qualquer erro: false.
+   */
+  private async sofaOut(playerId: number, teamId: number | undefined, startTime?: number | null): Promise<boolean> {
+    try {
+      const sofa = this.sofa!;
+      if (!teamId) return false;
+      const next = (await sofa.teamNext(teamId))?.events ?? [];
+      const at = startTime ?? 0;
+      const ev = (at ? next.find((e) => Math.abs(e.startTimestamp * 1000 - at) < 6 * 3_600_000) : undefined) ?? (at ? undefined : next[0]);
+      if (!ev) return false;
+      const lu = await sofa.get<{ home?: { missingPlayers?: Array<{ player?: { id?: number } }> }; away?: { missingPlayers?: Array<{ player?: { id?: number } }> } }>(`event/${ev.id}/lineups`, 5 * 60_000);
+      return [lu?.home, lu?.away].some((side) => side?.missingPlayers?.some((m) => m.player?.id === playerId));
+    } catch (err) {
+      log.debug('desfalques do jogo falhou', err);
+      return false;
+    }
+  }
+
+  private async sofaPlayer(pick: PlayerPick, startTime?: number | null): Promise<PlayerHistory | null> {
     const sofa = this.sofa!;
     // Nome completo da casa ("Rodrigo Muniz Carvalho", "William Cole Campbell"): tenta partes do nome.
     const parts = pick.player.split(/\s+/).filter(Boolean);
     const queries = [...new Set([pick.player, parts.slice(-2).join(' '), parts.slice(0, 2).join(' '), parts.at(-1) ?? ''])].filter((q) => q.length >= 3);
     // Fica com o melhor encaixe de nome entre as buscas (nome igual ou contido > sobrenome só).
-    let who: { id: number; name: string; rank: number } | null = null;
+    let who: { id: number; name: string; rank: number; teamId?: number } | null = null;
     for (const q of queries) {
       const hit = pickSofaPlayer(await sofa.search(q), pick);
       if (hit && (!who || hit.rank < who.rank)) who = hit;
@@ -581,7 +601,9 @@ export class BoostAnalyzer {
       const opp = home ? e.awayTeam : e.homeTeam;
       games.push({ at: e.startTimestamp * 1000, home, opp: opp.nameCode ?? opp.name, value: sofaValue(st, pick.stat) });
     }
-    return playerHistory(who.name, pick, games);
+    const h = playerHistory(who.name, pick, games);
+    if (await this.sofaOut(who.id, who.teamId, startTime)) h.out = true;
+    return h;
   }
 
   /** Time (ou tenista) no Sofascore pelo nome, no esporte certo; nos eSports, no jogo certo. */
@@ -783,9 +805,9 @@ export class BoostAnalyzer {
   }
 
   /** Histórico do jogador na estatística da aposta (Sofascore; sem ele, ESPN). */
-  async player(pick: PlayerPick): Promise<PlayerHistory | null> {
+  async player(pick: PlayerPick, startTime?: number | null): Promise<PlayerHistory | null> {
     if (this.sofa) {
-      const h = await this.sofaPlayer(pick).catch((err) => {
+      const h = await this.sofaPlayer(pick, startTime).catch((err) => {
         log.debug(`sofascore: ${pick.player} falhou`, err);
         return null;
       });
@@ -899,7 +921,7 @@ export class BoostAnalyzer {
     if (!hist) {
       const pp = parsePlayerPick(l.market, l.selection, l.sport ?? l.game);
       if (pp) {
-        const ph = await this.player(pp).catch((err) => {
+        const ph = await this.player(pp, l.startTime).catch((err) => {
           log.debug(`histórico de ${pp.player} falhou`, err);
           return null;
         });
@@ -921,6 +943,11 @@ export class BoostAnalyzer {
     } else if (out.pick && !out.notes.some((n) => /histórico/.test(n))) out.notes.push('sem histórico do jogo na fonte de estatísticas');
     else if (!out.notes.some((n) => /histórico/.test(n))) out.notes.push('mercado sem histórico (jogador, parcial ou handicap): só o mercado');
     Object.assign(out, evaluate(l.odds, out.pMarket, hist));
+    // Desfalque: não joga, a casa anula; o bot não pega e o alerta mostra como fraca.
+    if (out.form?.player?.out) {
+      out.verdict = 'fraca';
+      out.notes.unshift(`${out.form.player.name} está fora do jogo (desfalque): a casa deve anular`);
+    }
     return out;
   }
 }

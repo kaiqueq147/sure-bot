@@ -238,6 +238,8 @@ export interface PlayerHistory {
   avg: number;
   /** Últimos 10 jogos, mais recente primeiro */
   games: PlayerGame[];
+  /** Está na lista de desfalques do próximo jogo (lesão, descanso): não joga, a casa anula a aposta */
+  out?: boolean;
 }
 
 /** Quantas vezes passou da linha nos últimos `max` jogos. */
@@ -288,7 +290,7 @@ export const sofaNeedsDetail = (pick: PlayerPick) => pick.sport === 'soccer';
 
 export interface SofaHit {
   type: string;
-  entity: { id: number; name: string; team?: { nameCode?: string; sport?: { slug?: string } } };
+  entity: { id: number; name: string; team?: { id?: number; nameCode?: string; sport?: { slug?: string } } };
 }
 
 /**
@@ -296,7 +298,7 @@ export interface SofaHit {
  * `rank`: 0 nome igual, 1 um nome dentro do outro ("Rodrigo Muniz" em "Rodrigo Muniz Carvalho"),
  * 2 só o sobrenome ("Noni Madueke" para "Chukwunonso Madueke").
  */
-export function pickSofaPlayer(hits: SofaHit[], pick: PlayerPick): { id: number; name: string; rank: number } | null {
+export function pickSofaPlayer(hits: SofaHit[], pick: PlayerPick): { id: number; name: string; rank: number; teamId?: number } | null {
   const slug = pick.sport === 'basketball' ? 'basketball' : 'football';
   const players = hits.filter((h) => h.type === 'player' && h.entity.team?.sport?.slug === slug);
   const want = norm(pick.player);
@@ -315,5 +317,5 @@ export function pickSofaPlayer(hits: SofaHit[], pick: PlayerPick): { id: number;
   const best = Math.min(...named.map((x) => x.r));
   const top = named.filter((x) => x.r === best);
   const hit = top.find((x) => pick.team && x.p.entity.team?.nameCode === pick.team) ?? top[0]!;
-  return { id: hit.p.entity.id, name: hit.p.entity.name, rank: best };
+  return { id: hit.p.entity.id, name: hit.p.entity.name, rank: best, teamId: hit.p.entity.team?.id };
 }
