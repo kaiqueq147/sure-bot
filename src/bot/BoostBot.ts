@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BetResult, BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import { betLabel, type BoostAnalyzer, type Pick } from './boostModel.js';
+import { beatsHistory, betLabel, minOddsFor, type BoostAnalyzer, type Pick } from './boostModel.js';
 import type { LiveProgress } from './liveProgress.js';
 
 const log = createLogger('bot');
@@ -299,8 +299,21 @@ export class BoostBot {
     if (picks.has(l.id)) return true;
     if (s.mode === 'manual') return false;
     // Sem modelo neste servidor o filtro não vale (senão o bot não apostaria nada).
-    if (s.modelFilter && this.analyzer) return this.store.model(l.id)?.verdict === 'boa';
+    if (s.modelFilter && this.analyzer) return this.goodByHistory(l);
     return true;
+  }
+
+  /** Boa pelo histórico: a odd de agora é maior que 100/% de acerto (x > 100/y). Sem histórico, não. */
+  private goodByHistory(l: { id: string; odds: number }): boolean {
+    return beatsHistory(l.odds, this.store.model(l.id)?.pHist);
+  }
+
+  /** Motivo mostrado na lista de ignoradas: o histórico não paga a odd ("bateu 62%, precisa de 66,7% para a odd 1,50"). */
+  private whyNotGood(l: { id: string; odds: number }): string {
+    const p = this.store.model(l.id)?.pHist;
+    const min = p != null ? minOddsFor(p) : null;
+    if (p == null || min == null) return 'modelo: sem histórico para esta aposta';
+    return `modelo: odd abaixo do mínimo do histórico (bateu ${(p * 100).toFixed(0)}%, a odd precisa passar de ${min.toFixed(2)})`;
   }
 
   private async tick(): Promise<void> {
@@ -422,7 +435,7 @@ export class BoostBot {
         if (seen.has(l.id) || this.store.bet(a.id, l.id)) continue;
         // No manual, as não escolhidas aparecem na lista de aumentadas abertas, não aqui.
         if (s.mode === 'manual' && !picks.has(l.id)) continue;
-        const verdict = this.store.model(l.id)?.verdict;
+        const analysed = !!this.store.model(l.id);
         const reason = !s.enabled
           ? 'bot desligado'
           : !a.enabled
@@ -431,9 +444,9 @@ export class BoostBot {
               ? null
               : !onTarget(l.odds, s.targetOdds)
                 ? `odd diferente do alvo (${this.targetLabel(s)})`
-                : s.modelFilter && this.analyzer && verdict !== 'boa'
-                  ? verdict
-                    ? `modelo: aumentada ${verdict}`
+                : s.modelFilter && this.analyzer && !this.goodByHistory(l)
+                  ? analysed
+                    ? this.whyNotGood(l)
                     : 'modelo ainda analisando'
                   : null;
         if (!reason) continue;

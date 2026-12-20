@@ -178,6 +178,27 @@ test('bot aposta o máximo da promoção, uma vez por conta, e lista o que ficou
   store.close();
 });
 
+test('filtro do modelo: só pega se a odd for maior que 100/% de acerto do histórico (x > 100/y)', async () => {
+  const store = await BotStore.open(':memory:', 'segredo');
+  const calls: string[] = [];
+  const good = listing({ id: 'br365:77:4986475525', odds: 1.8 });
+  const weak = listing({ id: 'br365:78:4986475525', odds: 1.8, selection: 'Dire Dawa 2' });
+  const none = listing({ id: 'br365:79:4986475525', odds: 1.8, selection: 'Dire Dawa 3' });
+  const model = (l: PromoListing, pHist: number | null) =>
+    store.saveModel({ listingId: l.id, eventId: 18713014, site: 'br365', eventName: l.eventName, market: l.market, selection: l.selection, sport: 'Futebol', pick: null, odds: l.odds, baseOdds: 1.4, pMarket: null, pHist, histGames: 10, p: pHist, ev: null, verdict: null, notes: [], form: null, lrId: null, startTime: l.startTime ?? null, at: Date.now() });
+  model(good, 0.6); // 1,8 × 60% = 1,08 > 1 (precisa de mais de 55,6%)
+  model(weak, 0.55); // 1,8 × 55% = 0,99: não paga
+  const bot = new BoostBot(store, [SITE], () => [good, weak, none], () => fakeHttp(calls), OPTS, {} as never);
+  await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw', maxStake: '' });
+  bot.saveSettings(1, { enabled: true, acceptTerms: true, targetOdds: 1.8 });
+  await waitIdle(bot);
+  assert.deepEqual(store.bets(1, 0).map((b) => b.listingId), [good.id], 'só a que o histórico paga');
+  const reasons = new Map(bot.view(1).ignored.map((i) => [i.listingId, i.reason]));
+  assert.match(reasons.get(weak.id) ?? '', /abaixo do mínimo do histórico \(bateu 55%, a odd precisa passar de 1\.82\)/);
+  assert.equal(reasons.get(none.id), 'modelo ainda analisando', 'sem análise não pega');
+  store.close();
+});
+
 test('senha errada pausa a conta em vez de insistir', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
   const calls: string[] = [];

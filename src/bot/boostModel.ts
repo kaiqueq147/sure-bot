@@ -107,9 +107,18 @@ export interface BoostAnalysis {
 const SINGLE_MARGIN = 1.08;
 /** Peso máximo do histórico na mistura */
 const MAX_HIST_WEIGHT = 0.4;
-/** Veredito pelo histórico: boa se a aposta bateu em 70% ou mais dos jogos, fraca abaixo de 55%. */
-export const HIT_GOOD = 0.7;
-export const HIT_BAD = 0.55;
+/**
+ * Veredito pelo histórico, com a odd da aumentada (x) e a porcentagem em que a aposta bateu nos jogos
+ * recentes (y, em %): boa se x > 100/y, ou seja, odd × chance > 1 (valor esperado positivo pelas stats).
+ * Fraca se odd × chance fica abaixo de 0,825 (o que dava "bateu menos de 55%" na odd 1,50); o resto é neutra.
+ */
+export const BAD_VALUE = 0.825;
+
+/** A odd paga mais do que o histórico exige? x > 100/y. */
+export const beatsHistory = (odds: number, pHist: number | null | undefined): boolean => pHist != null && pHist > 0 && odds > 1 / pHist + 1e-9;
+
+/** Odd mínima que a aumentada precisa pagar para a chance do histórico compensar (100/y). */
+export const minOddsFor = (pHist: number): number | null => (pHist > 0 ? 1 / pHist : null);
 
 const norm = (s: string) =>
   s
@@ -478,7 +487,7 @@ export function sofaGame(e: SofaEvent, team: string): PastGame | null {
 
 /**
  * Mistura mercado + histórico (chance e valor, só informativos) e dá o veredito pelo histórico:
- * quantas vezes a aposta bateu nos jogos recentes. Sem histórico (props etc.), sem veredito.
+ * odd > 100/% de acerto nos jogos recentes (`beatsHistory`). Sem histórico (props etc.), sem veredito.
  */
 export function evaluate(odds: number, pMarket: number | null, hist: HistoryStats | null): { p: number | null; ev: number | null; verdict: Verdict | null } {
   if (pMarket === null && !hist) return { p: null, ev: null, verdict: null };
@@ -490,7 +499,7 @@ export function evaluate(odds: number, pMarket: number | null, hist: HistoryStat
     p = (1 - w) * pMarket + w * hist.p;
   }
   const ev = p * odds - 1;
-  const verdict: Verdict | null = !hist ? null : hist.p >= HIT_GOOD ? 'boa' : hist.p < HIT_BAD ? 'fraca' : 'neutra';
+  const verdict: Verdict | null = !hist ? null : beatsHistory(odds, hist.p) ? 'boa' : odds * hist.p < BAD_VALUE ? 'fraca' : 'neutra';
   return { p, ev, verdict };
 }
 

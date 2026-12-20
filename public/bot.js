@@ -51,7 +51,7 @@
         </div>
       </div>
       <p class="hint" id="bot-mode-hint"></p>
-      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas boas pelo histórico (bateram em 70% ou mais dos jogos)</label>
+      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas boas pelo histórico (odd maior que 100 ÷ % de acerto: bateu 70% pede odd acima de 1,43)</label>
     </section>
     <section class="box">
       <div class="box-head">

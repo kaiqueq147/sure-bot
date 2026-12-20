@@ -5,6 +5,8 @@ import { BotStore } from '../src/bot/BotStore.js';
 import type { BotSite, EventDetails } from '../src/bot/altenarBet.js';
 import {
   BoostAnalyzer,
+  beatsHistory,
+  minOddsFor,
   classifyPick,
   evaluate,
   historyProbability,
@@ -19,6 +21,17 @@ import {
 } from '../src/bot/boostModel.js';
 import type { HttpClient, HttpResponse } from '../src/sources/impit.js';
 import type { PromoListing } from '../src/types.js';
+
+test('regra do bot: pega se a odd é maior que 100/% de acerto das stats', () => {
+  assert.equal(beatsHistory(1.5, 0.67), true);
+  assert.equal(beatsHistory(1.5, 0.66), false, '66% pede mais de 1,515');
+  assert.equal(beatsHistory(1.5, 2 / 3), false, 'igual não conta');
+  assert.equal(beatsHistory(2.1, 0.5), true);
+  assert.equal(beatsHistory(1.5, null), false, 'sem histórico, não pega');
+  assert.equal(beatsHistory(1.5, 0), false);
+  assert.equal(minOddsFor(0.8), 1.25);
+  assert.equal(minOddsFor(0), null);
+});
 
 test('classifica vencedor, total e ambas marcam; props e linhas asiáticas ficam sem histórico', () => {
   assert.deepEqual(classifyPick('Vencedor do encontro', 'Valencia', 1), { kind: 'winner', side: 'home' });
@@ -88,10 +101,14 @@ test('histórico conta quantas vezes a aposta bateu e mistura com o mercado', ()
 
   const e = evaluate(2.3, 0.45, { p: 0.55, n: 20, notes: [] });
   assert.ok(Math.abs(e.p! - (0.6 * 0.45 + 0.4 * 0.55)) < 1e-9);
-  // O veredito vem só do histórico, não do valor.
-  assert.equal(e.verdict, 'neutra', 'bateu 55%');
-  assert.equal(evaluate(1.2, 0.5, { p: 0.7, n: 10, notes: [] }).verdict, 'boa', 'valor negativo, mas bateu 70%');
-  assert.equal(evaluate(3, 0.5, { p: 0.5, n: 10, notes: [] }).verdict, 'fraca', 'valor alto, mas bateu 50%');
+  // O veredito vem só do histórico e da odd: boa se odd > 100/% de acerto.
+  assert.equal(e.verdict, 'boa', '2,30 × 55% = 1,27');
+  assert.equal(evaluate(1.5, 0.5, { p: 0.7, n: 10, notes: [] }).verdict, 'boa', '70% > 66,7% (100/1,5)');
+  assert.equal(evaluate(1.5, 0.5, { p: 0.62, n: 10, notes: [] }).verdict, 'neutra', '62% não paga a odd 1,50, mas chega perto');
+  assert.equal(evaluate(1.5, 0.5, { p: 100 / 150, n: 10, notes: [] }).verdict, 'neutra', 'exatamente 100/y não é maior');
+  assert.equal(evaluate(1.2, 0.5, { p: 0.7, n: 10, notes: [] }).verdict, 'neutra', 'odd 1,20 pede mais de 83,3%');
+  assert.equal(evaluate(3, 0.5, { p: 0.5, n: 10, notes: [] }).verdict, 'boa', 'odd alta paga 50%');
+  assert.equal(evaluate(1.5, 0.5, { p: 0.5, n: 10, notes: [] }).verdict, 'fraca', '50% na odd 1,50');
   assert.equal(evaluate(2, 0.5, null).verdict, null, 'sem histórico, sem nota');
 });
 
