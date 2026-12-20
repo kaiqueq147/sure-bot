@@ -214,12 +214,12 @@ export interface SofaLineupPlayer {
   inPlay?: boolean;
 }
 export interface SofaLineups {
-  home?: { players?: SofaLineupPlayer[] };
-  away?: { players?: SofaLineupPlayer[] };
+  home?: { players?: SofaLineupPlayer[]; missingPlayers?: Array<{ player: { name: string; shortName?: string } }> };
+  away?: { players?: SofaLineupPlayer[]; missingPlayers?: Array<{ player: { name: string; shortName?: string } }> };
 }
 
 /** Estatística do jogador no jogo ao vivo (null se ainda não jogou; undefined se não achou). */
-export function lineupValue(lu: SofaLineups, e: SofaEvent, pick: PlayerPick): { name: string; value: number | null; court?: 'on' | 'off' } | undefined {
+export function lineupValue(lu: SofaLineups, e: SofaEvent, pick: PlayerPick): { name: string; value: number | null; court?: 'on' | 'off'; out?: boolean } | undefined {
   const want = norm(pick.player);
   const last = want.split(' ').pop() ?? want;
   const homeFirst = !pick.team || e.homeTeam.nameCode === pick.team || e.awayTeam.nameCode !== pick.team;
@@ -232,6 +232,11 @@ export function lineupValue(lu: SofaLineups, e: SofaEvent, pick: PlayerPick): { 
       });
       if (p) return { name: p.player.shortName ?? p.player.name, value: sofaPlayed(p.statistics) ? sofaValue(p.statistics!, pick.stat) : null, ...(typeof p.inPlay === 'boolean' ? { court: p.inPlay ? ('on' as const) : ('off' as const) } : {}) };
     }
+  }
+  // Desfalque (lesão, descanso): o Sofascore lista em missingPlayers e ele não entra em quadra.
+  for (const side of sides) {
+    const m = side?.missingPlayers?.find((x) => norm(x.player.name) === want);
+    if (m) return { name: m.player.shortName ?? m.player.name, value: null, out: true };
   }
   return undefined;
 }

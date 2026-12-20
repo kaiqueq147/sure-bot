@@ -232,3 +232,34 @@ test('basquete: aposta de jogador avisa quando ele entra e sai da quadra (inPlay
   assert.equal(last(), undefined);
   board.watch(new Set());
 });
+
+test('basquete: jogador na lista de desfalques aparece como fora do jogo (a casa anula)', async () => {
+  const ev: SofaEvent & Record<string, unknown> = {
+    id: 61,
+    startTimestamp: 0,
+    homeTeam: { id: 1, name: 'Denver Nuggets' },
+    awayTeam: { id: 2, name: 'Los Angeles Lakers' },
+    homeScore: { current: 36 },
+    awayScore: { current: 33 },
+    status: { type: 'inprogress', description: '2nd quarter' },
+  };
+  const lineups = {
+    home: { players: [{ player: { name: 'Nikola Jokić' }, statistics: { secondsPlayed: 600, points: 10 } }], missingPlayers: [] },
+    away: { players: [{ player: { name: 'Austin Reaves' }, statistics: { secondsPlayed: 500, points: 5 } }], missingPlayers: [{ player: { name: 'Luka Dončić', shortName: 'L. Dončić' } }] },
+  };
+  const sofa = { get: async (path: string) => (path.includes('events/live') ? { events: [ev] } : path.includes('lineups') ? lineups : null) } as unknown as Sofascore;
+  const feed = new SofaLive('ws://nunca');
+  feed.watchSports = () => undefined;
+  const bets: LiveBet[] = [
+    { listingId: 'd', eventName: 'Denver Nuggets vs. LA Lakers', market: 'Pontos (incluindo Prorrogação)', selection: 'Luka Doncic (LAL) mais 29,5', score: null, sport: 'Basquete', pick: null },
+    { listingId: 'j', eventName: 'Denver Nuggets vs. LA Lakers', market: 'Pontos (incluindo Prorrogação)', selection: 'Nikola Jokic (DEN) mais 29,5', score: null, sport: 'Basquete', pick: null },
+  ];
+  const pushed: LiveItem[][] = [];
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(items), { refreshMs: 3_600_000, lineupsMs: 0 });
+  board.watch(new Set([1]));
+  const textOf = (id: string) => pushed.flat().filter((i) => i.listingId === id).at(-1)?.live?.text;
+  for (let i = 0; i < 100 && !textOf('d')?.includes('fora do jogo'); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(textOf('d'), 'L. Dončić está fora do jogo (desfalque) · a casa costuma anular a aposta');
+  assert.equal(textOf('j'), '10 de 30 pontos · faltam 20', 'quem joga segue normal');
+  board.watch(new Set());
+});

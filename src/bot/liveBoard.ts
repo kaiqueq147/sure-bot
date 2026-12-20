@@ -224,6 +224,10 @@ export class LiveBoard {
     if (w.player) {
       const lu = this.lineups.get(e.id)?.value;
       const hit = lu ? lineupValue(lu, e, w.player) : undefined;
+      if (hit?.out) {
+        w.live = { state: 'even', text: `${hit.name} está fora do jogo (desfalque) · a casa costuma anular a aposta`, ...base };
+        return;
+      }
       // Em quadra ou no banco: só no basquete, com a bola rolando (no intervalo e depois do jogo a informação não vale).
       const playing = w.slug === 'basketball' && e.status?.type === 'inprogress' && !/half|pause|break|interval/i.test(e.status.description ?? '');
       const court = playing ? (hit ? hit.court : w.live?.court) : undefined;
