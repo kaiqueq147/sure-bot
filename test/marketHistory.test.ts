@@ -158,7 +158,7 @@ test('busca do Sofascore: time principal masculino, nome igual só se relevante,
   const player = (name: string) => ({ type: 'player', entity: { id: name.length, name, team: { sport: { slug: 'football' } } } });
   const soccer = (p: string) => ({ sport: 'soccer' as const, player: p, stat: 'g' as const, line: 0.5, over: true });
   const hits = [player('Gabriel Sadrak de Carvalho Muniz'), player('Rodrigo Muniz')];
-  assert.deepEqual(pickSofaPlayer(hits, soccer('Rodrigo Muniz Carvalho')), { id: 13, name: 'Rodrigo Muniz', rank: 1 });
+  assert.deepEqual(pickSofaPlayer(hits, soccer('Rodrigo Muniz Carvalho')), { id: 13, name: 'Rodrigo Muniz', rank: 1, teamId: undefined });
   assert.equal(pickSofaPlayer([player('Noni Madueke')], soccer('Chukwunonso Madueke'))?.rank, 2);
   assert.equal(pickSofaPlayer([player('Kai Havertz')], soccer('Chukwunonso Madueke')), null);
 });
