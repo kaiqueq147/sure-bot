@@ -10,7 +10,6 @@ import {
   ESPN_COMMON,
   ESPN_SEARCH,
   gamelogValues,
-  isPlayerSelection,
   parsePlayerPick,
   pickAthlete,
   pickSofaPlayer,
@@ -25,6 +24,7 @@ import {
   type PlayerHistory,
   type PlayerPick,
 } from './playerStats.js';
+import { chanceOf, DEFAULT_MIN_EV, fairFromPrices, singleChance, valueReject, type Quality, type Signals, type ValueModel } from './valueModel.js';
 
 const log = createLogger('modelo');
 
@@ -36,9 +36,7 @@ const log = createLogger('modelo');
  *  - Histórico (24liveresults, a fonte de estatísticas do próprio widget da Altenar):
  *    a tabela da liga traz os jogos recentes de cada time com placar, e os "fun facts" trazem
  *    vitórias e médias dos últimos 20 jogos. Conta quantas vezes a aposta teria batido.
- *  - Probabilidade final = mistura dos dois (o histórico pesa até 40%, conforme o número de jogos).
- *  - Valor esperado = p × odd aumentada − 1 (informativo).
- *  - Veredito pelo histórico: boa com 70%+ de acerto, neutra de 55% a 70%, fraca abaixo de 55%.
+ *  - Chance final, valor esperado e veredito: `valueModel.ts` (mercado, outras casas e histórico).
  *
  * Vencedor, total do jogo e ambas marcam usam primeiro a tabela da liga (24liveresults). Os outros
  * mercados (chutes, escanteios, cartões, placar exato, tempos, intervalo/final, handicap, dupla
@@ -98,54 +96,14 @@ export interface BoostAnalysis {
   p: number | null;
   ev: number | null;
   verdict: Verdict | null;
+  /** O que entrou na conta da chance (null = sem odd normal) */
+  signals: Signals | null;
   notes: string[];
   /** Forma recente: V/E/D dos últimos 5 de cada time e os jogos */
   form?: Form;
   lrId: number | null;
   sport: string | null;
   at: number;
-}
-
-/** Margem estimada quando o mercado tem uma odd só (props de jogador são mais caras). */
-const SINGLE_MARGIN = 1.08;
-/** Peso máximo do histórico na mistura */
-const MAX_HIST_WEIGHT = 0.4;
-/**
- * Veredito pelo histórico, com a odd da aumentada (x) e a porcentagem em que a aposta bateu nos jogos
- * recentes (y, em %): boa se x > 100/y, ou seja, odd × chance > 1 (valor esperado positivo pelas stats).
- * Fraca se odd × chance fica abaixo de 0,825 (o que dava "bateu menos de 55%" na odd 1,50); o resto é neutra.
- */
-export const BAD_VALUE = 0.825;
-
-/** A odd paga mais do que o histórico exige? x > 100/y. */
-export const beatsHistory = (odds: number, pHist: number | null | undefined): boolean => pHist != null && pHist > 0 && odds > 1 / pHist + 1e-9;
-
-/** Odd mínima que a aumentada precisa pagar para a chance do histórico compensar (100/y). */
-export const minOddsFor = (pHist: number): number | null => (pHist > 0 ? 1 / pHist : null);
-
-type HitModel = { pHist: number | null; histGames: number; p: number | null; form?: Form | null };
-
-/** Acerto mínimo do histórico (%) para o bot apostar sozinho, e a faixa aceita nos ajustes. */
-export const DEFAULT_MIN_HIT = 80;
-export const MIN_HIT_RANGE = [50, 99] as const;
-/** Menos jogos que isto não sustentam a porcentagem (4 de 5 também é "80%"). */
-export const MIN_HIT_GAMES = 10;
-
-/**
- * Por que o bot não pega a aumentada no automático (null = pega). Precisa de tudo:
- *  - histórico lido de verdade, com 10+ jogos e acerto a partir do mínimo do usuário;
- *  - odd × chance > 1, com a chance que junta mercado e histórico (`p`). O histórico sozinho é
- *    otimista: na NBA, quem bateu 80% de 20 jogos bate ~77% no seguinte.
- */
-export function rejectReason(b: { odds: number; selection: string }, m: HitModel | undefined, minHit: number): string | null {
-  if (m?.form?.player?.out) return `modelo: ${m.form.player.name} está fora do jogo (desfalque)`;
-  if (m?.pHist == null || (isPlayerSelection(b.selection) && !m.form?.player)) return 'modelo: sem histórico para esta aposta';
-  const pc = (v: number) => `${(Math.floor(v * 1000 + 1e-6) / 10).toLocaleString('pt-BR')}%`;
-  if (m.pHist * 100 < minHit - 1e-9) return `modelo: bateu ${pc(m.pHist)} no histórico, abaixo do mínimo de ${minHit}%`;
-  if (m.histGames < MIN_HIT_GAMES) return `modelo: só ${m.histGames} jogos no histórico (mínimo ${MIN_HIT_GAMES})`;
-  const p = m.p ?? m.pHist;
-  if (!beatsHistory(b.odds, p)) return `modelo: a odd não paga o risco (chance de ${pc(p)} com o mercado, precisa passar de ${(1 / p).toFixed(2)})`;
-  return null;
 }
 
 const norm = (s: string) =>
@@ -203,7 +161,7 @@ const oddIdsOf = (m: { oddIds?: number[]; desktopOddIds?: number[][]; mobileOddI
 ];
 
 /** Odd normal e probabilidade justa (sem margem) da seleção. */
-export function marketProbability(d: EventDetails, oddId: number): { base: number; p: number; fair: boolean; market: string; typeId?: number; sv?: string } | null {
+export function marketProbability(d: EventDetails, oddId: number): { base: number; p: number; quality: Quality; market: string; typeId?: number; sv?: string } | null {
   const odd = d.odds?.find((o) => o.id === oddId);
   if (!odd || !(odd.price > 1)) return null;
   const market = [...(d.markets ?? []), ...(d.childMarkets ?? [])].find((m) => oddIdsOf(m).includes(oddId));
@@ -218,8 +176,8 @@ export function marketProbability(d: EventDetails, oddId: number): { base: numbe
   const prices = (same.length >= 2 ? same : others).map((o) => o.price);
   const book = prices.reduce((a, v) => a + 1 / v, 0);
   // Margem plausível (0-25%): senão o mercado não fecha (linhas misturadas, odd faltando).
-  if (prices.length >= 2 && book >= 1 && book <= 1.25) return { base: odd.price, p: 1 / odd.price / book, fair: true, market: market?.name ?? '', typeId: odd.typeId, sv };
-  return { base: odd.price, p: 1 / odd.price / SINGLE_MARGIN, fair: false, market: market?.name ?? '', typeId: odd.typeId, sv };
+  if (prices.length >= 2 && book >= 1 && book <= 1.25) return { base: odd.price, p: fairFromPrices([odd.price, ...(same.length >= 2 ? same : others).filter((o) => o.id !== oddId).map((o) => o.price)]), quality: 'justa', market: market?.name ?? '', typeId: odd.typeId, sv };
+  return { base: odd.price, ...singleChance(d, odd, market?.name ?? ''), market: market?.name ?? '', typeId: odd.typeId, sv };
 }
 
 // ---------------------------------------------------------------- histórico
@@ -514,21 +472,14 @@ export function sofaGame(e: SofaEvent, team: string): PastGame | null {
 }
 
 /**
- * Mistura mercado + histórico (chance e valor, só informativos) e dá o veredito pelo histórico:
- * odd > 100/% de acerto nos jogos recentes (`beatsHistory`). Sem histórico (props etc.), sem veredito.
+ * Chance, valor esperado e veredito pelo modelo de valor (`valueModel.ts`): boa = o bot pegaria com o
+ * ganho mínimo padrão; fraca = a odd não paga a chance; o resto é neutra. Sem odd normal, sem veredito.
  */
-export function evaluate(odds: number, pMarket: number | null, hist: HistoryStats | null): { p: number | null; ev: number | null; verdict: Verdict | null } {
-  if (pMarket === null && !hist) return { p: null, ev: null, verdict: null };
-  let p: number;
-  if (pMarket === null) p = hist!.p;
-  else if (!hist) p = pMarket;
-  else {
-    const w = Math.min(MAX_HIST_WEIGHT, hist.n / 50);
-    p = (1 - w) * pMarket + w * hist.p;
-  }
-  const ev = p * odds - 1;
-  const verdict: Verdict | null = !hist ? null : beatsHistory(odds, hist.p) ? 'boa' : odds * hist.p < BAD_VALUE ? 'fraca' : 'neutra';
-  return { p, ev, verdict };
+export function evaluate(b: { odds: number; selection: string }, m: ValueModel): { p: number | null; ev: number | null; verdict: Verdict | null } {
+  if (!m.signals) return { p: null, ev: null, verdict: null };
+  const p = chanceOf(m.signals);
+  const ev = p * b.odds - 1;
+  return { p, ev, verdict: valueReject(b, m, DEFAULT_MIN_EV) === null ? 'boa' : ev < 0 ? 'fraca' : 'neutra' };
 }
 
 /** A aposta bateu? (placar do tempo normal). `null` = não dá para dizer. */
@@ -575,6 +526,8 @@ export class BoostAnalyzer {
     private readonly widgetBase: (book: string) => { base: string; integration: string; siteUrl: string } | undefined,
     /** Sofascore (com a chave do 2captcha): jogadores e times de todos os esportes e eSports */
     private readonly sofa?: Sofascore,
+    /** Chance justa da mesma seleção nas outras casas (mercados de time pareados) */
+    private readonly books?: (listingId: string) => { p: number; n: number } | null,
   ) {}
 
   /** Jogador pelo Sofascore: jogos em que entrou em quadra/campo, com a estatística da aposta. */
@@ -750,7 +703,7 @@ export class BoostAnalyzer {
     for (const [i, { pick, text }] of q.players.entries()) {
       const ph = phs[i]!;
       if (!ph || ph.n < MIN_GAMES) return { hist: null, notes: [`${pick.player}: ${ph ? `só ${ph.n} jogos` : 'sem histórico'}`] };
-      p *= rate(ph.hits, ph.n);
+      p *= ph.chance;
       hit *= ph.hits / ph.n;
       n = Math.min(n, ph.n);
       parts++;
@@ -889,20 +842,23 @@ export class BoostAnalyzer {
       p: null,
       ev: null,
       verdict: null,
+      signals: null,
       notes: [],
       lrId: null,
       sport: l.sport ?? l.game ?? null,
       at: Date.now(),
     };
     const details = await this.eventDetails(l.book, target.eventId).catch(() => null);
+    let quality: Quality = 'estimada';
     const mk = details ? marketProbability(details, target.oddId) : null;
     if (mk) {
       out.baseOdds = mk.base;
       out.pMarket = mk.p;
       out.pick = classifyPick(mk.market || l.market, l.selection, mk.typeId, mk.sv);
-      if (!mk.fair) out.notes.push('mercado de uma odd só: margem da casa estimada');
+      quality = mk.quality;
+      if (quality === 'estimada') out.notes.push('mercado de uma odd só: margem da casa estimada');
     } else if (l.baseOdds && l.baseOdds > 1) {
-      out.pMarket = 1 / l.baseOdds / SINGLE_MARGIN;
+      out.pMarket = singleChance({ id: 0, name: '' }, { price: l.baseOdds, name: l.selection }, l.market).p;
       out.pick = classifyPick(l.market, l.selection);
       out.notes.push('odd normal da lista (jogo não carregou)');
     } else out.pick = classifyPick(l.market, l.selection);
@@ -959,7 +915,7 @@ export class BoostAnalyzer {
         if (ph && ph.n >= MIN_GAMES) {
           const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
           hist = {
-            p: rate(ph.hits, ph.n),
+            p: ph.chance,
             hit: ph.hits / ph.n,
             n: ph.n,
             notes: [`${ph.name}: ${ph.over ? 'mais' : 'menos'} de ${fmt(ph.line)} ${STAT_LABEL[ph.stat]} em ${ph.hits} dos últimos ${ph.n} jogos (média ${fmt(ph.avg)})`],
@@ -974,7 +930,12 @@ export class BoostAnalyzer {
       out.notes.unshift(...hist.notes);
     } else if (out.pick && !out.notes.some((n) => /histórico/.test(n))) out.notes.push('sem histórico do jogo na fonte de estatísticas');
     else if (!out.notes.some((n) => /histórico/.test(n))) out.notes.push('mercado sem histórico (jogador, parcial ou handicap): só o mercado');
-    Object.assign(out, evaluate(l.odds, out.pMarket, hist));
+    if (out.pMarket != null) {
+      const others = this.books?.(l.id) ?? null;
+      out.signals = { market: out.pMarket, quality, hist: hist?.p ?? null, histGames: hist?.n ?? 0, books: others?.p ?? null, booksN: others?.n ?? 0 };
+      if (others) out.notes.push(`${others.n} ${others.n === 1 ? 'outra casa dá' : 'outras casas dão'} ${Math.round(others.p * 100)}% de chance`);
+    }
+    Object.assign(out, evaluate(l, out));
     // Desfalque: não joga, a casa anula; o bot não pega e o alerta mostra como fraca.
     if (out.form?.player?.out) {
       out.verdict = 'fraca';

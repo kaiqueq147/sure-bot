@@ -51,7 +51,7 @@
         </div>
       </div>
       <p class="hint" id="bot-mode-hint"></p>
-      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que bateram pelo menos <input type="number" id="bot-min-hit" min="50" max="99" step="1" inputmode="numeric" style="width:4.5em" aria-label="Acerto mínimo no histórico, em %" /> % dos últimos jogos (10+ jogos e odd que pague o risco)</label>
+      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que têm valor: ganho esperado de pelo menos <input type="number" id="bot-min-ev" min="0" max="50" step="0.5" inputmode="decimal" style="width:4.5em" aria-label="Ganho esperado mínimo, em %" /> %</label>
     </section>
     <section class="box">
       <div class="box-head">
@@ -88,7 +88,7 @@
       </div>
       <div class="reasons" id="bot-open-sites" role="group" aria-label="Filtrar por casa"></div>
       <ul class="bets" id="bot-open"></ul>
-      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Boa = a aposta bateu em 70% ou mais dos jogos recentes dos times; neutra, de 55% a 70%; fraca, abaixo de 55%. Sem histórico (jogador, parcial, handicap) não tem nota.</p>
+      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Valor = chance × odd aumentada − 1. A chance junta a odd normal sem a margem da casa, as outras casas (quando há) e os jogos recentes. Boa = passa do valor mínimo que você escolheu; sem histórico ou com margem estimada, o mínimo sobe 3 pontos.</p>
     </section>
     <section class="box" id="bot-results-box" hidden>
       <div class="res-controls">
@@ -236,8 +236,8 @@
         : 'Automático: o bot aposta nas aumentadas com uma das odds alvo. Você também pode escolher outras à mão.';
     $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
     $('bot-model-filter').checked = s.modelFilter;
-    if (document.activeElement !== $('bot-min-hit')) $('bot-min-hit').value = s.minHit;
-    $('bot-min-hit').disabled = !s.modelFilter;
+    if (document.activeElement !== $('bot-min-ev')) $('bot-min-ev').value = s.minEv;
+    $('bot-min-ev').disabled = !s.modelFilter;
     const sel = $('bot-add-site');
     if (!sel.options.length) sel.innerHTML = state.sites.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
   }
@@ -417,15 +417,18 @@
   const VERDICT = { boa: 'Boa', neutra: 'Neutra', fraca: 'Fraca' };
 
   function analysisHtml(a) {
-    if (!a) return '<div class="an pending">Analisando o histórico…</div>';
+    if (!a) return '<div class="an pending">Analisando…</div>';
     const form = a.form && (a.form.home || a.form.away) ? `<span class="an-form" title="Últimos 5 jogos, mais recente à esquerda">forma ${esc(a.form.home || '—')} x ${esc(a.form.away || '—')}</span>` : '';
     // Mesma regra do bot automático (`blocked` = por que ele não pega).
-    const cls = a.pHist == null ? 'none' : a.blocked ? 'fraca' : 'boa';
+    const none = !a.signals;
+    const cls = none ? 'none' : a.blocked ? 'fraca' : 'boa';
+    const ev = a.ev == null ? '' : `${a.ev >= 0 ? '+' : ''}${pct(a.ev, 1)}`;
     return `<div class="an ${cls}">
-  <span class="tag v-${cls}">${a.pHist == null ? 'Sem análise' : a.blocked ? 'Fora da regra' : 'Boa'}</span>
+  <span class="tag v-${cls}">${none ? 'Sem análise' : a.blocked ? 'Fora da regra' : 'Boa'}</span>
+  ${none ? '' : `<span>valor <strong>${ev}</strong> · chance ${pct(a.p)}</span>`}
   <span>${a.pHist == null ? 'sem histórico' : `bateu ${pct(a.pHist)} em ${a.histGames} jogos`}</span>
   ${form}
-</div>${a.blocked && a.pHist != null ? `<p class="an-notes">${esc(a.blocked.replace(/^modelo: /, ''))}</p>` : ''}${a.notes?.length ? `<p class="an-notes">${a.notes.slice(0, 3).map(esc).join(' · ')}</p>` : ''}`;
+</div>${a.blocked && !none ? `<p class="an-notes">${esc(a.blocked.replace(/^modelo: /, ''))}</p>` : ''}${a.notes?.length ? `<p class="an-notes">${a.notes.slice(0, 3).map(esc).join(' · ')}</p>` : ''}`;
   }
 
   function openItems() {
@@ -1303,9 +1306,9 @@
         await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas abertas".' : 'Modo automático.');
       });
     $('bot-model-filter').addEventListener('change', (e) =>
-      act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas boas pelo histórico.' : 'Filtro do histórico desligado.'),
+      act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas com valor.' : 'Filtro de valor desligado.'),
     );
-    $('bot-min-hit').addEventListener('change', (e) => act(() => api('bot-settings', { minHit: e.target.value }), `Acerto mínimo: ${e.target.value}%.`));
+    $('bot-min-ev').addEventListener('change', (e) => act(() => api('bot-settings', { minEv: e.target.value }), `Valor mínimo: ${e.target.value}%.`));
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
     const openSegs = document.querySelectorAll('#tab-bot [data-of]');
     for (const b of openSegs)

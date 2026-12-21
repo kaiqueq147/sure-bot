@@ -146,6 +146,13 @@ test('BoostEngine: usa a melhor odd de outra casa pareada para cobrir', async ()
   const barca = engine.list().find((o: Opportunity) => o.id.endsWith(':o-barca'))!;
   assert.deepEqual(barca.legs.map((l) => `${l.book}:${l.side}@${l.odds}`), ['stake:A@2.86', 'golazo:D@4.5', 'cloudbet:A@3.3']);
   assert.equal(new Set(barca.legs.map((l) => l.book)).size, 3);
+  // Chance justa do Barcelona nas outras casas (Cloudbet com os times invertidos), sem a margem.
+  const fair = (home: number, draw: number, away: number) => 1 / home / (1 / home + 1 / draw + 1 / away);
+  const id = offers.find((o) => o.id.endsWith(':o-barca'))!.id;
+  const c = engine.consensus(id)!;
+  assert.equal(c.n, 2);
+  assert.ok(Math.abs(c.p - (fair(1.95, 4.6, 3.3) + fair(1.9, 4.5, 3.2)) / 2) < 1e-9);
+  assert.equal(engine.consensus('nao-existe'), null);
   engine.stop();
 });
 

@@ -5,9 +5,6 @@ import { BotStore } from '../src/bot/BotStore.js';
 import type { BotSite, EventDetails } from '../src/bot/altenarBet.js';
 import {
   BoostAnalyzer,
-  beatsHistory,
-  rejectReason,
-  minOddsFor,
   classifyPick,
   evaluate,
   historyProbability,
@@ -20,38 +17,9 @@ import {
   type LrTable,
   type PastGame,
 } from '../src/bot/boostModel.js';
+import { valueReject } from '../src/bot/valueModel.js';
 import type { HttpClient, HttpResponse } from '../src/sources/impit.js';
 import type { PromoListing } from '../src/types.js';
-
-test('regra do bot: 80%+ no histórico, 10+ jogos, odd que paga e jogador lido de verdade', () => {
-  const m = (o: object) => ({ pHist: 0.85, histGames: 20, p: 0.75, form: null, ...o });
-  const b = { odds: 1.5, selection: 'Mais de 2,5' };
-  assert.equal(rejectReason(b, m({}), 80), null);
-  assert.match(rejectReason(b, m({ pHist: 0.799 }), 80)!, /bateu 79,9%/);
-  assert.match(rejectReason(b, m({ histGames: 5 }), 80)!, /só 5 jogos/);
-  assert.match(rejectReason(b, m({ p: 0.66 }), 80)!, /não paga/, '66% × 1,50 = 0,99');
-  assert.match(rejectReason(b, undefined, 80)!, /sem histórico/);
-  // Análise antiga que leu o jogador como total do jogo (98% falso): não pega.
-  assert.match(rejectReason({ odds: 1.5, selection: 'Isaiah Joe (DET) mais 1,5' }, m({ pHist: 0.98 }), 80)!, /sem histórico/);
-});
-
-test('corte usa a frequência crua: time com 16 de 20 é 80%, como o jogador', () => {
-  const games = Array.from({ length: 20 }, (_, k) => ({ for: k < 16 ? 2 : 0, against: 1, home: true, at: k }));
-  const h = historyProbability({ kind: 'total', over: true, line: 2.5 }, { name: 'A', games }, { name: 'B', games })!;
-  assert.equal(h.hit, 0.8);
-  assert.ok(h.p < 0.8, 'a chance da mistura segue suavizada');
-});
-
-test('odd maior que 100/% de acerto das stats', () => {
-  assert.equal(beatsHistory(1.5, 0.67), true);
-  assert.equal(beatsHistory(1.5, 0.66), false, '66% pede mais de 1,515');
-  assert.equal(beatsHistory(1.5, 2 / 3), false, 'igual não conta');
-  assert.equal(beatsHistory(2.1, 0.5), true);
-  assert.equal(beatsHistory(1.5, null), false, 'sem histórico, não pega');
-  assert.equal(beatsHistory(1.5, 0), false);
-  assert.equal(minOddsFor(0.8), 1.25);
-  assert.equal(minOddsFor(0), null);
-});
 
 test('classifica vencedor, total e ambas marcam; props e linhas asiáticas ficam sem histórico', () => {
   assert.deepEqual(classifyPick('Vencedor do encontro', 'Valencia', 1), { kind: 'winner', side: 'home' });
@@ -89,13 +57,13 @@ const DETAILS: EventDetails = {
 test('probabilidade do mercado tira a margem e só compara odds da mesma linha', () => {
   const w = marketProbability(DETAILS, 101)!;
   const book = 1 / 2 + 1 / 3.4 + 1 / 3.8;
-  assert.ok(w.fair);
+  assert.equal(w.quality, 'justa');
   assert.ok(Math.abs(w.p - 0.5 / book) < 1e-9);
   const t = marketProbability(DETAILS, 203)!;
   assert.ok(Math.abs(t.p - 0.5) < 1e-9, 'Mais/Menos de 2,5 a 1,90 cada = 50%');
   const one = marketProbability(DETAILS, 301)!;
-  assert.equal(one.fair, false);
-  assert.ok(Math.abs(one.p - 1 / 3 / 1.08) < 1e-9);
+  assert.equal(one.quality, 'estimada');
+  assert.ok(Math.abs(one.p - 1 / 3 / 1.15) < 1e-9);
 });
 
 const g = (f: number, a: number, i: number): PastGame => ({ for: f, against: a, home: i % 2 === 0, at: 1_000_000 - i });
@@ -119,17 +87,15 @@ test('histórico conta quantas vezes a aposta bateu e mistura com o mercado', ()
   const w20 = historyProbability({ kind: 'winner', side: 'home' }, { ...home, fun: fun.A }, { ...away, fun: fun.B })!;
   assert.equal(w20.n, 20);
 
-  const e = evaluate(2.3, 0.45, { p: 0.55, n: 20, notes: [] });
-  assert.ok(Math.abs(e.p! - (0.6 * 0.45 + 0.4 * 0.55)) < 1e-9);
-  // O veredito vem só do histórico e da odd: boa se odd > 100/% de acerto.
-  assert.equal(e.verdict, 'boa', '2,30 × 55% = 1,27');
-  assert.equal(evaluate(1.5, 0.5, { p: 0.7, n: 10, notes: [] }).verdict, 'boa', '70% > 66,7% (100/1,5)');
-  assert.equal(evaluate(1.5, 0.5, { p: 0.62, n: 10, notes: [] }).verdict, 'neutra', '62% não paga a odd 1,50, mas chega perto');
-  assert.equal(evaluate(1.5, 0.5, { p: 100 / 150, n: 10, notes: [] }).verdict, 'neutra', 'exatamente 100/y não é maior');
-  assert.equal(evaluate(1.2, 0.5, { p: 0.7, n: 10, notes: [] }).verdict, 'neutra', 'odd 1,20 pede mais de 83,3%');
-  assert.equal(evaluate(3, 0.5, { p: 0.5, n: 10, notes: [] }).verdict, 'boa', 'odd alta paga 50%');
-  assert.equal(evaluate(1.5, 0.5, { p: 0.5, n: 10, notes: [] }).verdict, 'fraca', '50% na odd 1,50');
-  assert.equal(evaluate(2, 0.5, null).verdict, null, 'sem histórico, sem nota');
+  const signals = { market: 0.72, quality: 'justa' as const, hist: 0.75, histGames: 20, books: null, booksN: 0 };
+  const b = (odds: number) => ({ odds, selection: 'Mais de 2,5' });
+  const e = evaluate(b(1.5), { signals });
+  assert.ok(e.p! > 0.72 && e.p! < 0.75);
+  assert.ok(Math.abs(e.ev! - (e.p! * 1.5 - 1)) < 1e-9);
+  assert.equal(e.verdict, 'boa');
+  assert.equal(evaluate(b(1.4), { signals }).verdict, 'neutra', 'paga, mas menos que o mínimo');
+  assert.equal(evaluate(b(1.3), { signals }).verdict, 'fraca');
+  assert.equal(evaluate(b(2), { signals: null }).verdict, null, 'sem odd normal, sem nota');
 });
 
 test('tabela da liga: jogos do time antes do jogo e números da temporada', () => {
@@ -260,7 +226,7 @@ async function idle(bot: BoostBot) {
   for (let i = 0; i < 200 && (bot as unknown as { running: boolean }).running; i++) await new Promise((r) => setTimeout(r, 5));
 }
 
-test('modo manual só aposta o que foi escolhido; a análise pelo histórico filtra', async () => {
+test('modo manual só aposta o que foi escolhido; o modelo de valor filtra', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
   const state = { ended: false };
   const http = fakeSources(state);
@@ -280,7 +246,8 @@ test('modo manual só aposta o que foi escolhido; a análise pelo histórico fil
   const view = bot.view(1);
   assert.equal(view.open.length, 2);
   const win = view.open.find((o) => o.listingId === 'br365:77:101')!;
-  assert.equal(win.analysis?.verdict, 'boa', 'A vence sempre, B perde sempre, odd 2,3 sobre 2,0');
+  assert.ok(win.analysis!.signals!.market < 0.5);
+  assert.match(win.analysis!.blocked!, /chance de/, '6 jogos não bastam como histórico e o mercado dá menos de 55%');
   assert.match(win.analysis!.notes[0]!, /A venceu 6 de 6/);
 
   assert.ok('error' in bot.pick(1, { listingId: 'br365:nao-existe' }));
@@ -292,7 +259,7 @@ test('modo manual só aposta o que foi escolhido; a análise pelo histórico fil
   bot.saveSettings(1, { mode: 'auto', modelFilter: true });
   await idle(bot);
   const total = store.model('br365:78:203')!;
-  assert.equal(http.placed.includes('203'), rejectReason({ odds: total.odds, selection: total.selection }, total, 80) === null);
+  assert.equal(http.placed.includes('203'), valueReject(total, total, 5) === null);
 
   store.close();
 });
@@ -342,7 +309,7 @@ test('fila do modelo: a aumentada nova passa na frente das vencidas e dos "Criar
   const analyzer = {
     analyze: async (l: PromoListing) => {
       order.push(l.id);
-      return { listingId: l.id, eventId: 1, pick: null, odds: l.odds, baseOdds: null, pMarket: null, pHist: null, histGames: 0, p: null, ev: null, verdict: null, notes: [], lrId: null, sport: null, at: Date.now() };
+      return { listingId: l.id, eventId: 1, pick: null, odds: l.odds, baseOdds: null, pMarket: null, pHist: null, histGames: 0, p: null, ev: null, verdict: null, signals: null, notes: [], lrId: null, sport: null, at: Date.now() };
     },
   };
   const bot = new BoostBot(store, [SITE], () => list, () => ({}) as HttpClient, { intervalMs: 60_000, retryMs: 300_000, maxAttempts: 3, probeStake: 10, floorOdds: 1.01, modelIntervalMs: 0 }, analyzer as unknown as BoostAnalyzer);
@@ -369,7 +336,7 @@ test('alertAnalyses dá o mesmo que alertAnalysis promoção a promoção', asyn
   ];
   const model = (l: PromoListing, odds: number) => ({
     listingId: l.id, eventId: 1, pick: null, odds, baseOdds: null, pMarket: null, pHist: null, histGames: 0, p: 0.5, ev: 0.1, verdict: 'boa' as const,
-    notes: [], lrId: null, sport: null, at: now, form: null, site: l.book, eventName: l.eventName, market: l.market, selection: l.selection, startTime: l.startTime ?? null,
+    signals: null, notes: [], lrId: null, sport: null, at: now, form: null, site: l.book, eventName: l.eventName, market: l.market, selection: l.selection, startTime: l.startTime ?? null,
   });
   store.saveModel(model(list[0], list[0].odds));
   store.saveModel(model(list[1], 2.3));

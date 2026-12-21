@@ -5,7 +5,8 @@ import { drawLabel, isHandicapType, isOrderIndependent, marketKey, WINNER } from
 import { indexRight, matchIndexed, type MatchOptions, type RightIndex } from '../matching/matcher.js';
 import type { BoostOffer } from '../sources/stakeBoosts.js';
 import type { BookId, BoostInfo, ClosedReason, Game, Leg, Opportunity, Quote } from '../types.js';
-import { acceptPct, effectiveOdds, episodeStart, profitPct } from './math.js';
+import { acceptPct, effectiveOdds, episodeStart, fairProbA, profitPct } from './math.js';
+import { fairProbs3, orient } from './threeWay.js';
 import { isAnchor, isThreeWay } from './ArbitrageEngine.js';
 
 export interface BoostEngineOptions {
@@ -44,6 +45,8 @@ interface Pick {
  *
  * Mesma API de eventos dos outros motores: `opportunity` (Opportunity) e `closed` (id, reason).
  */
+/** Casas com as odds da Altenar */
+const SAME_FEED: ReadonlySet<BookId> = new Set(['altenar', 'play99', 'br365', 'trunfo', 'velvetspin', 'betarobet', 'betou']);
 /** Nome da casa nos avisos */
 const bookOf = (o: BoostOffer): BookId => o.book ?? 'stake';
 /** Jogo da casa da aumentada (os ids de jogo só são únicos dentro da casa) */
@@ -169,6 +172,45 @@ export class BoostEngine extends EventEmitter {
     }
     this.covers = covers;
     this.evaluate();
+  }
+
+  /**
+   * Chance justa (sem margem) da seleção aumentada nas outras casas pareadas: a mediana e quantas são.
+   * As casas da Altenar ficam de fora: é a mesma fonte de preço, não confirma nada.
+   */
+  consensus(id: string, now = Date.now()): { p: number; n: number } | null {
+    const o = this.offers.find((x) => x.id === id);
+    if (!o) return null;
+    const boosted = o.outcomes.find((x) => x.id === o.boostedOutcomeId);
+    const ps: number[] = [];
+    for (const c of this.covers.get(fixtureKey(o)) ?? []) {
+      let q = this.store.get(c.key);
+      let side: 'A' | 'B' | 'D';
+      let threeWay: boolean;
+      if (o.spec && o.side) {
+        const swapped = !isOrderIndependent(o.spec.type) && c.swapped;
+        const want = isHandicapType(o.spec.type) && swapped ? { ...o.spec, line: -o.spec.line! } : o.spec;
+        q = this.store.get(`${c.key}:${marketKey(want)}`);
+        side = o.side === 'D' || !swapped ? o.side : o.side === 'A' ? 'B' : 'A';
+        threeWay = o.spec.type === 'result3';
+      } else {
+        if (!boosted || boosted.role === 'other') return null;
+        side = this.sideFor(boosted.role, c.swapped);
+        threeWay = o.outcomes.length === 3;
+      }
+      if (!q || SAME_FEED.has(q.book) || !this.store.isFresh(q, now) || isThreeWay(q) !== threeWay) continue;
+      if (threeWay) {
+        const odds = orient(q, false);
+        if (odds) ps.push(fairProbs3(odds)[side === 'A' ? 'home' : side === 'B' ? 'away' : 'draw']);
+      } else if (q.oddsA && q.oddsB && q.oddsA > 1 && q.oddsB > 1) {
+        const a = fairProbA(q.oddsA, q.oddsB);
+        ps.push(side === 'A' ? a : 1 - a);
+      }
+    }
+    if (!ps.length) return null;
+    ps.sort((x, y) => x - y);
+    const i = ps.length >> 1;
+    return { p: ps.length % 2 ? ps[i]! : (ps[i - 1]! + ps[i]!) / 2, n: ps.length };
   }
 
   /** Odd de outra casa para um resultado do jogo da Stake, já na orientação da Stake. */

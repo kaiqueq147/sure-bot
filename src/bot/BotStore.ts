@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import { prepared } from '../core/sqlite.js';
-import { DEFAULT_MIN_HIT, type Form, type Pick, type Verdict } from './boostModel.js';
+import type { Form, Pick, Verdict } from './boostModel.js';
+import { DEFAULT_MIN_EV, type Signals } from './valueModel.js';
 import type { LiveProgress } from './liveProgress.js';
 
 /**
@@ -42,8 +43,8 @@ export interface BotSettings {
   mode: BotMode;
   /** No automático, só aposta quando o modelo diz que a aumentada é boa */
   modelFilter: boolean;
-  /** Com o filtro: acerto mínimo no histórico, em % */
-  minHit: number;
+  /** Com o filtro: ganho esperado mínimo, em % */
+  minEv: number;
 }
 
 export type BotMode = 'auto' | 'manual';
@@ -57,7 +58,7 @@ interface SettingsRow {
   terms_at: number | null;
   mode?: string;
   model_filter?: number;
-  min_hit?: number | null;
+  min_ev?: number | null;
 }
 
 const toSettings = (r: SettingsRow): BotSettings => ({
@@ -67,7 +68,7 @@ const toSettings = (r: SettingsRow): BotSettings => ({
   termsAt: r.terms_at,
   mode: r.mode === 'manual' ? 'manual' : 'auto',
   modelFilter: !!r.model_filter,
-  minHit: r.min_hit ?? DEFAULT_MIN_HIT,
+  minEv: r.min_ev ?? DEFAULT_MIN_EV,
 });
 
 /** Análise do modelo guardada (também é o backtest: o resultado entra depois do jogo). */
@@ -88,6 +89,8 @@ export interface ModelRow {
   p: number | null;
   ev: number | null;
   verdict: Verdict | null;
+  /** O que entrou na conta (null = análise sem odd normal) */
+  signals: Signals | null;
   notes: string[];
   form: Form | null;
   lrId: number | null;
@@ -117,6 +120,7 @@ interface ModelDbRow {
   p: number | null;
   ev: number | null;
   verdict: string | null;
+  signals?: string | null;
   notes: string | null;
   form: string | null;
   lr_id: number | null;
@@ -154,6 +158,7 @@ const toModel = (r: ModelDbRow): ModelRow => ({
   p: r.p,
   ev: r.ev,
   verdict: (r.verdict as Verdict | null) ?? null,
+  signals: parseJson<Signals>(r.signals ?? null),
   notes: parseJson<string[]>(r.notes) ?? [],
   form: parseJson<Form>(r.form),
   lrId: r.lr_id,
@@ -392,7 +397,7 @@ export class BotStore {
       CREATE INDEX IF NOT EXISTS boost_model_start ON boost_model(start_time);
     `);
     // Colunas novas em bancos antigos
-    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT', 'ALTER TABLE bot_settings ADD COLUMN min_hit REAL',
+    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT', 'ALTER TABLE bot_settings ADD COLUMN min_ev REAL', 'ALTER TABLE boost_model ADD COLUMN signals TEXT',
       'ALTER TABLE bot_bets ADD COLUMN result TEXT',
       'ALTER TABLE bot_bets ADD COLUMN payout REAL',
       'ALTER TABLE bot_bets ADD COLUMN score TEXT',
@@ -418,16 +423,16 @@ export class BotStore {
 
   settings(userId: number): BotSettings {
     const r = prepared(this.db, 'SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true, minHit: DEFAULT_MIN_HIT };
+    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true, minEv: DEFAULT_MIN_EV };
   }
 
   saveSettings(s: BotSettings): void {
     prepared(
       this.db,
-      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter, min_hit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter, min_ev) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, target_odds = excluded.target_odds,
-           terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter, min_hit = excluded.min_hit`,
-    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0, s.minHit);
+           terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter, min_ev = excluded.min_ev`,
+    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0, s.minEv);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */
@@ -604,11 +609,11 @@ export class BotStore {
   saveModel(m: Omit<ModelRow, 'result' | 'score' | 'settleTries' | 'settledAt'>): void {
     prepared(
       this.db,
-      `INSERT INTO boost_model (listing_id, event_id, site, event_name, market, selection, sport, pick, odds, base_odds, p_market, p_hist, hist_games, p, ev, verdict, notes, form, lr_id, start_time, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO boost_model (listing_id, event_id, site, event_name, market, selection, sport, pick, odds, base_odds, p_market, p_hist, hist_games, p, ev, verdict, signals, notes, form, lr_id, start_time, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(listing_id) DO UPDATE SET sport = excluded.sport, pick = excluded.pick, odds = excluded.odds, base_odds = excluded.base_odds,
            p_market = excluded.p_market, p_hist = excluded.p_hist, hist_games = excluded.hist_games, p = excluded.p, ev = excluded.ev,
-           verdict = excluded.verdict, notes = excluded.notes, form = excluded.form, lr_id = COALESCE(excluded.lr_id, boost_model.lr_id),
+           verdict = excluded.verdict, signals = excluded.signals, notes = excluded.notes, form = excluded.form, lr_id = COALESCE(excluded.lr_id, boost_model.lr_id),
            start_time = excluded.start_time, at = excluded.at
          WHERE boost_model.result IS NULL`,
     ).run(
@@ -628,6 +633,7 @@ export class BotStore {
         m.p,
         m.ev,
         m.verdict,
+        m.signals ? JSON.stringify(m.signals) : null,
         JSON.stringify(m.notes),
         m.form ? JSON.stringify(m.form) : null,
         m.lrId,

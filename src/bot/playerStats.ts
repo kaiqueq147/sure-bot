@@ -9,6 +9,8 @@
  * Conta em quantos dos últimos jogos (até 20) o jogador passou da linha.
  */
 
+import { recentChance } from './valueModel.js';
+
 export const ESPN_SEARCH = 'https://site.web.api.espn.com/apis/search/v2';
 export const ESPN_COMMON = 'https://site.web.api.espn.com/apis/common/v3/sports';
 
@@ -242,6 +244,8 @@ export interface PlayerHistory {
   hits: number;
   n: number;
   avg: number;
+  /** Chance de bater no próximo jogo, com mais peso nos recentes (`recentChance`) */
+  chance: number;
   /** Últimos 10 jogos, mais recente primeiro */
   games: PlayerGame[];
   /** Está na lista de desfalques do próximo jogo (lesão, descanso): não joga, a casa anula a aposta */
@@ -261,6 +265,7 @@ export function playerHistory(name: string, pick: PlayerPick, games: PlayerGame[
     hits: g.filter((x) => hit(x.value)).length,
     n: g.length,
     avg: g.length ? g.reduce((a, x) => a + x.value, 0) / g.length : 0,
+    chance: recentChance(g.map((x) => x.value), pick.line, pick.over),
     games: g.slice(0, 10),
   };
 }

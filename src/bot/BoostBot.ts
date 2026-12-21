@@ -3,8 +3,9 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BetResult, BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import { betLabel, MIN_HIT_RANGE, rejectReason, type BoostAnalyzer, type Pick } from './boostModel.js';
+import { betLabel, marketProbability, type BoostAnalyzer, type Pick } from './boostModel.js';
 import type { LiveProgress } from './liveProgress.js';
+import { chanceOf, MIN_EV_RANGE, valueReject } from './valueModel.js';
 
 const log = createLogger('bot');
 
@@ -174,7 +175,8 @@ export class BoostBot {
         for (const l of this.sites.flatMap((s) => this.boostsOf(s.book, t, all))) {
           if (done.has(l.id)) continue;
           const m = modelOf(l.id);
-          const fresh = !m || Math.abs(m.odds - l.odds) > 1e-9;
+          // Análise de antes do modelo de valor (sem os sinais): refaz já.
+          const fresh = !m || Math.abs(m.odds - l.odds) > 1e-9 || (m.pMarket != null && !m.signals);
           if (!fresh && t - m.at <= MODEL_TTL) continue;
           const rank = (fresh ? 0 : 2) + (isBuilder(l) ? 1 : 0);
           if (rank < bestRank || (rank === bestRank && (l.startTime ?? Infinity) < (best?.startTime ?? Infinity))) {
@@ -303,9 +305,15 @@ export class BoostBot {
     return true;
   }
 
-  /** Motivo para o filtro do histórico barrar a aumentada (null = boa). A odd é a de agora. */
+  /** Motivo para o modelo de valor barrar a aumentada (null = boa). A odd é a de agora. */
   private rejected(l: PromoListing, s: BotSettings): string | null {
-    return rejectReason(l, this.store.model(l.id), s.minHit);
+    return valueReject(l, this.store.model(l.id), s.minEv);
+  }
+
+  /** Ganho esperado com a odd de agora (sem análise, por último). */
+  private valueOf(l: PromoListing): number {
+    const s = this.store.model(l.id)?.signals;
+    return s ? chanceOf(s) * l.odds - 1 : -Infinity;
   }
 
   private async tick(): Promise<void> {
@@ -349,7 +357,9 @@ export class BoostBot {
       log.warn(`bot: conta ${a.id} (${a.site}) sem login: ${e.message}`);
       return;
     }
-    for (const l of todo) {
+    // As de maior valor primeiro: o saldo pode acabar no meio.
+    const queue = todo.map((l) => ({ l, ev: this.valueOf(l) })).sort((x, y) => (x.ev === y.ev ? 0 : y.ev - x.ev));
+    for (const { l } of queue) {
       if (isBuilder(l)) {
         this.record(a, l, { status: 'skipped', reason: '"Criar aposta" com várias seleções: o bot ainda não monta' });
         continue;
@@ -368,7 +378,16 @@ export class BoostBot {
       const stake = floorCents(Number.isFinite(cap) ? cap : this.opts.probeStake);
       try {
         const details = await acc.eventDetails(target.eventId);
-        const targetOdds = this.store.picks(a.userId).has(l.id) ? undefined : s.targetOdds;
+        const picked = this.store.picks(a.userId).has(l.id);
+        const targetOdds = picked ? undefined : s.targetOdds;
+        // Confere o valor de novo com a odd normal deste instante: se ela subiu, o valor pode ter sumido.
+        if (!picked && s.modelFilter && this.analyzer) {
+          const gone = valueReject(l, this.store.model(l.id), s.minEv, marketProbability(details, target.oddId));
+          if (gone) {
+            this.record(a, l, { status: 'pending', reason: `na hora da aposta, ${gone}` });
+            continue;
+          }
+        }
         let res: PlaceResult = await acc.place(buildPlaceBody(details, target.oddId, stake, acc.site.integration, { targetOdds }));
         // Acima do limite: a casa devolve o máximo aceito; aposta esse valor.
         if (!res.ok && res.maxStake && res.maxStake > 0 && res.maxStake < stake) {
@@ -515,7 +534,7 @@ export class BoostBot {
       .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
       .slice(0, limit);
     const models = this.store.models(list.map((l) => l.id));
-    const { minHit } = this.store.settings(userId);
+    const { minEv } = this.store.settings(userId);
     return list.map((l) => {
       const m = models.get(l.id);
       const mine = accounts.filter((a) => a.site === l.book).map((a) => this.store.bet(a.id, l.id)?.status ?? null);
@@ -534,7 +553,7 @@ export class BoostBot {
         accounts: mine.length,
         placed: mine.filter((x) => x === 'placed').length,
         analysis: m
-          ? { blocked: rejectReason(l, m, minHit), p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
+          ? { blocked: valueReject(l, m, minEv), signals: m.signals, p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
           : null,
       };
     });
@@ -561,15 +580,16 @@ export class BoostBot {
   }
 
   saveSettings(userId: number, body: unknown) {
-    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown; minHit?: unknown };
+    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown; minEv?: unknown };
     const s = this.store.settings(userId);
     if (b.mode === 'auto' || b.mode === 'manual') s.mode = b.mode;
     if (typeof b.modelFilter === 'boolean') s.modelFilter = b.modelFilter;
-    if (b.minHit !== undefined) {
-      const v = Math.round(Number(String(b.minHit).replace(',', '.')));
-      const [lo, hi] = MIN_HIT_RANGE;
-      if (!(v >= lo && v <= hi)) return { error: `o acerto mínimo precisa ficar entre ${lo}% e ${hi}%` };
-      s.minHit = v;
+    if (b.minEv !== undefined) {
+      const text = String(b.minEv).trim().replace(',', '.');
+      const v = Math.round(Number(text) * 10) / 10;
+      const [lo, hi] = MIN_EV_RANGE;
+      if (!text || !(v >= lo && v <= hi)) return { error: `o valor mínimo precisa ficar entre ${lo}% e ${hi}%` };
+      s.minEv = v;
     }
     if (b.acceptTerms === true && !s.termsAt) s.termsAt = Date.now();
     if (b.targetOdds !== undefined) {
