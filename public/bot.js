@@ -51,7 +51,7 @@
         </div>
       </div>
       <p class="hint" id="bot-mode-hint"></p>
-      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas boas pelo histórico (odd maior que 100 ÷ % de acerto: bateu 70% pede odd acima de 1,43)</label>
+      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que bateram pelo menos <input type="number" id="bot-min-hit" min="50" max="99" step="1" inputmode="numeric" style="width:4.5em" aria-label="Acerto mínimo no histórico, em %" /> % dos últimos jogos (10+ jogos e odd que pague o risco)</label>
     </section>
     <section class="box">
       <div class="box-head">
@@ -236,6 +236,8 @@
         : 'Automático: o bot aposta nas aumentadas com uma das odds alvo. Você também pode escolher outras à mão.';
     $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
     $('bot-model-filter').checked = s.modelFilter;
+    if (document.activeElement !== $('bot-min-hit')) $('bot-min-hit').value = s.minHit;
+    $('bot-min-hit').disabled = !s.modelFilter;
     const sel = $('bot-add-site');
     if (!sel.options.length) sel.innerHTML = state.sites.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
   }
@@ -1301,6 +1303,7 @@
     $('bot-model-filter').addEventListener('change', (e) =>
       act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas boas pelo histórico.' : 'Filtro do histórico desligado.'),
     );
+    $('bot-min-hit').addEventListener('change', (e) => act(() => api('bot-settings', { minHit: e.target.value }), `Acerto mínimo: ${e.target.value}%.`));
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
     const openSegs = document.querySelectorAll('#tab-bot [data-of]');
     for (const b of openSegs)

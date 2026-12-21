@@ -3,7 +3,7 @@ import type { HttpClient } from '../sources/impit.js';
 import type { PromoListing } from '../types.js';
 import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listingTarget, type BotSite, type PlaceResult } from './altenarBet.js';
 import type { BetResult, BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
-import { beatsHistory, betLabel, minOddsFor, type BoostAnalyzer, type Pick } from './boostModel.js';
+import { betLabel, MIN_HIT_RANGE, rejectReason, type BoostAnalyzer, type Pick } from './boostModel.js';
 import type { LiveProgress } from './liveProgress.js';
 
 const log = createLogger('bot');
@@ -299,24 +299,13 @@ export class BoostBot {
     if (picks.has(l.id)) return true;
     if (s.mode === 'manual') return false;
     // Sem modelo neste servidor o filtro não vale (senão o bot não apostaria nada).
-    if (s.modelFilter && this.analyzer) return this.goodByHistory(l);
+    if (s.modelFilter && this.analyzer) return !this.rejected(l, s);
     return true;
   }
 
-  /** Boa pelo histórico: a odd de agora é maior que 100/% de acerto (x > 100/y). Sem histórico, não. */
-  private goodByHistory(l: { id: string; odds: number }): boolean {
-    const m = this.store.model(l.id);
-    return !m?.form?.player?.out && beatsHistory(l.odds, m?.pHist);
-  }
-
-  /** Motivo mostrado na lista de ignoradas: o histórico não paga a odd ("bateu 62%, precisa de 66,7% para a odd 1,50"). */
-  private whyNotGood(l: { id: string; odds: number }): string {
-    const m = this.store.model(l.id);
-    if (m?.form?.player?.out) return `modelo: ${m.form.player.name} está fora do jogo (desfalque)`;
-    const p = m?.pHist;
-    const min = p != null ? minOddsFor(p) : null;
-    if (p == null || min == null) return 'modelo: sem histórico para esta aposta';
-    return `modelo: odd abaixo do mínimo do histórico (bateu ${(p * 100).toFixed(0)}%, a odd precisa passar de ${min.toFixed(2)})`;
+  /** Motivo para o filtro do histórico barrar a aumentada (null = boa). A odd é a de agora. */
+  private rejected(l: PromoListing, s: BotSettings): string | null {
+    return rejectReason(l, this.store.model(l.id), s.minHit);
   }
 
   private async tick(): Promise<void> {
@@ -447,9 +436,9 @@ export class BoostBot {
               ? null
               : !onTarget(l.odds, s.targetOdds)
                 ? `odd diferente do alvo (${this.targetLabel(s)})`
-                : s.modelFilter && this.analyzer && !this.goodByHistory(l)
+                : s.modelFilter && this.analyzer && this.rejected(l, s)
                   ? analysed
-                    ? this.whyNotGood(l)
+                    ? this.rejected(l, s)
                     : 'modelo ainda analisando'
                   : null;
         if (!reason) continue;
@@ -571,10 +560,16 @@ export class BoostBot {
   }
 
   saveSettings(userId: number, body: unknown) {
-    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown };
+    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown; minHit?: unknown };
     const s = this.store.settings(userId);
     if (b.mode === 'auto' || b.mode === 'manual') s.mode = b.mode;
     if (typeof b.modelFilter === 'boolean') s.modelFilter = b.modelFilter;
+    if (b.minHit !== undefined) {
+      const v = Math.round(Number(String(b.minHit).replace(',', '.')));
+      const [lo, hi] = MIN_HIT_RANGE;
+      if (!(v >= lo && v <= hi)) return { error: `o acerto mínimo precisa ficar entre ${lo}% e ${hi}%` };
+      s.minHit = v;
+    }
     if (b.acceptTerms === true && !s.termsAt) s.termsAt = Date.now();
     if (b.targetOdds !== undefined) {
       // Uma odd ou uma lista (o bot pega as aumentadas com qualquer uma delas)

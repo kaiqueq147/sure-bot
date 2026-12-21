@@ -6,6 +6,7 @@ import type { BotSite, EventDetails } from '../src/bot/altenarBet.js';
 import {
   BoostAnalyzer,
   beatsHistory,
+  rejectReason,
   minOddsFor,
   classifyPick,
   evaluate,
@@ -22,7 +23,19 @@ import {
 import type { HttpClient, HttpResponse } from '../src/sources/impit.js';
 import type { PromoListing } from '../src/types.js';
 
-test('regra do bot: pega se a odd é maior que 100/% de acerto das stats', () => {
+test('regra do bot: 80%+ no histórico, 10+ jogos, odd que paga e jogador lido de verdade', () => {
+  const m = (o: object) => ({ pHist: 0.85, histGames: 20, p: 0.75, form: null, ...o });
+  const b = { odds: 1.5, selection: 'Mais de 2,5' };
+  assert.equal(rejectReason(b, m({}), 80), null);
+  assert.match(rejectReason(b, m({ pHist: 0.799 }), 80)!, /bateu 79,9%/);
+  assert.match(rejectReason(b, m({ histGames: 5 }), 80)!, /só 5 jogos/);
+  assert.match(rejectReason(b, m({ p: 0.66 }), 80)!, /não paga/, '66% × 1,50 = 0,99');
+  assert.match(rejectReason(b, undefined, 80)!, /sem histórico/);
+  // Análise antiga que leu o jogador como total do jogo (98% falso): não pega.
+  assert.match(rejectReason({ odds: 1.5, selection: 'Isaiah Joe (DET) mais 1,5' }, m({ pHist: 0.98 }), 80)!, /sem histórico/);
+});
+
+test('odd maior que 100/% de acerto das stats', () => {
   assert.equal(beatsHistory(1.5, 0.67), true);
   assert.equal(beatsHistory(1.5, 0.66), false, '66% pede mais de 1,515');
   assert.equal(beatsHistory(1.5, 2 / 3), false, 'igual não conta');
@@ -272,7 +285,7 @@ test('modo manual só aposta o que foi escolhido; a análise pelo histórico fil
   bot.saveSettings(1, { mode: 'auto', modelFilter: true });
   await idle(bot);
   const total = store.model('br365:78:203')!;
-  assert.equal(http.placed.includes('203'), total.verdict === 'boa');
+  assert.equal(http.placed.includes('203'), rejectReason({ odds: total.odds, selection: total.selection }, total, 80) === null);
 
   store.close();
 });

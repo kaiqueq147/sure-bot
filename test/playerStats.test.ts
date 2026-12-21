@@ -23,6 +23,7 @@ test('lê a aposta de jogador do mercado e da seleção da casa', () => {
   assert.equal(parsePlayerPick('Defesas do goleiro - Alisson Becker (LIV)', 'Menos de 3,5', 'Futebol')?.player, 'Alisson Becker');
   assert.equal(parsePlayerPick('Defesas do goleiro - Alisson Becker (LIV)', 'Menos de 3,5', 'Futebol')?.over, false);
   assert.equal(parsePlayerPick('Total de gols', 'Mais de 3,5', 'Futebol'), null);
+  assert.equal(parsePlayerPick('3pt conseguidos (incluindo Prorrogação) · Golden Boost', 'Isaiah Joe (DET) mais 1,5', 'basketball')?.stat, '3pm');
   assert.equal(parsePlayerPick('Vencedor do encontro', 'Real Madrid', 'Futebol'), null);
 });
 

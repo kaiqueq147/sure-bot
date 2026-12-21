@@ -13,7 +13,7 @@
  *    "vence + ambos marcam + mais de 3,5"); jogos diferentes e pernas de jogador multiplicam.
  */
 import type { SofaEvent, SofaEventStats } from '../sources/sofascore.js';
-import { parsePlayerPick, type PlayerPick } from './playerStats.js';
+import { isPlayerSelection, parsePlayerPick, type PlayerPick } from './playerStats.js';
 
 export type Stat = 'score' | 'shots' | 'sot' | 'corners' | 'cards' | 'fouls' | 'offsides';
 /** Janela de minutos do relógio: `w0-15` = de 0:00 a 14:59 (o lance do minuto "15'" do Sofascore entra). */
@@ -390,6 +390,7 @@ export function parseQuery(market: string, selection: string, eventName: string,
     const text = leg ?? selection;
     const pp = parsePlayerPick(mk, sel, sport === 'basketball' ? 'basketball' : sport === 'football' ? 'futebol' : sport);
     if (pp) return void q.players.push({ pick: pp, text });
+    if (isPlayerSelection(sel)) return void q.unknown.push(text);
     // Jogo da perna: o que tem o time citado; sem time, o do bloco (múltipla) ou o único.
     const full = matches.findIndex((t) => mentioned(`${mk} ${sel}`, t, true) !== null);
     const cited = full >= 0 ? full : matches.findIndex((t) => mentioned(`${mk} ${sel}`, t) !== null);

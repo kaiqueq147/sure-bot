@@ -10,6 +10,7 @@ import {
   ESPN_COMMON,
   ESPN_SEARCH,
   gamelogValues,
+  isPlayerSelection,
   parsePlayerPick,
   pickAthlete,
   pickSofaPlayer,
@@ -119,6 +120,31 @@ export const beatsHistory = (odds: number, pHist: number | null | undefined): bo
 
 /** Odd mínima que a aumentada precisa pagar para a chance do histórico compensar (100/y). */
 export const minOddsFor = (pHist: number): number | null => (pHist > 0 ? 1 / pHist : null);
+
+type HitModel = { pHist: number | null; histGames: number; p: number | null; form?: Form | null };
+
+/** Acerto mínimo do histórico (%) para o bot apostar sozinho, e a faixa aceita nos ajustes. */
+export const DEFAULT_MIN_HIT = 80;
+export const MIN_HIT_RANGE = [50, 99] as const;
+/** Menos jogos que isto não sustentam a porcentagem (4 de 5 também é "80%"). */
+export const MIN_HIT_GAMES = 10;
+
+/**
+ * Por que o bot não pega a aumentada no automático (null = pega). Precisa de tudo:
+ *  - histórico lido de verdade, com 10+ jogos e acerto a partir do mínimo do usuário;
+ *  - odd × chance > 1, com a chance que junta mercado e histórico (`p`). O histórico sozinho é
+ *    otimista: na NBA, quem bateu 80% de 20 jogos bate ~77% no seguinte.
+ */
+export function rejectReason(b: { odds: number; selection: string }, m: HitModel | undefined, minHit: number): string | null {
+  if (m?.form?.player?.out) return `modelo: ${m.form.player.name} está fora do jogo (desfalque)`;
+  if (m?.pHist == null || (isPlayerSelection(b.selection) && !m.form?.player)) return 'modelo: sem histórico para esta aposta';
+  const pc = (v: number) => `${(Math.floor(v * 1000 + 1e-6) / 10).toLocaleString('pt-BR')}%`;
+  if (m.pHist * 100 < minHit - 1e-9) return `modelo: bateu ${pc(m.pHist)} no histórico, abaixo do mínimo de ${minHit}%`;
+  if (m.histGames < MIN_HIT_GAMES) return `modelo: só ${m.histGames} jogos no histórico (mínimo ${MIN_HIT_GAMES})`;
+  const p = m.p ?? m.pHist;
+  if (!beatsHistory(b.odds, p)) return `modelo: a odd não paga o risco (chance de ${pc(p)} com o mercado, precisa passar de ${(1 / p).toFixed(2)})`;
+  return null;
+}
 
 const norm = (s: string) =>
   s

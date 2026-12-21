@@ -80,6 +80,9 @@ test('combos: pernas do mesmo jogo juntas, jogadores à parte, múltipla por jog
     ['Charlotte Hornets', 'Washington Wizards', 'Brooklyn Nets', 'New Orleans Pelicans'],
   );
 
+  // Prop de jogador que não dá para ler nunca vira total do jogo.
+  const tent = parseQuery('Tentativas de Arremessos de 3 Pontos Mais de/Menos de (incluindo Prorrogação)', 'Kenrich Williams (OKC) mais 3,5', 'Charlotte Hornets vs. Oklahoma City Thunder', 'basketball')!;
+  assert.deepEqual([tent.team.length, tent.unknown.length], [0, 1]);
   const so = parseQuery('Super Odd (3 seleções)', 'FC Bayern Munich + Inter Milan + Lazio', 'FC Bayern Munich vs SV Werder Bremen', 'football')!;
   assert.deepEqual(so.team.map((x) => x.teams), [['FC Bayern Munich', 'SV Werder Bremen'], ['Inter Milan', null], ['Lazio', null]]);
 

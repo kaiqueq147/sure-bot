@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import { prepared } from '../core/sqlite.js';
-import type { Form, Pick, Verdict } from './boostModel.js';
+import { DEFAULT_MIN_HIT, type Form, type Pick, type Verdict } from './boostModel.js';
 import type { LiveProgress } from './liveProgress.js';
 
 /**
@@ -42,6 +42,8 @@ export interface BotSettings {
   mode: BotMode;
   /** No automático, só aposta quando o modelo diz que a aumentada é boa */
   modelFilter: boolean;
+  /** Com o filtro: acerto mínimo no histórico, em % */
+  minHit: number;
 }
 
 export type BotMode = 'auto' | 'manual';
@@ -55,6 +57,7 @@ interface SettingsRow {
   terms_at: number | null;
   mode?: string;
   model_filter?: number;
+  min_hit?: number | null;
 }
 
 const toSettings = (r: SettingsRow): BotSettings => ({
@@ -64,6 +67,7 @@ const toSettings = (r: SettingsRow): BotSettings => ({
   termsAt: r.terms_at,
   mode: r.mode === 'manual' ? 'manual' : 'auto',
   modelFilter: !!r.model_filter,
+  minHit: r.min_hit ?? DEFAULT_MIN_HIT,
 });
 
 /** Análise do modelo guardada (também é o backtest: o resultado entra depois do jogo). */
@@ -388,7 +392,7 @@ export class BotStore {
       CREATE INDEX IF NOT EXISTS boost_model_start ON boost_model(start_time);
     `);
     // Colunas novas em bancos antigos
-    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT',
+    for (const sql of [`ALTER TABLE bot_settings ADD COLUMN mode TEXT NOT NULL DEFAULT 'auto'`, 'ALTER TABLE bot_settings ADD COLUMN model_filter INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE bot_settings ADD COLUMN target_odds TEXT', 'ALTER TABLE bot_settings ADD COLUMN min_hit REAL',
       'ALTER TABLE bot_bets ADD COLUMN result TEXT',
       'ALTER TABLE bot_bets ADD COLUMN payout REAL',
       'ALTER TABLE bot_bets ADD COLUMN score TEXT',
@@ -414,16 +418,16 @@ export class BotStore {
 
   settings(userId: number): BotSettings {
     const r = prepared(this.db, 'SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true };
+    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true, minHit: DEFAULT_MIN_HIT };
   }
 
   saveSettings(s: BotSettings): void {
     prepared(
       this.db,
-      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter, min_hit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, target_odds = excluded.target_odds,
-           terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter`,
-    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0);
+           terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter, min_hit = excluded.min_hit`,
+    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0, s.minHit);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */

@@ -60,6 +60,12 @@ function overUnder(s: string): { over: boolean; line: number } | null {
   return m ? { over: /^(mais|over)$/i.test(m[1]!), line: num(m[3]!) } : null;
 }
 
+/**
+ * Seleção no formato de jogador da Altenar ("Isaiah Joe (DET) mais 1,5"). Se o mercado não for lido
+ * como prop, a aposta fica sem histórico: nunca pode virar total do jogo (dava 98% falso).
+ */
+export const isPlayerSelection = (selection: string): boolean => /^[^+:]+\([A-Z0-9]{2,4}\)\s+(mais|menos|over|under)\b/i.test(selection.trim());
+
 function basketStat(market: string): PlayerStat | null {
   const m = norm(market);
   // Siglas da Altenar: "Reb.-Ast", "Pts.-Reb.-Ast", "Pts.+Reb.", "Pts.-Ast", "Reb.", "Ast.", "Pts."
@@ -71,7 +77,7 @@ function basketStat(market: string): PlayerStat | null {
   if (/^reb$/.test(ab)) return 'reb';
   if (/^(ast|assist)$/.test(ab)) return 'ast';
   if (/^pts$/.test(ab)) return 'pts';
-  if (/^(3pt|3pts|3 pt|3 pts|tri|triplos)$/.test(ab)) return '3pm';
+  if (/^(3pt|3pts|3 pt|3 pts|tri|triplos)( (conseguidos|convertidos|feitos))?$/.test(ab)) return '3pm';
   if (/^pontos rebotes (e )?assistencias/.test(m)) return 'pra';
   if (/^pontos (e )?rebotes/.test(m)) return 'pr';
   if (/^pontos (e )?assistencias/.test(m)) return 'pa';

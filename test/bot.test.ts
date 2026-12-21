@@ -178,7 +178,7 @@ test('bot aposta o máximo da promoção, uma vez por conta, e lista o que ficou
   store.close();
 });
 
-test('filtro do modelo: só pega se a odd for maior que 100/% de acerto do histórico (x > 100/y)', async () => {
+test('filtro do modelo: só pega com 80%+ de acerto (ajustável), 10+ jogos e odd que paga', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
   const calls: string[] = [];
   const good = listing({ id: 'br365:77:4986475525', odds: 1.8 });
@@ -187,18 +187,24 @@ test('filtro do modelo: só pega se a odd for maior que 100/% de acerto do hist�
   const outP = listing({ id: 'br365:80:4986475525', odds: 1.8, selection: 'Luka Doncic (LAL) mais 29,5' });
   const model = (l: PromoListing, pHist: number | null, out = false) =>
     store.saveModel({ listingId: l.id, eventId: 18713014, site: 'br365', eventName: l.eventName, market: l.market, selection: l.selection, sport: 'Futebol', pick: null, odds: l.odds, baseOdds: 1.4, pMarket: null, pHist, histGames: 10, p: pHist, ev: null, verdict: null, notes: [], form: out ? { home: '', away: '', player: { name: 'Luka Dončić', stat: 'pts', label: 'pontos', line: 29.5, over: true, hits: 9, n: 10, avg: 31, games: [], out: true } as never } : null, lrId: null, startTime: l.startTime ?? null, at: Date.now() });
-  model(good, 0.6); // 1,8 × 60% = 1,08 > 1 (precisa de mais de 55,6%)
+  model(good, 0.8); // exatamente o mínimo: entra
   model(outP, 0.9, true); // histórico ótimo, mas está fora do jogo
-  model(weak, 0.55); // 1,8 × 55% = 0,99: não paga
+  model(weak, 0.79);
   const bot = new BoostBot(store, [SITE], () => [good, weak, none, outP], () => fakeHttp(calls), OPTS, {} as never);
   await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw', maxStake: '' });
   bot.saveSettings(1, { enabled: true, acceptTerms: true, targetOdds: 1.8 });
   await waitIdle(bot);
   assert.deepEqual(store.bets(1, 0).map((b) => b.listingId), [good.id], 'só a que o histórico paga');
   const reasons = new Map(bot.view(1).ignored.map((i) => [i.listingId, i.reason]));
-  assert.match(reasons.get(weak.id) ?? '', /abaixo do mínimo do histórico \(bateu 55%, a odd precisa passar de 1\.82\)/);
+  assert.match(reasons.get(weak.id) ?? '', /bateu 79% no histórico, abaixo do mínimo de 80%/);
   assert.equal(reasons.get(none.id), 'modelo ainda analisando', 'sem análise não pega');
   assert.equal(reasons.get(outP.id), 'modelo: Luka Dončić está fora do jogo (desfalque)', 'desfalque não pega, mesmo com 90% de acerto');
+  // O mínimo é do usuário: baixou para 75, a de 79% entra.
+  assert.ok('error' in bot.saveSettings(1, { minHit: 20 }));
+  bot.saveSettings(1, { minHit: 75 });
+  await waitIdle(bot);
+  assert.equal(store.settings(1).minHit, 75);
+  assert.ok(store.bets(1, 0).some((b) => b.listingId === weak.id));
   store.close();
 });
 
