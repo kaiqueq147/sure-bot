@@ -359,7 +359,10 @@ test('resultados: lê green, red e aberta na casa, calcula o lucro e confere a a
   store.recordBet({ ...base, listingId: 'br365:4:4', eventName: 'G vs H', selection: 'G', stake: 30, betId: '14', startTime: now + 3_600_000 });
   store.recordBet({ ...base, listingId: 'br365:5:5', eventName: 'I vs J', selection: 'I', stake: null, betId: null, startTime: null, status: 'failed' });
 
+  for (const k of [1, 2, 3])
+    store.saveModel({ listingId: `br365:${k}:${k}`, eventId: k, site: 'br365', eventName: 'x', market: 'Vencedor', selection: 'x', sport: null, pick: null, odds: 1.5, baseOdds: null, pMarket: null, pHist: 0.8, histGames: 20, p: 0.8, ev: null, verdict: null, notes: [], form: null, lrId: null, startTime: null, at: now });
   assert.equal(await bot.checkResults(now), 3, 'o jogo que não começou fica para depois');
+  assert.deepEqual([1, 2, 3].map((k) => store.model(`br365:${k}:${k}`)!.result), [1, 0, null], 'o resultado da casa fica na análise');
   const { rows } = await bot.results(1, { days: 7 });
   assert.equal(rows.length, 4, 'só as pegas');
   const by = (e: string) => rows.find((r) => r.eventName === e)!;

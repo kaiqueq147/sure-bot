@@ -75,8 +75,10 @@ export interface Form {
 }
 
 export interface HistoryStats {
-  /** Frequência com que a aposta bateu (0-1) */
+  /** Chance suavizada (20 de 20 não vira 100%): entra na mistura com o mercado */
   p: number;
+  /** Frequência crua com que bateu (16 de 20 = 0,8): a % mostrada e a do corte mínimo. Sem ela, vale `p`. */
+  hit?: number;
   /** Jogos usados (o menor entre os dois times) */
   n: number;
   /** Frases curtas para o painel */
@@ -391,7 +393,7 @@ export function historyProbability(pick: Pick, home: Side, away: Side): HistoryS
     const p = (rate(a[0], a[1], prior) + rate(b[0], b[1], prior)) / 2;
     if (pick.side === 'draw') notes.push(`${mine.name} empatou ${pct(a[0], a[1])}`, `${other.name} empatou ${pct(b[0], b[1])}`);
     else notes.push(`${mine.name} venceu ${pct(a[0], a[1])}`, `${other.name} perdeu ${pct(b[0], b[1])}`);
-    return { p, n: Math.min(a[1], b[1]), notes };
+    return { p, hit: (a[0] / a[1] + b[0] / b[1]) / 2, n: Math.min(a[1], b[1]), notes };
   }
   if (H.length < MIN_GAMES || A.length < MIN_GAMES) return seasonModel(pick, home, away);
   if (pick.kind === 'total') {
@@ -407,13 +409,13 @@ export function historyProbability(pick: Pick, home: Side, away: Side): HistoryS
       const exp = (hf.avgFor + af.avgAgainst) / 2 + (af.avgFor + hf.avgAgainst) / 2;
       notes.push(`média esperada ${exp.toFixed(1)} (últimos 20)`);
     }
-    return { p: (rate(kh, H.length) + rate(ka, A.length)) / 2, n: Math.min(H.length, A.length), notes };
+    return { p: (rate(kh, H.length) + rate(ka, A.length)) / 2, hit: (kh / H.length + ka / A.length) / 2, n: Math.min(H.length, A.length), notes };
   }
   const hit = (g: PastGame) => (g.for > 0 && g.against > 0) === pick.yes;
   const kh = H.filter(hit).length;
   const ka = A.filter(hit).length;
   notes.push(`${home.name}: ${pct(kh, H.length)} jogos com ${pick.yes ? '' : 'só um ou nenhum '}gol dos dois`.replace('com  ', 'com '), `${away.name}: ${pct(ka, A.length)}`);
-  return { p: (rate(kh, H.length) + rate(ka, A.length)) / 2, n: Math.min(H.length, A.length), notes };
+  return { p: (rate(kh, H.length) + rate(ka, A.length)) / 2, hit: (kh / H.length + ka / A.length) / 2, n: Math.min(H.length, A.length), notes };
 }
 
 /**
@@ -707,6 +709,7 @@ export class BoostAnalyzer {
     for (const leg of q.team) groups.set(leg.teams.join('|'), [...(groups.get(leg.teams.join('|')) ?? []), leg]);
     const notes: string[] = [];
     let p = 1;
+    let hit = 1;
     let n = Infinity;
     let parts = 0;
     let form: Form | undefined;
@@ -726,6 +729,7 @@ export class BoostAnalyzer {
         return { hist: null, notes: [`${few}: poucos jogos${st ? ` com ${STAT_NAME[st]}` : ''}${byMinute} no histórico`] };
       }
       p *= ca ? (rate(ch.k, ch.n) + rate(ca.k, ca.n)) / 2 : rate(ch.k, ch.n);
+      hit *= ca ? (ch.k / ch.n + ca.k / ca.n) / 2 : ch.k / ch.n;
       n = Math.min(n, ch.n, ca?.n ?? Infinity);
       parts++;
       const label = legs.length > 1 ? `${legs.map((x) => x.text).join(' + ')} (no mesmo jogo)` : q.team.length + q.players.length > 1 ? legs[0]!.text : '';
@@ -747,6 +751,7 @@ export class BoostAnalyzer {
       const ph = phs[i]!;
       if (!ph || ph.n < MIN_GAMES) return { hist: null, notes: [`${pick.player}: ${ph ? `só ${ph.n} jogos` : 'sem histórico'}`] };
       p *= rate(ph.hits, ph.n);
+      hit *= ph.hits / ph.n;
       n = Math.min(n, ph.n);
       parts++;
       notes.push(`${q.team.length + q.players.length > 1 ? `${text}: ` : ''}${ph.name} ${pct(ph.hits, ph.n)} jogos`);
@@ -764,7 +769,7 @@ export class BoostAnalyzer {
         form = { home: formOf(hg), away: formOf(ag), homeName: H.name, awayName: A.name, last: { home: hg.slice(0, 5), away: ag.slice(0, 5) } };
       }
     }
-    return { hist: { p, n: Number.isFinite(n) ? n : 0, notes }, notes, form };
+    return { hist: { p, hit, n: Number.isFinite(n) ? n : 0, notes }, notes, form };
   }
 
   private async json<T>(key: string, ttl: number, url: string, headers?: Record<string, string>): Promise<T | null> {
@@ -954,7 +959,8 @@ export class BoostAnalyzer {
         if (ph && ph.n >= MIN_GAMES) {
           const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
           hist = {
-            p: ph.hits / ph.n,
+            p: rate(ph.hits, ph.n),
+            hit: ph.hits / ph.n,
             n: ph.n,
             notes: [`${ph.name}: ${ph.over ? 'mais' : 'menos'} de ${fmt(ph.line)} ${STAT_LABEL[ph.stat]} em ${ph.hits} dos últimos ${ph.n} jogos (média ${fmt(ph.avg)})`],
           };
@@ -963,7 +969,7 @@ export class BoostAnalyzer {
       }
     }
     if (hist) {
-      out.pHist = hist.p;
+      out.pHist = hist.hit ?? hist.p;
       out.histGames = hist.n;
       out.notes.unshift(...hist.notes);
     } else if (out.pick && !out.notes.some((n) => /histórico/.test(n))) out.notes.push('sem histórico do jogo na fonte de estatísticas');

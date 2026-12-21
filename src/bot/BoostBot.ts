@@ -515,6 +515,7 @@ export class BoostBot {
       .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
       .slice(0, limit);
     const models = this.store.models(list.map((l) => l.id));
+    const { minHit } = this.store.settings(userId);
     return list.map((l) => {
       const m = models.get(l.id);
       const mine = accounts.filter((a) => a.site === l.book).map((a) => this.store.bet(a.id, l.id)?.status ?? null);
@@ -533,7 +534,7 @@ export class BoostBot {
         accounts: mine.length,
         placed: mine.filter((x) => x === 'placed').length,
         analysis: m
-          ? { p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
+          ? { blocked: rejectReason(l, m, minHit), p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
           : null,
       };
     });
@@ -767,6 +768,8 @@ export class BoostBot {
             // Já decidida no ao vivo: guarda como está (e não gasta outra consulta ao Sofascore).
             const live = r.result !== 'open' ? null : isDecided(b.live) ? b.live : await this.liveOf(b, r.score);
             this.store.setResult(b.id, { ...r, live });
+            // O resultado fica também na análise (backtest). Anulada e cashout não dizem se bateu.
+            if (r.result === 'green' || r.result === 'red') this.store.settleModel(b.listingId, r.result === 'green', r.score ?? null);
             if (r.result !== 'open') settled.push({ ...b, result: r.result, payout: r.payout, score: r.score ?? b.score });
             else if (isDecided(live) && !isDecided(b.live)) nowDecided.push({ ...b, live });
             n++;

@@ -35,6 +35,13 @@ test('regra do bot: 80%+ no histórico, 10+ jogos, odd que paga e jogador lido d
   assert.match(rejectReason({ odds: 1.5, selection: 'Isaiah Joe (DET) mais 1,5' }, m({ pHist: 0.98 }), 80)!, /sem histórico/);
 });
 
+test('corte usa a frequência crua: time com 16 de 20 é 80%, como o jogador', () => {
+  const games = Array.from({ length: 20 }, (_, k) => ({ for: k < 16 ? 2 : 0, against: 1, home: true, at: k }));
+  const h = historyProbability({ kind: 'total', over: true, line: 2.5 }, { name: 'A', games }, { name: 'B', games })!;
+  assert.equal(h.hit, 0.8);
+  assert.ok(h.p < 0.8, 'a chance da mistura segue suavizada');
+});
+
 test('odd maior que 100/% de acerto das stats', () => {
   assert.equal(beatsHistory(1.5, 0.67), true);
   assert.equal(beatsHistory(1.5, 0.66), false, '66% pede mais de 1,515');

@@ -419,16 +419,18 @@
   function analysisHtml(a) {
     if (!a) return '<div class="an pending">Analisando o histórico…</div>';
     const form = a.form && (a.form.home || a.form.away) ? `<span class="an-form" title="Últimos 5 jogos, mais recente à esquerda">forma ${esc(a.form.home || '—')} x ${esc(a.form.away || '—')}</span>` : '';
-    return `<div class="an ${esc(a.verdict ?? '')}">
-  <span class="tag v-${esc(a.verdict ?? 'none')}">${VERDICT[a.verdict] ?? 'Sem análise'}</span>
+    // Mesma regra do bot automático (`blocked` = por que ele não pega).
+    const cls = a.pHist == null ? 'none' : a.blocked ? 'fraca' : 'boa';
+    return `<div class="an ${cls}">
+  <span class="tag v-${cls}">${a.pHist == null ? 'Sem análise' : a.blocked ? 'Fora da regra' : 'Boa'}</span>
   <span>${a.pHist == null ? 'sem histórico' : `bateu ${pct(a.pHist)} em ${a.histGames} jogos`}</span>
   ${form}
-</div>${a.notes?.length ? `<p class="an-notes">${a.notes.slice(0, 3).map(esc).join(' · ')}</p>` : ''}`;
+</div>${a.blocked && a.pHist != null ? `<p class="an-notes">${esc(a.blocked.replace(/^modelo: /, ''))}</p>` : ''}${a.notes?.length ? `<p class="an-notes">${a.notes.slice(0, 3).map(esc).join(' · ')}</p>` : ''}`;
   }
 
   function openItems() {
     const all = state.open ?? [];
-    return { all, good: all.filter((o) => o.analysis?.verdict === 'boa'), picked: all.filter((o) => o.picked) };
+    return { all, good: all.filter((o) => o.analysis && !o.analysis.blocked), picked: all.filter((o) => o.picked) };
   }
 
   /** Ordem das casas: a da lista de sites (casas fora da lista no fim) */
