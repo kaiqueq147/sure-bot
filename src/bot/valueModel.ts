@@ -26,9 +26,13 @@ export interface Signals {
   booksN: number;
 }
 
-/** Ganho esperado mínimo (%) para o bot apostar sozinho, e a faixa aceita nos ajustes. */
-export const DEFAULT_MIN_EV = 5;
-export const MIN_EV_RANGE = [0, 50] as const;
+/**
+ * Ganho esperado mínimo (%) para o bot apostar sozinho. É do modelo, não do usuário. Em 2026-12-22,
+ * nas 56 apostas únicas resolvidas, o modelo estava otimista demais: com 5% ele previa 78% e bateram
+ * 49% (39 apostas); com 15% previa 82% e bateram 63% (16). A folga alta cobre parte desse erro, mas
+ * nenhum mínimo deu lucro na amostra: recalibrar com mais resultados.
+ */
+export const MIN_EV = 15;
 /** Folga extra (pontos de %) quando a margem é suposta e quando não há histórico. */
 const EXTRA_ESTIMATED = 3;
 const EXTRA_NO_HISTORY = 3;
@@ -175,7 +179,7 @@ const pc = (v: number) => `${(v * 100).toLocaleString('pt-BR', { maximumFraction
  * Por que o bot não pega a aumentada (null = pega). `marketNow` é a chance do mercado lida na hora
  * da aposta: se a odd normal subiu desde a análise, o valor pode ter sumido.
  */
-export function valueReject(b: { odds: number; selection: string }, m: ValueModel | undefined, minEv: number, marketNow?: { p: number; quality: Quality } | null): string | null {
+export function valueReject(b: { odds: number; selection: string }, m: ValueModel | undefined, marketNow?: { p: number; quality: Quality } | null, minEv = MIN_EV): string | null {
   if (m?.form?.player?.out) return `modelo: ${m.form.player.name} está fora do jogo (desfalque)`;
   if (!m) return 'modelo ainda analisando';
   if (!m.signals) return 'modelo: sem a odd normal para comparar';

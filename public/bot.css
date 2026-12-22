@@ -218,8 +218,6 @@
 .bot-tab .mode { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--b-line); }
 .bot-tab .mode-label { font-size: 13px; color: var(--b-muted); }
 .bot-tab .seg button[aria-checked="true"] { background: var(--b-fill); color: inherit; font-weight: 600; box-shadow: inset 0 -2px 0 var(--b-blue); }
-.bot-tab #bot-filter-row { margin-top: 8px; }
-.bot-tab #bot-filter-row[hidden] { display: none; }
 
 /* Painel da direita: abertas x apostas */
 .bot-tab .side-switch { display: flex; width: 100%; margin-bottom: 10px; }

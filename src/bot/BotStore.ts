@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { DatabaseSync as Db } from 'node:sqlite';
 import { prepared } from '../core/sqlite.js';
 import type { Form, Pick, Verdict } from './boostModel.js';
-import { DEFAULT_MIN_EV, type Signals } from './valueModel.js';
+import type { Signals } from './valueModel.js';
 import type { LiveProgress } from './liveProgress.js';
 
 /**
@@ -41,10 +41,6 @@ export interface BotSettings {
   termsAt: number | null;
   /** auto = pega todas as aumentadas; manual = só as que o usuário escolheu (o bot aposta) */
   mode: BotMode;
-  /** No automático, só aposta quando o modelo diz que a aumentada é boa */
-  modelFilter: boolean;
-  /** Com o filtro: ganho esperado mínimo, em % */
-  minEv: number;
 }
 
 export type BotMode = 'auto' | 'manual';
@@ -57,8 +53,6 @@ interface SettingsRow {
   target_odds?: string | null;
   terms_at: number | null;
   mode?: string;
-  model_filter?: number;
-  min_ev?: number | null;
 }
 
 const toSettings = (r: SettingsRow): BotSettings => ({
@@ -67,8 +61,6 @@ const toSettings = (r: SettingsRow): BotSettings => ({
   targetOdds: parseTargets(r.target_odds) ?? (r.min_odds === DEFAULT_TARGET_ODDS ? [...DEFAULT_TARGETS] : [r.min_odds]),
   termsAt: r.terms_at,
   mode: r.mode === 'manual' ? 'manual' : 'auto',
-  modelFilter: !!r.model_filter,
-  minEv: r.min_ev ?? DEFAULT_MIN_EV,
 });
 
 /** Análise do modelo guardada (também é o backtest: o resultado entra depois do jogo). */
@@ -423,16 +415,16 @@ export class BotStore {
 
   settings(userId: number): BotSettings {
     const r = prepared(this.db, 'SELECT * FROM bot_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto', modelFilter: true, minEv: DEFAULT_MIN_EV };
+    return r ? toSettings(r) : { userId, enabled: false, targetOdds: [...DEFAULT_TARGETS], termsAt: null, mode: 'auto' };
   }
 
   saveSettings(s: BotSettings): void {
     prepared(
       this.db,
-      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode, model_filter, min_ev) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO bot_settings (user_id, enabled, min_odds, target_odds, terms_at, mode) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, min_odds = excluded.min_odds, target_odds = excluded.target_odds,
-           terms_at = excluded.terms_at, mode = excluded.mode, model_filter = excluded.model_filter, min_ev = excluded.min_ev`,
-    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode, s.modelFilter ? 1 : 0, s.minEv);
+           terms_at = excluded.terms_at, mode = excluded.mode`,
+    ).run(s.userId, s.enabled ? 1 : 0, s.targetOdds[0] ?? DEFAULT_TARGET_ODDS, JSON.stringify(s.targetOdds), s.termsAt, s.mode);
   }
 
   /** Usuários com o bot ligado (e termos aceitos). */

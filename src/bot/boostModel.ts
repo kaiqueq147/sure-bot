@@ -24,7 +24,7 @@ import {
   type PlayerHistory,
   type PlayerPick,
 } from './playerStats.js';
-import { chanceOf, DEFAULT_MIN_EV, fairFromPrices, singleChance, valueReject, type Quality, type Signals, type ValueModel } from './valueModel.js';
+import { chanceOf, fairFromPrices, singleChance, valueReject, type Quality, type Signals, type ValueModel } from './valueModel.js';
 
 const log = createLogger('modelo');
 
@@ -473,13 +473,13 @@ export function sofaGame(e: SofaEvent, team: string): PastGame | null {
 
 /**
  * Chance, valor esperado e veredito pelo modelo de valor (`valueModel.ts`): boa = o bot pegaria com o
- * ganho mínimo padrão; fraca = a odd não paga a chance; o resto é neutra. Sem odd normal, sem veredito.
+ * ganho mínimo; fraca = a odd não paga a chance; o resto é neutra. Sem odd normal, sem veredito.
  */
 export function evaluate(b: { odds: number; selection: string }, m: ValueModel): { p: number | null; ev: number | null; verdict: Verdict | null } {
   if (!m.signals) return { p: null, ev: null, verdict: null };
   const p = chanceOf(m.signals);
   const ev = p * b.odds - 1;
-  return { p, ev, verdict: valueReject(b, m, DEFAULT_MIN_EV) === null ? 'boa' : ev < 0 ? 'fraca' : 'neutra' };
+  return { p, ev, verdict: valueReject(b, m) === null ? 'boa' : ev < 0 ? 'fraca' : 'neutra' };
 }
 
 /** A aposta bateu? (placar do tempo normal). `null` = não dá para dizer. */

@@ -178,7 +178,7 @@ test('bot aposta o máximo da promoção, uma vez por conta, e lista o que ficou
   store.close();
 });
 
-test('filtro do modelo: só pega com valor (mínimo ajustável), e confere de novo na hora da aposta', async () => {
+test('filtro do modelo: só pega com o valor mínimo do modelo, e confere de novo na hora da aposta', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
   const calls: string[] = [];
   const good = listing({ id: 'br365:77:4986475525', odds: 1.8 });
@@ -188,7 +188,7 @@ test('filtro do modelo: só pega com valor (mínimo ajustável), e confere de no
   const gone = listing({ id: 'br365:81:4986475526', odds: 1.8, selection: 'Dire Dawa 4' }); // odd normal de agora: 3,90
   const model = (l: PromoListing, market: number, out = false) =>
     store.saveModel({ listingId: l.id, eventId: 18713014, site: 'br365', eventName: l.eventName, market: l.market, selection: l.selection, sport: 'Futebol', pick: null, odds: l.odds, baseOdds: 1.4, pMarket: market, pHist: 0.6, histGames: 10, p: market, ev: null, verdict: null, signals: { market, quality: 'justa', hist: market, histGames: 10, books: null, booksN: 0 }, notes: [], form: out ? { home: '', away: '', player: { name: 'Luka Dončić', stat: 'pts', label: 'pontos', line: 29.5, over: true, hits: 9, n: 10, avg: 31, games: [], out: true } as never } : null, lrId: null, startTime: l.startTime ?? null, at: Date.now() });
-  model(good, 0.66); // 1,8 × 66% = +19%
+  model(good, 0.7); // 1,8 × 70% = +26%; na hora da aposta a casa dá 63% e sobra +16%
   model(outP, 0.9, true); // valor ótimo, mas está fora do jogo
   model(weak, 0.57); // +2,6%
   model(gone, 0.66);
@@ -202,16 +202,13 @@ test('filtro do modelo: só pega com valor (mínimo ajustável), e confere de no
   assert.equal(bets.get(gone.id)!.status, 'pending', 'a odd normal subiu: não aposta');
   assert.match(bets.get(gone.id)!.reason ?? '', /na hora da aposta/);
   const reasons = new Map(bot.view(1).ignored.map((i) => [i.listingId, i.reason]));
-  assert.match(reasons.get(weak.id) ?? '', /valor de 2,6%.*abaixo do mínimo de 5%/);
+  assert.match(reasons.get(weak.id) ?? '', /valor de 2,6%.*abaixo do mínimo de 15%/);
   assert.equal(reasons.get(none.id), 'modelo ainda analisando', 'sem análise não pega');
   assert.equal(reasons.get(outP.id), 'modelo: Luka Dončić está fora do jogo (desfalque)', 'desfalque não pega, mesmo com valor');
-  // O mínimo é do usuário: baixou para 2,5, a de 2,6% deixa de ser recusada na lista.
-  assert.ok('error' in bot.saveSettings(1, { minEv: 80 }));
-  assert.ok('error' in bot.saveSettings(1, { minEv: '' }));
-  bot.saveSettings(1, { minEv: '2,5' });
+  // O mínimo é do modelo: ajuste mandado por um painel antigo não muda nada.
+  bot.saveSettings(1, { minEv: '0', modelFilter: false });
   await waitIdle(bot);
-  assert.equal(store.settings(1).minEv, 2.5);
-  assert.ok(store.bets(1, 0).some((b) => b.listingId === weak.id));
+  assert.ok(!store.bets(1, 0).some((b) => b.listingId === weak.id));
   store.close();
 });
 
@@ -317,7 +314,7 @@ test('sem saldo: confere antes e não tenta apostar nem entra de novo até a pr�
   const bot = new BoostBot(store, [SITE], () => [listing({ odds: 1.5 })], () => fakeHttp(calls, { balance: 0.4 }), OPTS);
   const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
   assert.ok('ok' in add);
-  bot.saveSettings(1, { enabled: true, acceptTerms: true, modelFilter: false });
+  bot.saveSettings(1, { enabled: true, acceptTerms: true });
   await waitIdle(bot);
   assert.equal(calls.filter((c) => c.endsWith('placeWidget') || c.includes('GetEventDetails')).length, 0, 'não abre o jogo nem tenta apostar');
   assert.equal(store.bets(1, 0).length, 0, 'não registra tentativa');

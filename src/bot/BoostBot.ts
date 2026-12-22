@@ -5,7 +5,7 @@ import { AltenarAccount, BetError, buildPlaceBody, floorCents, onTarget, listing
 import type { BetResult, BotAccount, BotBet, BotSettings, BotStore, ModelRow } from './BotStore.js';
 import { betLabel, marketProbability, type BoostAnalyzer, type Pick } from './boostModel.js';
 import type { LiveProgress } from './liveProgress.js';
-import { chanceOf, MIN_EV_RANGE, valueReject } from './valueModel.js';
+import { chanceOf, valueReject } from './valueModel.js';
 
 const log = createLogger('bot');
 
@@ -295,19 +295,19 @@ export class BoostBot {
 
   /**
    * Aumentadas que o usuário quer: as escolhidas à mão sempre; no automático, também as outras
-   * com a odd alvo (e, com o filtro do modelo, só as que o modelo diz que são boas).
+   * com a odd alvo que o modelo diz que são boas.
    */
   private wanted(l: PromoListing, s: BotSettings, picks: Set<string>): boolean {
     if (picks.has(l.id)) return true;
     if (s.mode === 'manual') return false;
     // Sem modelo neste servidor o filtro não vale (senão o bot não apostaria nada).
-    if (s.modelFilter && this.analyzer) return !this.rejected(l, s);
+    if (this.analyzer) return !this.rejected(l);
     return true;
   }
 
   /** Motivo para o modelo de valor barrar a aumentada (null = boa). A odd é a de agora. */
-  private rejected(l: PromoListing, s: BotSettings): string | null {
-    return valueReject(l, this.store.model(l.id), s.minEv);
+  private rejected(l: PromoListing): string | null {
+    return valueReject(l, this.store.model(l.id));
   }
 
   /** Ganho esperado com a odd de agora (sem análise, por último). */
@@ -381,8 +381,8 @@ export class BoostBot {
         const picked = this.store.picks(a.userId).has(l.id);
         const targetOdds = picked ? undefined : s.targetOdds;
         // Confere o valor de novo com a odd normal deste instante: se ela subiu, o valor pode ter sumido.
-        if (!picked && s.modelFilter && this.analyzer) {
-          const gone = valueReject(l, this.store.model(l.id), s.minEv, marketProbability(details, target.oddId));
+        if (!picked && this.analyzer) {
+          const gone = valueReject(l, this.store.model(l.id), marketProbability(details, target.oddId));
           if (gone) {
             this.record(a, l, { status: 'pending', reason: `na hora da aposta, ${gone}` });
             continue;
@@ -455,9 +455,9 @@ export class BoostBot {
               ? null
               : !onTarget(l.odds, s.targetOdds)
                 ? `odd diferente do alvo (${this.targetLabel(s)})`
-                : s.modelFilter && this.analyzer && this.rejected(l, s)
+                : this.analyzer && this.rejected(l)
                   ? analysed
-                    ? this.rejected(l, s)
+                    ? this.rejected(l)
                     : 'modelo ainda analisando'
                   : null;
         if (!reason) continue;
@@ -534,7 +534,6 @@ export class BoostBot {
       .sort((a, b) => (a.startTime ?? Infinity) - (b.startTime ?? Infinity))
       .slice(0, limit);
     const models = this.store.models(list.map((l) => l.id));
-    const { minEv } = this.store.settings(userId);
     return list.map((l) => {
       const m = models.get(l.id);
       const mine = accounts.filter((a) => a.site === l.book).map((a) => this.store.bet(a.id, l.id)?.status ?? null);
@@ -553,7 +552,7 @@ export class BoostBot {
         accounts: mine.length,
         placed: mine.filter((x) => x === 'placed').length,
         analysis: m
-          ? { blocked: valueReject(l, m, minEv), signals: m.signals, p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
+          ? { blocked: valueReject(l, m), signals: m.signals, p: m.p, pMarket: m.pMarket, pHist: m.pHist, histGames: m.histGames, ev: m.ev, verdict: m.verdict, notes: m.notes, form: m.form, sport: m.sport }
           : null,
       };
     });
@@ -580,17 +579,9 @@ export class BoostBot {
   }
 
   saveSettings(userId: number, body: unknown) {
-    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown; modelFilter?: unknown; minEv?: unknown };
+    const b = (body ?? {}) as { enabled?: unknown; targetOdds?: unknown; acceptTerms?: unknown; mode?: unknown };
     const s = this.store.settings(userId);
     if (b.mode === 'auto' || b.mode === 'manual') s.mode = b.mode;
-    if (typeof b.modelFilter === 'boolean') s.modelFilter = b.modelFilter;
-    if (b.minEv !== undefined) {
-      const text = String(b.minEv).trim().replace(',', '.');
-      const v = Math.round(Number(text) * 10) / 10;
-      const [lo, hi] = MIN_EV_RANGE;
-      if (!text || !(v >= lo && v <= hi)) return { error: `o valor mínimo precisa ficar entre ${lo}% e ${hi}%` };
-      s.minEv = v;
-    }
     if (b.acceptTerms === true && !s.termsAt) s.termsAt = Date.now();
     if (b.targetOdds !== undefined) {
       // Uma odd ou uma lista (o bot pega as aumentadas com qualquer uma delas)

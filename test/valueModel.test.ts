@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { EventDetails } from '../src/bot/altenarBet.js';
 import { marketProbability } from '../src/bot/boostModel.js';
-import { chanceOf, fairFromPrices, recentChance, valueReject, type Signals } from '../src/bot/valueModel.js';
+import { chanceOf, fairFromPrices, MIN_EV, recentChance, valueReject, type Signals } from '../src/bot/valueModel.js';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const sig = (o: Partial<Signals> = {}): Signals => ({ market: 0.72, quality: 'justa', hist: 0.75, histGames: 20, books: null, booksN: 0, ...o });
@@ -64,20 +64,21 @@ test('chance final: histórico ajusta com peso limitado; outra casa muito longe 
 });
 
 test('decisão: valor mínimo, azarão, desfalque e folga quando falta informação', () => {
-  assert.equal(valueReject(bet, { signals: sig() }, 5), null, '~73% × 1,50 = +9%');
-  assert.match(valueReject(bet, { signals: sig() }, 15)!, /valor de .*abaixo do mínimo de 15%/);
-  assert.match(valueReject({ ...bet, odds: 3 }, { signals: sig({ market: 0.4, hist: 0.5 }) }, 5)!, /chance de 4.*mínimo de 55%/);
-  assert.match(valueReject(bet, { signals: sig({ market: 0.65, hist: 0.95 }) }, 0)!, /não paga a chance do mercado/, 'histórico sozinho não cria valor');
+  assert.equal(valueReject(bet, { signals: sig() }, null, 5), null, '~73% × 1,50 = +9%');
+  assert.equal(MIN_EV, 15);
+  assert.match(valueReject(bet, { signals: sig() })!, /valor de .*abaixo do mínimo de 15%/);
+  assert.match(valueReject({ ...bet, odds: 3 }, { signals: sig({ market: 0.4, hist: 0.5 }) }, null, 5)!, /chance de 4.*mínimo de 55%/);
+  assert.match(valueReject(bet, { signals: sig({ market: 0.65, hist: 0.95 }) }, null, 0)!, /não paga a chance do mercado/, 'histórico sozinho não cria valor');
   // +8% de valor: sem histórico pede 8, com a margem estimada também pede 11.
-  assert.equal(valueReject(bet, { signals: sig({ hist: null }) }, 5), null);
-  assert.match(valueReject(bet, { signals: sig({ hist: null, quality: 'estimada' }) }, 5)!, /mínimo de 11%/);
-  assert.match(valueReject(bet, { signals: sig(), form: { player: { name: 'Fulano', out: true } } }, 5)!, /desfalque/);
-  assert.equal(valueReject(bet, undefined, 5), 'modelo ainda analisando');
-  assert.match(valueReject(bet, { signals: null }, 5)!, /sem a odd normal/);
+  assert.equal(valueReject(bet, { signals: sig({ hist: null }) }, null, 5), null);
+  assert.match(valueReject(bet, { signals: sig({ hist: null, quality: 'estimada' }) }, null, 5)!, /mínimo de 11%/);
+  assert.match(valueReject(bet, { signals: sig(), form: { player: { name: 'Fulano', out: true } } }, null, 5)!, /desfalque/);
+  assert.equal(valueReject(bet, undefined, null, 5), 'modelo ainda analisando');
+  assert.match(valueReject(bet, { signals: null }, null, 5)!, /sem a odd normal/);
   // Jogador com histórico que não é de jogador (lido como total do jogo): o histórico não conta.
   const wrong = { signals: sig({ market: 0.7, hist: 0.97 }) };
-  assert.equal(valueReject(bet, wrong, 5), null);
-  assert.match(valueReject({ ...bet, selection: 'Isaiah Joe (DET) mais 1,5' }, wrong, 5)!, /mínimo de 8%/);
+  assert.equal(valueReject(bet, wrong, null, 5), null);
+  assert.match(valueReject({ ...bet, selection: 'Isaiah Joe (DET) mais 1,5' }, wrong, null, 5)!, /mínimo de 8%/);
   // Na hora da aposta a odd normal subiu: o valor sumiu.
-  assert.ok(valueReject(bet, { signals: sig() }, 5, { p: 0.62, quality: 'justa' }));
+  assert.ok(valueReject(bet, { signals: sig() }, { p: 0.62, quality: 'justa' }, 5));
 });

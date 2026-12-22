@@ -51,7 +51,6 @@
         </div>
       </div>
       <p class="hint" id="bot-mode-hint"></p>
-      <label class="check" id="bot-filter-row"><input type="checkbox" id="bot-model-filter" /> Só apostar nas que têm valor: ganho esperado de pelo menos <input type="number" id="bot-min-ev" min="0" max="50" step="0.5" inputmode="decimal" style="width:4.5em" aria-label="Ganho esperado mínimo, em %" /> %</label>
     </section>
     <section class="box">
       <div class="box-head">
@@ -91,7 +90,7 @@
       <div id="bot-open-pane">
       <div class="reasons" id="bot-open-sites" role="group" aria-label="Filtrar por casa"></div>
       <ul class="bets" id="bot-open"></ul>
-      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Valor = chance × odd aumentada − 1. A chance junta a odd normal sem a margem da casa, as outras casas (quando há) e os jogos recentes. Boa = passa do valor mínimo que você escolheu; sem histórico ou com margem estimada, o mínimo sobe 3 pontos.</p>
+      <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Valor = chance × odd aumentada − 1. A chance junta a odd normal sem a margem da casa, as outras casas (quando há) e os jogos recentes. Boa = passa do valor mínimo do modelo (15%); sem histórico ou com margem estimada, o mínimo sobe 3 pontos.</p>
       </div>
       <div id="bot-missed-pane" hidden>
         <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
@@ -246,11 +245,7 @@
     $('bot-mode-hint').textContent =
       s.mode === 'manual'
         ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Para pegar", sozinho e no máximo da promoção.'
-        : 'Automático: o bot aposta nas aumentadas com uma das odds alvo. Você também pode escolher outras à mão.';
-    $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
-    $('bot-model-filter').checked = s.modelFilter;
-    if (document.activeElement !== $('bot-min-ev')) $('bot-min-ev').value = s.minEv;
-    $('bot-min-ev').disabled = !s.modelFilter;
+        : `Automático: o bot aposta nas aumentadas com uma das odds alvo${state.model ? ', e só quando o modelo vê folga suficiente na odd. O corte é definido pelo modelo' : ''}. Você também pode escolher outras à mão.`;
     const sel = $('bot-add-site');
     if (!sel.options.length) sel.innerHTML = state.sites.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
   }
@@ -1504,10 +1499,6 @@ ${dayHtml(sel, days.get(sel))}`;
         if (b.dataset.mode === state.settings.mode) return;
         await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Para pegar".' : 'Modo automático.');
       });
-    $('bot-model-filter').addEventListener('change', (e) =>
-      act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas com valor.' : 'Filtro de valor desligado.'),
-    );
-    $('bot-min-ev').addEventListener('change', (e) => act(() => api('bot-settings', { minEv: e.target.value }), `Valor mínimo: ${e.target.value}%.`));
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
     const openSegs = document.querySelectorAll('#tab-bot [data-of]');
     for (const b of openSegs)

@@ -92,8 +92,9 @@ test('histórico conta quantas vezes a aposta bateu e mistura com o mercado', ()
   const e = evaluate(b(1.5), { signals });
   assert.ok(e.p! > 0.72 && e.p! < 0.75);
   assert.ok(Math.abs(e.ev! - (e.p! * 1.5 - 1)) < 1e-9);
-  assert.equal(e.verdict, 'boa');
-  assert.equal(evaluate(b(1.4), { signals }).verdict, 'neutra', 'paga, mas menos que o mínimo');
+  assert.equal(e.verdict, 'neutra', '+10%: paga, mas menos que o mínimo');
+  assert.equal(evaluate(b(1.6), { signals }).verdict, 'boa');
+
   assert.equal(evaluate(b(1.3), { signals }).verdict, 'fraca');
   assert.equal(evaluate(b(2), { signals: null }).verdict, null, 'sem odd normal, sem nota');
 });
@@ -256,10 +257,10 @@ test('modo manual só aposta o que foi escolhido; o modelo de valor filtra', asy
   assert.deepEqual(http.placed, ['101'], 'só a escolhida');
 
   // Automático com filtro do modelo: a outra (total) só entra se for boa.
-  bot.saveSettings(1, { mode: 'auto', modelFilter: true });
+  bot.saveSettings(1, { mode: 'auto' });
   await idle(bot);
   const total = store.model('br365:78:203')!;
-  assert.equal(http.placed.includes('203'), valueReject(total, total, 5) === null);
+  assert.equal(http.placed.includes('203'), valueReject(total, total) === null);
 
   store.close();
 });
