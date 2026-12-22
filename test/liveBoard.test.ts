@@ -263,3 +263,26 @@ test('basquete: jogador na lista de desfalques aparece como fora do jogo (a casa
   assert.equal(textOf('j'), '10 de 30 pontos · faltam 20', 'quem joga segue normal');
   board.watch(new Set());
 });
+
+test('quadro ao vivo: times trocados no Sofascore, placar e vencedor saem na ordem da casa', async () => {
+  const ev: SofaEvent & Record<string, unknown> = {
+    id: 51,
+    startTimestamp: 0,
+    homeTeam: { id: 1, name: 'New York Knicks' },
+    awayTeam: { id: 2, name: 'Boston Celtics' },
+    homeScore: { current: 61 },
+    awayScore: { current: 54 },
+    status: { type: 'inprogress', description: '2nd quarter' },
+  };
+  const sofa = { get: async (path: string) => (path.includes('events/live') ? { events: [ev] } : null) } as unknown as Sofascore;
+  const feed = new SofaLive('ws://nunca');
+  feed.watchSports = () => undefined; // sem rede no teste
+  const bets: LiveBet[] = [{ listingId: 'w', eventName: 'Boston Celtics vs. New York Knicks', market: 'Vencedor', selection: 'Boston Celtics', score: null, sport: 'Basquete', pick: { kind: 'winner', side: 'home' } }];
+  const pushed: LiveItem[] = [];
+  const board = new LiveBoard(() => bets, sofa, feed, (_u, items) => pushed.push(...items), { refreshMs: 3_600_000, lineupsMs: 0 });
+  board.watch(new Set([1]));
+  for (let i = 0; i < 100 && !pushed.at(-1)?.live; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(pushed.at(-1)?.live?.score, '54:61');
+  assert.equal(pushed.at(-1)?.live?.text, 'perdendo por 7');
+  board.watch(new Set());
+});

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { betLabel } from '../src/bot/boostModel.js';
+import { sidesSwapped } from '../src/bot/marketHistory.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, teamProgress } from '../src/bot/liveProgress.js';
 import type { SofaEvent } from '../src/sources/sofascore.js';
 
@@ -51,4 +52,12 @@ test('acha o jogo ao vivo e o jogador no Sofascore', () => {
   assert.deepEqual(lineupValue(lu, list[1]!, { ...siakam, player: 'Donovan Clingan', team: 'POR', stat: 'reb' }), { name: 'Donovan Clingan', value: null });
   assert.equal(sofaClock(ev(2, 'a', 'b', { status: { type: 'inprogress', description: '4th quarter' } })), '4º quarto');
   assert.equal(sofaClock(ev(2, 'a', 'b', { status: { description: '2nd half' }, time: { currentPeriodStartTimestamp: 1000, initial: 2700 } }), 1000_000 + 20 * 60_000), "2º tempo 66'");
+});
+
+test('placar na ordem da casa: reconhece mandante e visitante trocados no Sofascore', () => {
+  const ev = (home: string, away: string) => ({ homeTeam: { name: home }, awayTeam: { name: away } });
+  assert.equal(sidesSwapped(ev('Los Angeles Lakers', 'Indiana Pacers'), ['LA Lakers', 'Indiana Pacers']), false);
+  assert.equal(sidesSwapped(ev('Indiana Pacers', 'Los Angeles Lakers'), ['LA Lakers', 'Indiana Pacers']), true);
+  assert.equal(sidesSwapped(ev('Manchester City', 'Manchester United'), ['Manchester United', 'Manchester City']), true);
+  assert.equal(sidesSwapped(ev('FC Bayern München', 'Arsenal'), ['Arsenal', 'Bayern Munich']), true);
 });

@@ -126,6 +126,12 @@ export function mentioned(text: string, teams: readonly string[], fullOnly = fal
   return found.length === 1 ? found[0]! : null;
 }
 
+/** O jogo do Sofascore tem mandante e visitante trocados em relação aos times do evento da casa. */
+export function sidesSwapped(e: { homeTeam: { name: string }; awayTeam: { name: string } }, teams: readonly [string, string]): boolean {
+  const home = mentioned(e.homeTeam.name, teams);
+  return home != null ? home === 1 : mentioned(e.awayTeam.name, teams) === 0;
+}
+
 /** Time de base, feminino, reserva ou de veteranos: só serve se o nome pedido também for. */
 const SIDE_TEAM = /\b(u ?\d{2}|sub ?\d{2}|ii|b|w|women|womens|feminino|fem|femenino|frauen|ladies|legends|reserves?|youth|academy|juniors?|amateur)\b/;
 

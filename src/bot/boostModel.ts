@@ -4,7 +4,7 @@ import type { Game, PromoListing } from '../types.js';
 import { isSport } from '../core/sports.js';
 import { listingTarget, type EventDetails } from './altenarBet.js';
 import type { Sofascore, SofaEvent } from '../sources/sofascore.js';
-import { average, count, gameRec, isWin, parseQuery, perLabel, pickSofaTeams, STAT_NAME, statsOf, timelineNeeds, type Cond, type GameRec, type SofaComment, type SofaIncident, type TeamLeg } from './marketHistory.js';
+import { average, count, gameRec, isWin, parseQuery, perLabel, pickSofaTeams, sidesSwapped, STAT_NAME, statsOf, timelineNeeds, type Cond, type GameRec, type SofaComment, type SofaIncident, type TeamLeg } from './marketHistory.js';
 import { findLiveEvent, lineupValue, playerProgress, sofaClock, sofaTimer, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
 import {
   ESPN_COMMON,
@@ -761,7 +761,8 @@ export class BoostAnalyzer {
     const now = Date.now();
     const clock = ev ? sofaClock(ev, now) : undefined;
     const timer = ev ? sofaTimer(ev as never, now) : undefined;
-    const sofaScore = ev && ev.homeScore?.current != null && ev.awayScore?.current != null ? `${ev.homeScore.current}:${ev.awayScore.current}` : undefined;
+    const sides = ev && teams && sidesSwapped(ev, teams) ? [ev.awayScore, ev.homeScore] : [ev?.homeScore, ev?.awayScore];
+    const sofaScore = sides[0]?.current != null && sides[1]?.current != null ? `${sides[0].current}:${sides[1].current}` : undefined;
     const score = sofaScore ?? b.score ?? undefined;
     if (player) {
       if (!ev || !this.sofa) return null;

@@ -15,7 +15,7 @@ import type { Sofascore, SofaEvent, SofaEventStats } from '../sources/sofascore.
 import type { SofaLive } from '../sources/sofaLive.js';
 import { sofaSport, splitTeams, type Pick } from './boostModel.js';
 import { condProgress, findLiveEvent, lineupValue, playerProgress, sofaClock, sofaTimer, teamProgress, type LiveProgress, type SofaLineups } from './liveProgress.js';
-import { condValue, gameRec, isWin, mentioned, parseQuery, perLabel, STAT_NAME, timelineNeeds, winOf, type Cond, type SofaComment, type SofaIncident } from './marketHistory.js';
+import { condValue, gameRec, isWin, parseQuery, perLabel, sidesSwapped, STAT_NAME, timelineNeeds, winOf, type Cond, type SofaComment, type SofaIncident } from './marketHistory.js';
 import { parsePlayerPick, type PlayerPick } from './playerStats.js';
 
 const log = createLogger('ao-vivo');
@@ -217,8 +217,11 @@ export class LiveBoard {
       w.live = null;
       return;
     }
-    const hs = e.homeScore?.current;
-    const as = e.awayScore?.current;
+    // Placar na ordem dos times do evento da casa (o Sofascore pode ter mandante e visitante trocados).
+    const teams = splitTeams(w.bet.eventName);
+    const swap = !!teams && sidesSwapped(e, teams);
+    const hs = (swap ? e.awayScore : e.homeScore)?.current;
+    const as = (swap ? e.homeScore : e.awayScore)?.current;
     const score = hs != null && as != null ? `${hs}:${as}` : (w.bet.score ?? undefined);
     const base = { clock: sofaClock(e as never, now), score, timer: sofaTimer(e as never, now), at: now };
     if (w.player) {
@@ -277,7 +280,7 @@ export class LiveBoard {
     const g = gameRec(e, e.homeTeam.id, 'football', x.stats ?? null, need.comments || need.incidents ? { comments: x.comments, incidents: x.incidents } : null);
     if (!g) return undefined;
     // Ordem da casa trocada no Sofascore: o "casa" da aposta é o visitante lá.
-    const flip = mentioned(e.homeTeam.name, w.teams) === 1;
+    const flip = sidesSwapped(e, w.teams);
     const value = condValue(c, g, flip);
     if (value === undefined) return undefined;
     const whose = c.who === 'sum' ? 'no jogo' : `do ${c.who === 'h' ? w.teams[0] : w.teams[1]}`;

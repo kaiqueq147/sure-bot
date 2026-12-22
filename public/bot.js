@@ -682,11 +682,7 @@
     const l = g.live;
     if (l && (l.text || l.score)) {
       if (!l.text) return '';
-      const bar =
-        l.target > 0 && l.current != null && (l.state === 'behind' || l.state === 'won')
-          ? `<span class="live-bar" aria-hidden="true"><i style="width:${Math.min(100, (l.current / l.target) * 100).toFixed(0)}%"></i></span>`
-          : '';
-      return `<div class="ri-live ${esc(l.state)}">${courtHtml(l)}<span class="ri-live-text">${esc(l.text)}</span>${bar}</div>`;
+      return `<div class="ri-live ${esc(l.state)}"><span class="ri-live-text">${esc(l.text)}</span>${courtHtml(l)}</div>`;
     }
     const msg =
       g.startTime && g.startTime > now
@@ -701,31 +697,65 @@
     return `<div class="ri-live wait"><span>${msg}</span></div>`;
   }
 
-  /** Linha "Time x Time · 2º tempo 67:12 · 1 x 0": o cronômetro e o placar em elementos próprios. */
-  function liveWhereHtml(g) {
+  /** "2º tempo 67:12", com o cronômetro num elemento próprio (corre sozinho). */
+  function liveClockHtml(g) {
     const l = g.live;
     const t = l?.timer;
+    if (!l?.clock && !t) return '';
     const recv = g.liveRecv ?? Date.now();
-    const parts = [esc(vsName(g.eventName))];
-    if (l?.clock || t) {
-      const label = t ? (l.clock ?? '').replace(/\s*\d+'$/, '') : (l.clock ?? '');
-      const secs = timerSecs(t, recv);
-      const clock = t
-        ? `<span class="ri-timer${t.running ? ' run' : ''}" data-mode="${t.mode}" data-secs="${t.secs}" data-run="${t.running ? 1 : 0}" data-recv="${recv}">${mmss(secs)}</span>`
-        : '';
-      parts.push(`<span class="ri-clock">${esc(label)}${label && clock ? ' ' : ''}${clock}</span>`);
+    const label = t ? (l.clock ?? '').replace(/\s*\d+'$/, '') : l.clock;
+    const clock = t
+      ? `<span class="ri-timer${t.running ? ' run' : ''}" data-mode="${t.mode}" data-secs="${t.secs}" data-run="${t.running ? 1 : 0}" data-recv="${recv}">${mmss(timerSecs(t, recv))}</span>`
+      : '';
+    return `<span class="ri-clock">${esc(label)}${label && clock ? ' ' : ''}${clock}</span>`;
+  }
+
+  /** O que vai no meio do anel: [grande, pequeno, quanto do anel encher (0 a 1)]. */
+  function ringOf(g, now) {
+    const l = g.live;
+    if (l?.current != null && l.target != null) {
+      // "Menos de": o alvo é o máximo que ainda serve.
+      return [l.current, `${l.state === 'ahead' ? 'máx.' : 'de'} ${l.target}`, l.target > 0 ? Math.min(1, l.current / l.target) : l.current > 0 ? 1 : 0];
     }
-    const sc = scoreText(l?.score ?? g.score);
-    if (sc) parts.push(`<b class="ri-score">${esc(sc)}</b>`);
-    return parts.join(' · ');
+    if (l?.state === 'won') return ['✓', 'bateu', 1];
+    if (l?.state === 'lost') return ['✕', 'não bateu', 1];
+    const lead = /^(vencendo|perdendo) por (\d+)/.exec(l?.text ?? '');
+    if (lead) return [`${lead[1] === 'vencendo' ? '+' : '−'}${lead[2]}`, lead[1], 0];
+    if (l?.text === 'empatado') return ['=', 'empate', 0];
+    if (l?.text && l.state === 'ahead') return ['✓', 'por enquanto', 0];
+    if (l?.text && l.state === 'behind') return ['…', 'ainda não', 0];
+    if (!l && g.startTime > now) {
+      const d = new Date(g.startTime);
+      return [hhmm(d), d.toDateString() === new Date(now).toDateString() ? 'hoje' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), 0];
+    }
+    return ['–', '', 0];
+  }
+
+  /** Placar do jogo com o anel da aposta no meio: pontos de cada time dos lados, relógio embaixo do anel. */
+  function boardHtml(g, now) {
+    const [big, small, fill] = ringOf(g, now);
+    const text = String(big);
+    const ring = `<div class="sb-ring" aria-hidden="true"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="37"/><circle class="v" cx="42" cy="42" r="37" pathLength="100" style="stroke-dasharray:${(fill * 100).toFixed(0)} 100"${fill ? '' : ' visibility="hidden"'}/></svg><div><strong class="${text.includes(':') ? 'long' : g.live && g.live.target == null ? 'tone' : ''}">${esc(text)}</strong><small>${esc(small)}</small></div></div>`;
+    const mid = `<div class="sb-mid">${ring}${liveClockHtml(g)}</div>`;
+    const teams = g.eventName.split(/\s+vs\.?\s+/i);
+    const raw = g.live?.score ?? g.score;
+    const sc = /^(\d+):(\d+)$/.exec(raw ?? '');
+    if (teams.length !== 2) {
+      return `<div class="sb solo"><span class="sb-name">${esc(g.eventName)}${raw ? ` · ${esc(scoreText(raw))}` : ''}</span>${mid}</div>`;
+    }
+    const n = sc ? [Number(sc[1]), Number(sc[2])] : null;
+    const side = (i) => `<div class="sb-side${n && n[i] > n[1 - i] ? ' lead' : ''}"><span class="sb-num"><b class="ri-score">${n ? n[i] : '–'}</b></span><span class="sb-name" title="${esc(teams[i])}">${esc(teams[i])}</span></div>`;
+    return `<div class="sb ${esc(g.live?.state ?? 'wait')}">${side(0)}${mid}${side(1)}</div>`;
   }
 
   function openItemHtml(g, now = Date.now()) {
-    return `<li class="ri" data-lid="${esc(g.listingId)}">
-  <div class="ri-head"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-odd">${odd(g.odds)}</span></div>
-  <div class="ri-sub">${liveWhereHtml(g)}</div>
-  ${liveStatusHtml(g, now)}
-  <div class="ri-meta">${icon(g.site, 14)} ${esc(siteName(g.site))}${accountsHtml(g)} · ${brl(g.stake)} → ${brl(g.ret)}</div>
+    return `<li class="ri live" data-lid="${esc(g.listingId)}">
+  ${boardHtml(g, now)}
+  <div class="ri-bet">
+    <div class="ri-head"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-odd">${odd(g.odds)}</span></div>
+    ${liveStatusHtml(g, now)}
+    <div class="ri-meta">${icon(g.site, 14)} ${esc(siteName(g.site))}${accountsHtml(g)} · ${brl(g.stake)} → ${brl(g.ret)}</div>
+  </div>
 </li>`;
   }
 
@@ -780,22 +810,26 @@
       tpl.innerHTML = openItemHtml(g, now).trim();
       const el = tpl.content.firstElementChild;
       const l = it.live;
-      // Barra: começa na largura antiga e cresce até a nova.
-      const oldBar = li.querySelector('.live-bar i')?.style.width;
-      const newBar = el.querySelector('.live-bar i');
-      if (oldBar && newBar && oldBar !== newBar.style.width) {
-        const to = newBar.style.width;
-        newBar.style.width = oldBar;
-        requestAnimationFrame(() => requestAnimationFrame(() => (newBar.style.width = to)));
+      // Anel: começa no arco antigo e cresce até o novo.
+      const oldArc = li.querySelector('.sb-ring .v')?.style.strokeDasharray;
+      const newArc = el.querySelector('.sb-ring .v');
+      if (oldArc && newArc && oldArc !== newArc.style.strokeDasharray) {
+        const to = newArc.style.strokeDasharray;
+        newArc.style.strokeDasharray = oldArc;
+        requestAnimationFrame(() => requestAnimationFrame(() => (newArc.style.strokeDasharray = to)));
       }
       li.replaceWith(el);
       if (!prev || !l) continue;
       if (prev.score !== l.score) {
-        pulse(el.querySelector('.ri-score'), 'bump');
-        popDelta(el.querySelector('.ri-score'), scoreDelta(prev.score, l.score));
+        const d = scoreDelta(prev.score, l.score);
+        el.querySelectorAll('.ri-score').forEach((num, i) => {
+          if (!d?.[i]) return;
+          pulse(num, 'bump');
+          popDelta(num, d[i]);
+        });
       }
       if (l.current != null && prev.current != null && l.current !== prev.current) {
-        pulse(el.querySelector('.ri-live-text'), 'bump');
+        pulse(el.querySelector('.sb-ring strong'), 'bump');
         popDelta(el.querySelector('.ri-live-text'), l.current - prev.current);
       }
       // Jogador entrou ou saiu da quadra: pisca o selo e avisa na tela.
@@ -823,22 +857,20 @@
     if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadResults(false)), 90_000);
   }
 
-  /** Quanto o placar subiu ("98:95" -> "100:95" = "+2"; os dois lados mudando: "+2 / +1"). */
+  /** Quanto cada time subiu no placar ("98:95" -> "100:95" = [2, 0]). */
   function scoreDelta(a, b) {
     const pa = String(a ?? '').split(':').map(Number);
     const pb = String(b ?? '').split(':').map(Number);
     if (pa.length !== 2 || pb.length !== 2 || [...pa, ...pb].some((x) => !Number.isFinite(x))) return null;
-    const d = [pb[0] - pa[0], pb[1] - pa[1]];
-    if (d[0] && d[1]) return `${d[0] > 0 ? '+' : ''}${d[0]} / ${d[1] > 0 ? '+' : ''}${d[1]}`;
-    return d[0] || d[1] || null;
+    return [pb[0] - pa[0], pb[1] - pa[1]];
   }
 
   /** "+2" que sobe e some ao lado do número que mudou. */
   function popDelta(el, d) {
     if (!el || d == null || d === 0) return;
     const pop = document.createElement('span');
-    pop.className = `ri-pop${typeof d === 'number' && d < 0 ? ' down' : ''}`;
-    pop.textContent = typeof d === 'number' ? `${d > 0 ? '+' : ''}${d}` : d;
+    pop.className = `ri-pop${d < 0 ? ' down' : ''}`;
+    pop.textContent = `${d > 0 ? '+' : ''}${d}`;
     pop.setAttribute('aria-hidden', 'true');
     el.after(pop);
     setTimeout(() => pop.remove(), 1600);
