@@ -8,10 +8,10 @@
   --b-amber: #ffd17a;
   --b-red: #ff929c;
   --b-muted: #a6b9d6;
-  /* vidro azul-noite: placa, borda e item escolhido */
-  --g-plate: linear-gradient(140deg, rgba(24, 58, 122, .72), rgba(15, 40, 92, .62));
-  --g-line: rgba(92, 140, 212, .3);
-  --g-on: rgba(62, 114, 200, .62);
+  /* vidro fumê: placa, borda e item escolhido */
+  --g-plate: linear-gradient(150deg, rgba(150, 185, 240, .1), rgba(90, 125, 190, .035) 45%, rgba(60, 95, 160, .06));
+  --g-line: rgba(170, 200, 245, .17);
+  --g-on: rgba(110, 152, 222, .28);
 }
 .bot-tab .bot-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
 .bot-tab .bot-sub, .bot-tab .hint { color: var(--b-muted); margin: 0; }
@@ -470,11 +470,11 @@
 .bot-tab .bot-main { position: relative; isolation: isolate; }
 .bot-tab .bot-main::before {
   content: ""; position: absolute; inset: -14px 0; z-index: -1; pointer-events: none; border-radius: 28px;
-  background: radial-gradient(90% 60% at 45% 30%, rgba(28, 66, 140, .34), transparent);
+  background: radial-gradient(90% 60% at 45% 30%, rgba(20, 46, 104, .38), transparent);
 }
 .bot-tab :is(.bot-settings, .house) {
   background: var(--g-plate); border: 1px solid var(--g-line); border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 10px 28px rgba(0, 0, 0, .24);
+  box-shadow: inset 0 1px 0 rgba(220, 235, 255, .22), 0 12px 30px rgba(0, 0, 0, .4);
 }
 .bot-tab .bot-settings { padding: 18px 20px 12px; border-radius: 18px; }
 .bot-tab .bot-houses { padding: 0; border: 0; background: none; }
@@ -485,7 +485,7 @@
 .bot-tab .house { overflow: hidden; }
 .bot-tab .house + .house { margin-top: 10px; }
 .bot-tab .house-row { position: relative; display: flex; align-items: center; }
-.bot-tab .house-fill { position: absolute; inset: 0 auto 0 0; max-width: 100%; border-right: 1px solid rgba(120, 165, 235, .45); background: linear-gradient(90deg, rgba(58, 108, 190, .52), rgba(48, 92, 170, .24)); transition: width .6s; }
+.bot-tab .house-fill { position: absolute; inset: 0 auto 0 0; max-width: 100%; border-right: 1px solid rgba(120, 165, 235, .45); background: linear-gradient(90deg, rgba(96, 140, 215, .3), rgba(96, 140, 215, .08)); transition: width .6s; }
 .bot-tab .house-head { position: relative; display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 0; min-height: 58px; padding: 8px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bot-tab .house-head:hover { background: rgba(255, 255, 255, .05); }
 .bot-tab .house-head:focus-visible { outline-offset: -3px; border-radius: 16px; }
@@ -531,11 +531,11 @@
 .bot-tab .bot-side { isolation: isolate; }
 .bot-tab .bot-side::before {
   content: ""; position: absolute; inset: -14px 0; z-index: -1; pointer-events: none; border-radius: 28px;
-  background: radial-gradient(90% 60% at 45% 30%, rgba(28, 66, 140, .34), transparent);
+  background: radial-gradient(90% 60% at 45% 30%, rgba(20, 46, 104, .38), transparent);
 }
 .bot-tab .bot-side :is(.bet, .ri.live, .miss-box, .miss-fold, .bot-search, .side-switch, .pick-seg), .bot-tab .bot-side > :is(#bot-results-box, #bot-rank-box) {
   background: var(--g-plate); border: 1px solid var(--g-line); border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 8px 22px rgba(0, 0, 0, .2);
+  box-shadow: inset 0 1px 0 rgba(220, 235, 255, .22), 0 12px 30px rgba(0, 0, 0, .4);
 }
 .bot-tab .bot-side > :is(#bot-open-box, #bot-live-box, #bot-search-box) { padding: 0; border: 0; background: none; }
 .bot-tab .bot-side .box-head { padding: 0 4px; }
@@ -560,7 +560,7 @@
 .bot-tab .bot-side .bet.placed { border-left: 3px solid var(--b-green); }
 .bot-tab .bot-side .bet.failed { border-left: 3px solid var(--b-red); }
 .bot-tab .bot-side .bet.open.picked { border-left: 3px solid var(--b-blue); }
-.bot-tab .bot-side .bet-house h4 { padding: 8px 12px; border-radius: 12px; background: rgba(14, 34, 78, .78); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.bot-tab .bot-side .bet-house h4 { padding: 8px 12px; border-radius: 12px; background: rgba(9, 18, 42, .74); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 .bot-tab .bot-side .btn:not(.ghost, .danger) { color: #f2f8ff; border-color: rgba(150, 205, 255, .5); background: linear-gradient(135deg, rgba(85, 166, 255, .58), rgba(85, 166, 255, .26)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22); }
 .bot-tab .bot-side .btn:not(.ghost, .danger):hover { background: linear-gradient(135deg, rgba(85, 166, 255, .72), rgba(85, 166, 255, .38)); }
 .bot-tab .bot-side .miss-head { background: none; }
