@@ -95,8 +95,8 @@
       <div class="res-controls">
         <div class="seg" role="tablist" aria-label="Período">
           <button type="button" role="tab" data-period="today" aria-selected="false">Hoje</button>
-          <button type="button" role="tab" data-period="7" aria-selected="true">7 dias</button>
-          <button type="button" role="tab" data-period="30" aria-selected="false">30 dias</button>
+          <button type="button" role="tab" data-period="7" aria-selected="false">7 dias</button>
+          <button type="button" role="tab" data-period="30" aria-selected="true">30 dias</button>
           <button type="button" role="tab" data-period="all" aria-selected="false">Tudo</button>
         </div>
         <label class="res-site"><span class="sr">Casa</span><select id="bot-res-site"></select></label>
@@ -152,7 +152,10 @@
   let openSite = null;
   /** Painel "Resultados": linhas do servidor, período ('today', '7', '30', 'all') e casa escolhida */
   let results = null;
-  let resPeriod = '7';
+  let resPeriod = '30';
+  /** Calendário das encerradas: mês aberto ("2026-12") e dia ("2026-12-21") escolhidos; null = o mais recente */
+  let calMonth = null;
+  let calDay = null;
   let resSite = null;
   let resChecking = false;
   let resSeq = 0;
@@ -982,32 +985,97 @@
     if (liveWanted()) liveTick = setInterval(tickTimers, 1000);
   }
 
-  /** Encerradas: uma linha por aposta, agrupadas pelo dia do jogo, com o lucro do dia. */
+  /** Dia local "2026-12-21" (ordena como texto). */
+  const dayKey = (ms) => new Date(ms).toLocaleDateString('sv-SE');
+  const keyDate = (k) => new Date(`${k}T12:00`);
+  const profitOf = (list) => list.reduce((s, g) => s + (g.profit ?? 0), 0);
+
+  /** Valor curto para caber no dia: "+28", "−50", "+1,2k". */
+  function shortMoney(v) {
+    const n = Math.round(Math.abs(v));
+    const t = n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')}k` : String(n);
+    return `${n === 0 ? '' : v > 0 ? '+' : '−'}${t}`;
+  }
+
+  /** Um dia: lucro e green/red no topo, uma linha por aposta. */
+  function dayHtml(k, list) {
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const date = keyDate(k).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    const name = k === dayKey(today) ? 'Hoje' : k === dayKey(yesterday) ? 'Ontem' : keyDate(k).toLocaleDateString('pt-BR', { weekday: 'long' }).replace('-feira', '');
+    const green = list.filter((g) => g.result === 'green').length;
+    const red = list.filter((g) => g.result === 'red').length;
+    const p = profitOf(list);
+    const item = (g) => {
+      const mark = g.result === 'green' ? ['green', '✓'] : g.result === 'red' ? ['red', '✕'] : ['', '–'];
+      const flat = g.result === 'void' || g.result === 'rejected' || g.profit == null;
+      const note = g.provisional ? ' · <span class="ri-prov">a casa ainda vai pagar</span>' : g.result === 'cashout' ? ' · cashout' : '';
+      return `<li class="ri done" data-lid="${esc(g.listingId)}">
+  <span class="ri-mark ${mark[0]}" role="img" aria-label="${RES[g.result] ?? esc(g.result)}">${mark[1]}</span>
+  <div class="ri-what"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-sub">${finalScore(g)}${note}</span></div>
+  <div class="ri-money"><strong class="${flat ? 'flat' : tone(g.profit)}">${flat ? (RES[g.result] ?? esc(g.result)) : signed(g.profit)}</strong><small>${icon(g.site, 14)} ${brl(g.stake)} · ${odd(g.odds)}${accountsHtml(g)}</small></div>
+</li>`;
+    };
+    return `<section class="res-day" aria-label="Apostas de ${date}"><header><b>${name}, ${date}</b><span>${green} green · ${red} red</span><strong class="${tone(p)}">${signed(p)}</strong></header><ul class="res-list">${list.map(item).join('')}</ul></section>`;
+  }
+
+  /** "Flamengo 2 x 1 Palmeiras" (sem placar, só os times). */
+  function finalScore(g) {
+    const teams = g.eventName.split(/\s+vs\.?\s+/i);
+    const sc = /^(\d+):(\d+)$/.exec(g.score ?? '');
+    if (teams.length === 2 && sc) return `${esc(teams[0])} <b>${sc[1]} x ${sc[2]}</b> ${esc(teams[1])}`;
+    return [vsName(g.eventName), scoreText(g.score)].filter(Boolean).map(esc).join(' · ');
+  }
+
+  /** Encerradas: calendário com o lucro de cada dia e as apostas do dia escolhido ("Hoje" mostra só a lista). */
   function doneHtml(items) {
     if (!items.length) return '';
     const day = (g) => g.startTime ?? g.at;
     const days = new Map();
     for (const g of items.sort((a, b) => day(b) - day(a) || b.at - a.at)) {
-      const k = new Date(day(g)).toDateString();
+      const k = dayKey(day(g));
       days.set(k, [...(days.get(k) ?? []), g]);
     }
-    const today = new Date();
-    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    const dayName = (ms) => {
-      const d = new Date(ms).toDateString();
-      return d === today.toDateString() ? 'Hoje' : d === yesterday.toDateString() ? 'Ontem' : new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
-    };
-    const item = (g) => `<li class="ri done" data-lid="${esc(g.listingId)}">
-  <span class="ri-badge ${esc(g.result)}${g.provisional ? ' prov' : ''}" ${g.provisional ? 'title="Decidida no jogo; a casa ainda vai pagar"' : ''}>${RES[g.result] ?? esc(g.result)}</span>
-  <a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a>
-  <div class="ri-sub">${[vsName(g.eventName), scoreText(g.score)].filter(Boolean).map(esc).join(' · ')}${g.provisional ? ' · <span class="ri-prov">a casa ainda vai pagar</span>' : ''}</div>
-  <div class="ri-money">${g.profit != null ? `<strong class="${tone(g.profit)}">${signed(g.profit)}</strong>` : ''}<small>${icon(g.site, 14)} ${brl(g.stake)} · ${odd(g.odds)}${accountsHtml(g)}</small></div>
-</li>`;
-    const blocks = [...days.values()].map((list) => {
-      const p = list.reduce((s, g) => s + (g.profit ?? 0), 0);
-      return `<h5 class="res-day"><span>${dayName(day(list[0]))}</span><span class="${tone(p)}">${signed(p)}</span></h5><ul class="res-list">${list.map(item).join('')}</ul>`;
-    });
-    return `<section class="res-sec" aria-label="Encerradas"><div class="res-sec-head"><h4>Encerradas <span class="n">${items.length}</span></h4></div>${blocks.join('')}</section>`;
+    const body = resPeriod === 'today' ? [...days].map(([k, list]) => dayHtml(k, list)).join('') : calendarHtml(days);
+    return `<section class="res-sec" aria-label="Encerradas"><div class="res-sec-head"><h4>Encerradas <span class="n">${items.length}</span></h4></div>${body}</section>`;
+  }
+
+  function calendarHtml(days) {
+    const keys = [...days.keys()].sort();
+    const months = [...new Set(keys.map((k) => k.slice(0, 7)))];
+    // Escolha que saiu do filtro (outra casa ou período): volta para o mais recente.
+    const month = months.includes(calMonth) ? calMonth : months.at(-1);
+    const inMonth = keys.filter((k) => k.startsWith(month));
+    const sel = inMonth.includes(calDay) ? calDay : inMonth.at(-1);
+    const at = months.indexOf(month);
+    const [y, m] = month.split('-').map(Number);
+    const first = new Date(y, m - 1, 1);
+    const today = dayKey(Date.now());
+    const from = periodStart() ? dayKey(periodStart()) : '';
+    const cells = [];
+    for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+      const k = `${month}-${String(d).padStart(2, '0')}`;
+      const list = days.get(k);
+      if (!list) {
+        cells.push(`<span class="cal-day${k > today || k < from ? ' off' : ''}"><small>${d}</small></span>`);
+        continue;
+      }
+      const p = profitOf(list);
+      cells.push(
+        `<button type="button" class="cal-day ${tone(p)}" data-cal-day="${k}" aria-pressed="${k === sel}" aria-label="Dia ${d}: ${signed(p)} em ${list.length} aposta${list.length > 1 ? 's' : ''}"><small>${d}</small><b>${shortMoney(p)}</b></button>`,
+      );
+    }
+    const sums = inMonth.map((k) => profitOf(days.get(k)));
+    const total = sums.reduce((s, p) => s + p, 0);
+    const up = sums.filter((p) => p > 0).length;
+    const down = sums.filter((p) => p < 0).length;
+    const nav = (to, label, sign) => `<button type="button" class="cal-nav" data-cal-month="${to ?? ''}" aria-label="${label}"${to ? '' : ' disabled'}>${sign}</button>`;
+    const title = first.toLocaleDateString('pt-BR', y === new Date().getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' });
+    const cut = from.slice(0, 7) === month && !from.endsWith('-01') ? ` · conta a partir de ${keyDate(from).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}` : '';
+    return `<div class="cal-head">${nav(months[at - 1], 'Mês anterior', '‹')}<b>${title}</b>${nav(months[at + 1], 'Próximo mês', '›')}<strong class="${tone(total)}">${signed(total)}</strong></div>
+<div class="cal" style="--start:${((first.getDay() + 6) % 7) + 1}">${['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map((w) => `<em aria-hidden="true">${w}</em>`).join('')}${cells.join('')}</div>
+<p class="cal-note">${up} dia${up === 1 ? '' : 's'} no lucro, ${down} no prejuízo${cut}</p>
+${dayHtml(sel, days.get(sel))}`;
   }
 
   function renderResults() {
@@ -1037,9 +1105,13 @@
     const open = groups.filter((g) => g.result === 'open');
     const done = groups.filter((g) => g.result !== 'open');
     const scroll = body.querySelector('.res-scroll')?.scrollTop ?? 0;
+    const focus = body.contains(document.activeElement) ? document.activeElement.dataset : {};
     body.innerHTML = `${summaryHtml(done)}<div class="res-scroll">${openHtml(open)}${doneHtml(done)}</div>
 <div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. O andamento ao vivo chega em tempo real enquanto esta aba está aberta.</span></div>`;
     body.querySelector('.res-scroll').scrollTop = scroll;
+    // Redesenhou com o foco no calendário: devolve para o mesmo dia (ou para o dia aberto, se trocou o mês).
+    if (focus.calDay) body.querySelector(`[data-cal-day="${focus.calDay}"]`)?.focus({ preventScroll: true });
+    else if (focus.calMonth != null) body.querySelector('.cal-day[aria-pressed="true"]')?.focus({ preventScroll: true });
   }
 
   /** Planilha do período e da casa escolhidos (confere antes as que estão sem resultado). */
@@ -1458,6 +1530,17 @@
       renderResults();
     });
     $('bot-res-body').addEventListener('click', (e) => {
+      const cal = e.target.closest('button[data-cal-day], button[data-cal-month]');
+      if (cal) {
+        if (cal.dataset.calDay) {
+          calDay = cal.dataset.calDay;
+          calMonth = calDay.slice(0, 7);
+        } else {
+          calMonth = cal.dataset.calMonth;
+          calDay = null;
+        }
+        return renderResults();
+      }
       const b = e.target.closest('button[data-res-act]');
       if (!b || b.disabled) return;
       exportResults(b);

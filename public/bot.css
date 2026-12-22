@@ -296,8 +296,8 @@
 .bot-tab .res-split .r { background: var(--b-red); }
 .bot-tab .res-counts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 14px; color: var(--b-muted); }
 .bot-tab .res-counts b { color: var(--text, #f3f7ff); font-variant-numeric: tabular-nums; }
-.bot-tab :is(.res-sum, .res-list, .res-day) .up { color: var(--b-green); }
-.bot-tab :is(.res-sum, .res-list, .res-day) .down { color: var(--b-red); }
+.bot-tab :is(.res-sum, .res-list, .res-day, .cal-head) .up { color: var(--b-green); }
+.bot-tab :is(.res-sum, .res-list, .res-day, .cal-head) .down { color: var(--b-red); }
 .bot-tab .res-sec + .res-sec { margin-top: 18px; }
 .bot-tab .res-sec-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
 .bot-tab .res-sec-head h4 { margin: 0; font: 600 15px/1.2 "Space Grotesk", system-ui, sans-serif; }
@@ -343,28 +343,15 @@
 .bot-tab .live-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--b-green); animation: live-dot 1.4s ease-in-out infinite; }
 @keyframes live-dot { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(112, 221, 180, .6); } 50% { opacity: .55; box-shadow: 0 0 0 5px rgba(112, 221, 180, 0); } }
 @media (prefers-reduced-motion: reduce) { .bot-tab :is(.bump, .ri.flash-good, .ri.flash-bad, .live-dot::before) { animation: none; } }
-.bot-tab .ri.done { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "badge title money" "badge sub money"; align-items: center; gap: 2px 12px; }
-.bot-tab .ri.done .ri-badge { grid-area: badge; }
-.bot-tab .ri.done .ri-title { grid-area: title; }
-.bot-tab .ri.done .ri-sub { grid-area: sub; }
-.bot-tab .ri.done .ri-money { grid-area: money; }
-.bot-tab .ri-badge { min-width: 62px; padding: 2px 8px; border-radius: 99px; text-align: center; font-size: 12px; font-weight: 700; color: var(--b-muted); background: var(--b-fill); }
-.bot-tab .ri-badge.green { color: var(--b-green); background: rgba(112, 221, 180, .12); }
-.bot-tab .ri-badge.red { color: var(--b-red); background: rgba(255, 146, 156, .12); }
 .bot-tab .ri-money { display: grid; justify-items: end; gap: 2px; text-align: right; }
 .bot-tab .ri-money strong { font-variant-numeric: tabular-nums; }
 .bot-tab .ri-money small { font-size: 12px; color: var(--b-muted); white-space: nowrap; }
-.bot-tab .res-day { display: flex; justify-content: space-between; gap: 12px; margin: 12px 0 0; padding-bottom: 4px; border-bottom: 1px solid var(--b-line-strong); font-size: 13px; font-weight: 600; color: var(--b-muted); }
-.bot-tab .res-day span:first-child::first-letter { text-transform: uppercase; }
 .bot-tab .res-foot { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--b-line); font-size: 13px; color: var(--b-muted); }
 .bot-tab .res-foot .link-btn { padding-left: 0; }
 @media (min-width: 1180px) { .bot-tab .bot-side .res-scroll { max-height: max(280px, calc(100dvh - 440px)); overflow-y: auto; padding-right: 6px; } }
 @media (max-width: 560px) {
   .bot-tab .res-site, .bot-tab .res-site select { width: 100%; }
   .bot-tab .res-big { font-size: 26px; }
-  /* Encerradas no celular: título e valor em cima, etiqueta e jogo embaixo */
-  .bot-tab .ri.done { grid-template-areas: "title title money" "badge sub sub"; align-items: start; row-gap: 6px; }
-  .bot-tab .ri.done .ri-badge { justify-self: start; min-width: 0; }
 }
 .bot-tab .ri-score, .bot-tab .ri-live-text { position: relative; }
 .bot-tab .ri-pop { display: inline-block; margin-left: 4px; font-weight: 800; font-size: .85em; color: var(--b-green); font-variant-numeric: tabular-nums; pointer-events: none; animation: ri-pop 1.6s cubic-bezier(.2, .8, .2, 1) forwards; }
@@ -377,7 +364,6 @@
 @media (prefers-reduced-motion: reduce) { .bot-tab :is(.ri-pop, .bal-up, .bal-down) { animation: none; } .bot-tab .ri-pop { display: none; } }
 .bot-tab .ri-live-text.bump { transform-origin: left center; }
 .bot-tab .res-list { overflow-x: clip; }
-.bot-tab .ri-badge.prov { box-shadow: inset 0 0 0 1px currentColor; }
 .bot-tab .ri-prov { color: var(--b-muted); font-style: italic; }
 .bot-tab .acc-balance .acc-pending { color: var(--b-green); }
 
@@ -422,3 +408,46 @@
   .bot-tab .sb-name { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .bot-tab .sb-ring .v { transition: none; } }
+
+/* Encerradas: calendário do mês e as apostas do dia escolhido */
+.bot-tab .cal-head { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.bot-tab .cal-head b { font: 600 16px/1.2 "Space Grotesk", system-ui, sans-serif; }
+.bot-tab .cal-head b::first-letter { text-transform: uppercase; }
+.bot-tab .cal-head strong { margin-left: auto; font-size: 18px; font-variant-numeric: tabular-nums; }
+.bot-tab .cal-nav { width: 40px; height: 40px; border: 1px solid var(--b-line-strong); border-radius: 10px; background: none; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.bot-tab .cal-nav:disabled { opacity: .35; cursor: default; }
+.bot-tab .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
+.bot-tab .cal em { font-style: normal; font-size: 12px; text-align: center; color: var(--b-muted); }
+.bot-tab .cal em + .cal-day { grid-column-start: var(--start); }
+.bot-tab .cal-day { display: grid; align-content: center; justify-items: center; gap: 1px; min-height: 46px; padding: 2px; border: 0; border-radius: 8px; background: var(--b-fill); color: inherit; font: inherit; }
+.bot-tab .cal-day.off { opacity: .4; }
+.bot-tab .cal-day small { font-size: 11px; line-height: 1.2; color: var(--b-muted); }
+.bot-tab .cal-day b { font-size: 14px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.bot-tab button.cal-day { cursor: pointer; }
+.bot-tab .cal-day.up { background: rgba(112, 221, 180, .16); }
+.bot-tab .cal-day.up b { color: var(--b-green); }
+.bot-tab .cal-day.down { background: rgba(255, 146, 156, .16); }
+.bot-tab .cal-day.down b { color: var(--b-red); }
+.bot-tab .cal-day[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--b-blue); }
+.bot-tab :is(.cal-day, .cal-nav):focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+@media (hover: hover) { .bot-tab :is(button.cal-day, .cal-nav:not(:disabled)):hover { filter: brightness(1.25); } }
+.bot-tab .cal-note { margin: 8px 0 0; font-size: 13px; color: var(--b-muted); }
+.bot-tab .res-day { margin-top: 12px; border: 1px solid var(--b-line); border-radius: 12px; overflow: hidden; }
+.bot-tab .res-day header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 10px 14px; background: #0b1830; }
+.bot-tab .res-day header b { font: 600 15px/1.2 "Space Grotesk", system-ui, sans-serif; }
+.bot-tab .res-day header b::first-letter { text-transform: uppercase; }
+.bot-tab .res-day header span { font-size: 13px; color: var(--b-muted); }
+.bot-tab .res-day header strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.bot-tab .ri.done { grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 14px; border-top: 1px solid var(--b-line); border-bottom: 0; }
+.bot-tab .ri-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 700; color: var(--b-muted); background: rgba(160, 175, 200, .14); }
+.bot-tab .ri-mark.green { color: var(--b-green); background: rgba(112, 221, 180, .14); }
+.bot-tab .ri-mark.red { color: var(--b-red); background: rgba(255, 146, 156, .14); }
+.bot-tab .ri-what { display: grid; gap: 1px; min-width: 0; }
+.bot-tab .ri.done .ri-title { font-size: 15px; }
+.bot-tab .ri-sub b { font-weight: 600; color: var(--text, #f3f7ff); font-variant-numeric: tabular-nums; }
+.bot-tab .ri-money .flat { color: var(--b-muted); font-weight: 600; }
+@media (max-width: 560px) {
+  .bot-tab .ri.done { gap: 10px; padding: 9px 10px; }
+  .bot-tab .res-day header { padding: 10px; }
+  .bot-tab .cal-day b { font-size: 13px; }
+}
