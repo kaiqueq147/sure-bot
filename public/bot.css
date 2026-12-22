@@ -75,19 +75,12 @@
 .bot-tab .switch input:checked + .track { background: var(--b-green); }
 .bot-tab .switch input:checked + .track .thumb { transform: translateX(18px); }
 .bot-tab .switch input:focus-visible + .track { outline: 2px solid var(--b-blue); outline-offset: 2px; }
-.bot-tab .switch-label { font-weight: 600; min-width: 72px; }
 
 /* Contas */
-.bot-tab .accounts { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); }
-.bot-tab .acc { border: 1px solid var(--b-line); border-radius: 12px; padding: 12px; background: var(--b-fill); display: flex; flex-direction: column; gap: 10px; }
 .bot-tab .acc.off { opacity: .7; }
-.bot-tab .acc-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .bot-tab .acc-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bot-tab .acc-id .acc-status { font-size: 13px; }
 .bot-tab .acc-name { font-weight: 600; overflow-wrap: anywhere; }
-.bot-tab .acc-site { color: var(--b-muted); font-size: 13px; }
-.bot-tab .acc-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; font-size: 14px; color: var(--b-muted); }
-.bot-tab .acc-meta b { color: var(--text, #f3f7ff); font-weight: 600; }
 .bot-tab .acc-status.ok { color: var(--b-green); }
 .bot-tab .acc-status.bad { color: var(--b-red); }
 .bot-tab .acc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -131,8 +124,6 @@
 @media (prefers-reduced-motion: reduce) { .bot-tab :is(.track, .thumb) { transition: none; } }
 
 /* Depósito e saque dentro do cartão da conta */
-.bot-tab .acc-money-btns { display: flex; gap: 8px; }
-.bot-tab .acc-money-btns .btn { flex: 1; }
 .bot-tab .bot-money { border: 1px solid var(--b-line-strong); border-radius: 10px; padding: 12px; background: rgba(0, 0, 0, .18); }
 .bot-tab .bot-money-title { font-weight: 600; margin: 0 0 10px; }
 .bot-tab .bot-money .row { align-items: flex-end; }
@@ -151,7 +142,6 @@
 }
 .bot-tab .money-status.ok { color: var(--b-green); }
 .bot-tab .money-status.bad { color: var(--b-red); }
-@media (max-width: 560px) { .bot-tab .acc-money-btns .btn { flex: 1; } }
 .bot-tab .pix-qr { width: min(240px, 100%); margin: 0 auto 8px; padding: 0; background: #fff; border-radius: 10px; line-height: 0; }
 .bot-tab .pix-qr svg { width: 100%; height: auto; display: block; border-radius: 10px; }
 .bot-tab .pix-or { text-align: center; margin: 0 0 8px; }
@@ -165,39 +155,12 @@
   .bot-tab .bot-side .bets { max-height: calc(100dvh - 330px); overflow-y: auto; padding-right: 4px; }
 }
 
-/* Resumo do bot */
-.bot-tab .bot-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-.bot-tab .bot-summary > div { border: 1px solid var(--b-line); border-radius: 10px; padding: 8px 12px; background: var(--b-fill); min-width: 0; }
-.bot-tab .bot-summary small { display: block; font-size: 12px; color: var(--b-muted); }
-.bot-tab .bot-summary strong { font: 600 18px/1.3 "Space Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-.bot-tab .bot-summary strong.on { color: var(--b-green); }
-
 /* Formulário de nova conta */
 .bot-tab .add-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 12px; padding: 12px; margin-bottom: 14px; border: 1px solid var(--b-line-strong); border-radius: 12px; background: rgba(0, 0, 0, .18); }
 .bot-tab .add-form[hidden] { display: none; }
 .bot-tab .add-actions { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px; }
 
-/* Grupos por casa */
-.bot-tab .house + .house { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--b-line); }
-.bot-tab .house-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.bot-tab .house-head strong { font: 600 16px/1.2 "Space Grotesk", system-ui, sans-serif; }
-.bot-tab .house-bal { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
-.bot-tab .house-link { font-size: 13px; color: var(--b-blue); text-decoration: none; min-height: 32px; display: inline-flex; align-items: center; }
 .bot-tab .book-ico { border-radius: 6px; flex: none; background: rgba(255, 255, 255, .08); object-fit: contain; }
-
-/* Saldo em destaque no cartão */
-.bot-tab .acc-balance small { display: block; font-size: 12px; color: var(--b-muted); }
-.bot-tab .acc-balance strong { display: block; font: 700 22px/1.2 "Space Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-
-/* "Configurar conta" recolhido */
-.bot-tab .acc-more { border-top: 1px solid var(--b-line); padding-top: 6px; }
-.bot-tab .acc-more > summary { cursor: pointer; color: var(--b-muted); font-size: 14px; min-height: 36px; display: flex; align-items: center; list-style: none; }
-.bot-tab .acc-more > summary::-webkit-details-marker { display: none; }
-.bot-tab .acc-more > summary::after { content: "▾"; margin-left: 6px; transition: transform .15s; }
-.bot-tab .acc-more[open] > summary::after { transform: rotate(180deg); }
-.bot-tab .acc-more .acc-actions { margin-top: 8px; align-items: flex-end; }
-.bot-tab .acc-more .acc-actions .field { flex: 1 1 140px; }
-.bot-tab .acc-more .acc-actions .field > span { font-size: 12px; }
 
 /* Motivos das não pegas */
 .bot-tab .reasons { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
@@ -207,12 +170,6 @@
 .bot-tab .bet-ev { display: flex; align-items: center; gap: 8px; }
 .bot-tab .bet.placed { border-left: 3px solid var(--b-green); }
 .bot-tab .bet.failed { border-left: 3px solid var(--b-red); }
-@media (max-width: 560px) {
-  .bot-tab .bot-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .bot-tab .bot-summary > div { padding: 6px 8px; }
-  .bot-tab .bot-summary strong { font-size: 15px; }
-}
-@media (prefers-reduced-motion: reduce) { .bot-tab .acc-more > summary::after { transition: none; } }
 
 /* Modo automático / manual */
 .bot-tab .mode { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--b-line); }
@@ -260,7 +217,6 @@
 
 
 /* Status: por que não deu para apostar */
-.bot-tab .bot-summary strong.warn { color: var(--b-amber); }
 .bot-tab .bot-issues { margin: -4px 0 14px; padding: 10px 12px; border: 1px solid rgba(255, 209, 122, .4); border-radius: 10px; background: rgba(255, 209, 122, .08); }
 .bot-tab .bot-issues > strong { display: block; color: var(--b-amber); font-size: 14px; margin-bottom: 6px; }
 .bot-tab .bot-issues ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -355,7 +311,6 @@
 .bot-tab .ri-live-text.bump { transform-origin: left center; }
 .bot-tab .res-list { overflow-x: clip; }
 .bot-tab .ri-prov { color: var(--b-muted); font-style: italic; }
-.bot-tab .acc-balance .acc-pending { color: var(--b-green); }
 
 /* Ranking de lucro por casa */
 .bot-tab .rank { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--b-line); }
@@ -494,3 +449,57 @@
 .bot-tab .miss-st b.down { color: var(--b-red); }
 @media (min-width: 1180px) { .bot-tab .bot-side #bot-search-box { max-height: calc(100dvh - 190px); overflow-y: auto; } }
 @media (max-width: 560px) { .bot-tab .miss-st br { display: none; } .bot-tab .miss-st b { margin-right: 6px; } }
+
+/* Saldo em destaque: total, barra por casa, aviso de sem saldo e a regra numa linha */
+.bot-tab .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.bot-tab .hero-total small { display: block; font-size: 13px; color: var(--b-muted); }
+.bot-tab .hero-total strong { display: block; font: 700 34px/1.15 "Space Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bot-tab .hero-on-text { display: grid; gap: 1px; text-align: right; }
+.bot-tab .hero-on-text small { font-size: 13px; color: var(--b-muted); }
+.bot-tab .bal-bar { display: flex; gap: 3px; height: 12px; margin-top: 14px; }
+.bot-tab .bal-bar[hidden] { display: none; }
+.bot-tab .bal-bar i { flex: 1 1 0; min-width: 6px; border-radius: 4px; transition: flex-grow .6s; }
+.bot-tab .hero-low { margin: 12px 0 0; font-size: 14px; line-height: 1.45; color: var(--b-amber); }
+.bot-tab .bot-issues { margin: 12px 0 0; }
+.bot-tab .rule-line { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--b-line); font-size: 14px; color: var(--b-muted); }
+.bot-tab .rule-line b { color: var(--text, #f3f7ff); }
+.bot-tab .rule-line .link-btn { min-height: 44px; flex: none; }
+.bot-tab .rule-edit { padding-top: 8px; }
+
+/* Casas: uma linha por casa; tocar abre as contas dela */
+.bot-tab #bot-accounts { container-type: inline-size; }
+.bot-tab .house { border: 1px solid var(--b-line); border-radius: 12px; overflow: hidden; }
+.bot-tab .house + .house { margin-top: 8px; }
+.bot-tab .house-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 8px 14px; border: 0; background: rgba(255, 255, 255, .03); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bot-tab .house-head:hover { background: var(--b-fill); }
+.bot-tab .house-head:focus-visible { outline-offset: -2px; }
+.bot-tab .house-head::before { content: "▸"; width: 12px; flex: none; color: var(--b-muted); }
+.bot-tab .house-head[aria-expanded="true"]::before { content: "▾"; }
+.bot-tab .house-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.bot-tab .house-head strong { white-space: nowrap; font: 600 16px/1.2 "Space Grotesk", system-ui, sans-serif; }
+.bot-tab .house-head small { font-size: 13px; color: var(--b-muted); min-width: 0; }
+.bot-tab .house-bad { color: var(--b-red); font-weight: 600; }
+.bot-tab .house-bal { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bot-tab :is(.house-bal, .acc-bal).low { color: var(--b-red); }
+.bot-tab .house-link { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; font-size: 13px; color: var(--b-blue); text-decoration: none; }
+.bot-tab .accounts { list-style: none; margin: 0; padding: 0; }
+.bot-tab .acc { padding: 11px 14px; border-top: 1px solid var(--b-line); border-bottom: 1px solid var(--b-line); margin-bottom: -1px; display: grid; gap: 10px; }
+.bot-tab .acc-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 14px; align-items: center; }
+.bot-tab .acc-id small { font-size: 13px; color: var(--b-muted); overflow-wrap: anywhere; }
+.bot-tab .acc-bal { font: 700 18px/1.2 "Space Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.bot-tab .acc-id .acc-pending { color: var(--b-green); }
+.bot-tab .acc.off .acc-id { opacity: .7; }
+.bot-tab .acc-money-btns { display: flex; gap: 6px; }
+.bot-tab .acc-dots { width: 42px; padding: 0; }
+.bot-tab .acc-more { display: grid; gap: 10px; padding: 12px; border-radius: 10px; background: rgba(0, 0, 0, .18); }
+.bot-tab .acc-more[hidden] { display: none; }
+.bot-tab .acc-more .acc-actions { align-items: flex-end; }
+.bot-tab .acc-more .field > span { font-size: 12px; }
+@container (max-width: 520px) {
+  .bot-tab .acc-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .bot-tab .acc-money-btns { grid-column: 1 / -1; grid-row: 2; }
+  .bot-tab .acc-money-btns .btn { min-height: 44px; }
+  .bot-tab .acc-money-btns .btn:not(.acc-dots) { flex: 1; }
+}
+@media (max-width: 560px) { .bot-tab .hero-total strong { font-size: 26px; } .bot-tab .hero-top { gap: 10px; } }
+@media (prefers-reduced-motion: reduce) { .bot-tab .bal-bar i { transition: none; } }

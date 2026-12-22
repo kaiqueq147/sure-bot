@@ -11,11 +11,6 @@
   const MARKUP = `
 <div class="bot-head">
   <p class="bot-sub">Entra nas suas contas e aposta sozinho nas aumentadas da 99play, BR365, Trunfo, Velvet Spin, Betarobet e Betou.</p>
-  <label class="switch" title="Ligar ou desligar o bot">
-    <input type="checkbox" id="bot-on" />
-    <span class="track"><span class="thumb"></span></span>
-    <span class="switch-label" id="bot-on-label">Desligado</span>
-  </label>
 </div>
 <p class="alert" id="bot-err" role="alert" hidden></p>
 <div class="bot-grid">
@@ -31,8 +26,19 @@
       <label class="check"><input type="checkbox" id="bot-terms-ok" /> Entendi e quero usar o bot por minha conta e risco</label>
     </section>
     <section class="box bot-settings">
-      <div class="bot-summary" id="bot-summary"></div>
+      <div class="hero-top">
+        <div class="hero-total" id="bot-summary"></div>
+        <label class="switch hero-on" title="Ligar ou desligar o bot">
+          <span class="hero-on-text"><b id="bot-on-label">Bot desligado</b><small id="bot-on-sub"></small></span>
+          <input type="checkbox" id="bot-on" aria-labelledby="bot-on-label" aria-describedby="bot-on-sub" />
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+      </div>
+      <div class="bal-bar" id="bot-bal-bar" role="img" hidden></div>
+      <p class="hero-low" id="bot-low" role="status" hidden></p>
       <div class="bot-issues" id="bot-issues" role="status" hidden></div>
+      <div class="rule-line"><span id="bot-rule-text"></span><button type="button" class="link-btn" id="bot-rule-open" aria-expanded="false" aria-controls="bot-rule">Alterar regra</button></div>
+      <div class="rule-edit" id="bot-rule" hidden>
       <span class="targets-label" id="bot-targets-label">Odds aumentadas alvo</span>
       <ul class="targets" id="bot-targets" aria-labelledby="bot-targets-label"></ul>
       <form class="row" id="bot-target-form">
@@ -51,13 +57,14 @@
         </div>
       </div>
       <p class="hint" id="bot-mode-hint"></p>
+      </div>
     </section>
     <section class="box">
       <div class="box-head">
-        <h3>Contas <span class="n" id="bot-acc-count">0</span></h3>
+        <h3>Casas</h3>
         <div class="box-actions">
-          <button type="button" class="btn small ghost" id="bot-refresh-all" title="Entra em todas as contas ativas e atualiza o saldo">Atualizar todas</button>
-          <button type="button" class="btn small ghost" id="bot-add-open" aria-expanded="false" aria-controls="bot-add-form">+ Adicionar conta</button>
+          <button type="button" class="btn small ghost" id="bot-refresh-all" title="Entra em todas as contas ativas e atualiza o saldo">Atualizar</button>
+          <button type="button" class="btn small ghost" id="bot-add-open" aria-expanded="false" aria-controls="bot-add-form">+ Conta</button>
         </div>
       </div>
       <form id="bot-add-form" class="add-form" autocomplete="off" hidden>
@@ -133,6 +140,8 @@
   let money = null;
   /** Contas com "Configurar" aberto (sobrevive à atualização periódica) */
   const openCfg = new Set();
+  /** Casas abertas na lista (null = ainda não escolheu: abre a primeira) */
+  let openHouses = null;
   /** "Não pegas": grupos abertos e listas mostradas inteiras (sobrevivem à atualização periódica) */
   const missOpen = new Set(['modelo']);
   const missAll = new Set();
@@ -194,12 +203,14 @@
   function botIssues() {
     const out = [];
     for (const a of state.accounts) {
-      if (a.status && a.status !== 'ok' && (a.enabled || /pausada/.test(a.status)))
+      if (a.status && a.status !== 'ok' && !noBalance(a) && (a.enabled || /pausada/.test(a.status)))
         out.push({ site: a.site, reason: a.status.replace(/^erro: /, ''), where: `conta ${a.login} na ${siteName(a.site)}`, at: a.statusAt ?? null, n: 1 });
     }
     const since = Math.max(Date.now() - 86_400_000, ...state.bets.filter((b) => b.status === 'placed').map((b) => b.at));
     const groups = new Map();
     for (const b of state.bets) {
+      // Sem saldo já aparece no aviso das contas, com o estado de agora.
+      if (/^saldo insuficiente/.test(b.reason ?? '')) continue;
       if (b.at <= since || !(b.status === 'failed' || (b.status === 'pending' && b.active !== false))) continue;
       const key = `${b.site}|${reasonKey(b)}`;
       const g = groups.get(key);
@@ -213,10 +224,27 @@
     return [...out, ...[...groups.values()].sort((x, y) => y.at - x.at)].slice(0, 5);
   }
 
+  const noBalance = (a) => /^saldo insuficiente/.test(a.status ?? '');
+  /** Cor de cada casa na barra de saldo e na lista: a mesma sempre, pela posição na lista de sites. */
+  const HOUSE_COLORS = ['#55a6ff', '#70ddb4', '#ffd17a', '#b79bf0', '#ff9f6e', '#6fd3e8', '#e58fc4', '#b5c96a'];
+  const houseColor = (id) => HOUSE_COLORS[siteRank(id) % HOUSE_COLORS.length];
+  const listText = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} e ${xs.at(-1)}` : (xs[0] ?? ''));
+
+  /** Contas por casa, na ordem da lista de sites; as casas sem saldo ficam no fim. */
+  function houses() {
+    return state.sites
+      .map((site) => {
+        const accs = state.accounts.filter((a) => a.site === site.id);
+        return { site, accs, bal: accs.reduce((sum, a) => sum + balOf(a), 0) };
+      })
+      .filter((g) => g.accs.length)
+      .sort((x, y) => Number(x.bal < 1) - Number(y.bal < 1));
+  }
+
   function renderSettings() {
     const s = state.settings;
     $('bot-on').checked = s.enabled;
-    $('bot-on-label').textContent = s.enabled ? 'Ligado' : 'Desligado';
+    $('bot-on-label').textContent = s.enabled ? 'Bot ligado' : 'Bot desligado';
     $('bot-terms').hidden = !!s.termsAt;
     const only = s.targetOdds.length === 1;
     $('bot-targets').innerHTML = s.targetOdds
@@ -229,11 +257,20 @@
     const live = accs.filter((a) => a.enabled && a.status === 'ok').length;
     const total = accs.reduce((sum, a) => sum + balOf(a), 0);
     const issues = botIssues();
-    const stuck = s.enabled && issues.length > 0;
-    $('bot-summary').innerHTML = `
-      <div><small>Status</small><strong class="${stuck ? 'warn' : s.enabled ? 'on' : ''}">${s.enabled ? (stuck ? 'Com falhas' : 'Apostando') : 'Parado'}</strong></div>
-      <div><small>Contas ativas</small><strong>${live} de ${accs.length}</strong></div>
-      <div><small>Saldo somado</small><strong data-bal="total">${brl(total)}</strong></div>`;
+    $('bot-on-sub').textContent = accs.length ? `${live} de ${accs.length} conta${accs.length > 1 ? 's' : ''} ${s.enabled ? 'em uso' : `pronta${accs.length > 1 ? 's' : ''}`}` : 'Nenhuma conta ainda';
+    $('bot-summary').innerHTML = `<small>Saldo somado</small><strong data-bal="total">${brl(total)}</strong>`;
+    const funded = houses().filter((g) => g.bal > 0);
+    const bar = $('bot-bal-bar');
+    bar.hidden = !funded.length;
+    bar.setAttribute('aria-label', `Saldo por casa: ${funded.map((g) => `${g.site.name} ${brl(g.bal)}`).join(', ')}`);
+    bar.innerHTML = funded.map((g) => `<i style="flex-grow:${g.bal.toFixed(2)};background:${houseColor(g.site.id)}" title="${esc(g.site.name)}: ${brl(g.bal)}"></i>`).join('');
+    const low = accs.filter((a) => a.enabled && noBalance(a));
+    $('bot-low').hidden = !low.length;
+    $('bot-low').innerHTML = low.length
+      ? `<b>${low.length} conta${low.length > 1 ? 's' : ''} sem saldo:</b> ${esc(listText([...new Set(low.map((a) => siteName(a.site)))]))}. O bot pula ${low.length > 1 ? 'essas' : 'essa'} até você depositar.`
+      : '';
+    const odds = `odd${s.targetOdds.length > 1 ? 's' : ''} <b>${listText(s.targetOdds.map(odd))}</b>`;
+    $('bot-rule-text').innerHTML = s.mode === 'manual' ? '<b>Manual</b> · só as que você escolher' : `<b>Automático</b> · ${odds}`;
     $('bot-issues').hidden = !issues.length;
     $('bot-issues').innerHTML = issues.length
       ? `<strong>Não deu para apostar</strong><ul>${issues
@@ -305,19 +342,22 @@
 
   function accountCard(a) {
     const busy = money?.id === a.id;
+    const cfg = openCfg.has(a.id);
+    // "Conectada" é o normal e o sem saldo já está no valor: só fala do estado quando há algo a resolver.
+    const status = a.status === 'ok' || noBalance(a) ? '' : statusOf(a);
     return `<li class="acc ${a.enabled ? '' : 'off'}" data-id="${a.id}">
-  <div class="acc-top">
-    <div class="acc-id"><span class="acc-name">${esc(a.login)}</span>${statusOf(a)}</div>
+  <div class="acc-line">
+    <div class="acc-id"><strong class="acc-bal${noBalance(a) ? ' low' : ''}" data-bal="acc-${a.id}">${brl(a.balance == null && !a.pending ? null : balOf(a))}</strong>
+      <small>${esc(a.login)}${a.maxStake == null ? '' : ` · Teto ${brl(a.maxStake)}`}</small>${a.pending ? `<small class="acc-pending" title="Já bateu no jogo; a casa ainda vai pagar">inclui ${brl(a.pending)} a receber</small>` : ''}${status}${a.enabled ? '' : '<small>Pausada, o bot não usa</small>'}</div>
+    <div class="acc-money-btns">
+      <button type="button" class="btn small" data-act="deposit" aria-expanded="${busy && money.kind === 'deposit'}">Depositar</button>
+      <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${busy && money.kind === 'withdraw'}">Sacar</button>
+      <button type="button" class="btn small ghost acc-dots" data-act="cfg" aria-expanded="${cfg}" aria-label="Configurar a conta ${esc(a.login)}" title="Teto, login e senha">⋯</button>
+    </div>
     <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
   </div>
-  <div class="acc-balance"><small>Saldo</small><strong data-bal="acc-${a.id}">${brl(a.balance == null && !a.pending ? null : balOf(a))}</strong>${a.pending ? `<small class="acc-pending" title="Já bateu no jogo; a casa ainda vai pagar">inclui ${brl(a.pending)} a receber</small>` : ''}<small>Teto por aposta: ${a.maxStake == null ? 'máximo da promoção' : brl(a.maxStake)}</small></div>
-  <div class="acc-money-btns">
-    <button type="button" class="btn small" data-act="deposit" aria-expanded="${busy && money.kind === 'deposit'}">Depositar</button>
-    <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${busy && money.kind === 'withdraw'}">Sacar</button>
-  </div>
   ${moneyPanel(a)}
-  <details class="acc-more" data-cfg ${openCfg.has(a.id) ? 'open' : ''}>
-    <summary>Configurar conta</summary>
+  <div class="acc-more" data-cfg ${cfg ? '' : 'hidden'}>
     <div class="acc-actions">
       <label class="field"><span>Teto por aposta (R$)</span><input type="number" step="0.01" min="1" inputmode="decimal" data-max placeholder="Vazio = sem teto" value="${a.maxStake ?? ''}" /></label>
       <button type="button" class="btn small ghost" data-act="max">Salvar teto</button>
@@ -327,31 +367,42 @@
       <button type="button" class="btn small ghost" data-act="pass">Trocar senha</button>
       <button type="button" class="btn small danger" data-act="remove">Remover</button>
     </div>
-  </details>
+  </div>
 </li>`;
   }
 
+  function houseHtml(g) {
+    const id = g.site.id;
+    const open = openHouses.has(id);
+    const bad = g.accs.filter((a) => a.status && a.status !== 'ok' && !noBalance(a)).length;
+    const off = g.accs.filter((a) => !a.enabled).length;
+    const notes = [g.accs.length > 1 ? `${g.accs.length} contas` : '', bad ? `<b class="house-bad">${bad} com erro</b>` : '', off ? `${off} pausada${off > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+    const known = g.accs.some((a) => a.balance != null || a.pending);
+    const bal = !known ? '<span class="house-bal">—</span>' : g.bal < 1 ? '<span class="house-bal low">sem saldo</span>' : `<span class="house-bal" data-bal="site-${esc(id)}">${brl(g.bal)}</span>`;
+    return `<section class="house" aria-label="${esc(g.site.name)}">
+  <button type="button" class="house-head" data-house="${esc(id)}" aria-expanded="${open}"><i class="house-dot"${g.bal > 0 ? ` style="background:${houseColor(id)}"` : ''}></i>${icon(id, 26)}<strong>${esc(g.site.name)}</strong><small>${notes}</small>${bal}</button>
+  <div class="house-body" ${open ? '' : 'hidden'}>
+    <ul class="accounts">${g.accs.map(accountCard).join('')}</ul>
+    <a class="house-link" href="${esc(g.site.url)}" target="_blank" rel="noopener">Abrir o site da ${esc(g.site.name)}</a>
+  </div>
+</section>`;
+  }
+
   function renderAccounts(force = false) {
-    const list = state.accounts;
-    $('bot-acc-count').textContent = list.length;
+    const box = $('bot-accounts');
+    const active = box.contains(document.activeElement) ? document.activeElement : null;
     // Não redesenha com um campo em edição ou um depósito/saque aberto (a atualização periódica apagaria o que foi digitado).
-    if (!force && ($('bot-accounts').contains(document.activeElement) || money)) return;
-    if (!list.length) {
-      $('bot-accounts').innerHTML = '<p class="bot-empty">Nenhuma conta ainda. Toque em "Adicionar conta" para conectar a primeira.</p>';
+    if (!force && (active?.matches('input:not([type="checkbox"]), textarea') || money)) return;
+    if (!state.accounts.length) {
+      box.innerHTML = '<p class="bot-empty">Nenhuma conta ainda. Toque em "+ Conta" para conectar a primeira.</p>';
       return;
     }
-    // Uma seção por casa, na ordem da lista de sites.
-    const groups = state.sites.map((site) => ({ site, accs: list.filter((a) => a.site === site.id) })).filter((g) => g.accs.length);
-    $('bot-accounts').innerHTML = groups
-      .map(
-        (g) => `<section class="house" aria-label="${esc(g.site.name)}">
-  <header class="house-head">${icon(g.site.id, 28)}<strong>${esc(g.site.name)}</strong><span class="n">${g.accs.length}</span>
-    <span class="house-bal" data-bal="site-${esc(g.site.id)}">${brl(g.accs.reduce((sum, a) => sum + balOf(a), 0))}</span>
-    <a class="house-link" href="${esc(g.site.url)}" target="_blank" rel="noopener">Abrir site</a></header>
-  <ul class="accounts">${g.accs.map(accountCard).join('')}</ul>
-</section>`,
-      )
-      .join('');
+    const groups = houses();
+    openHouses ??= new Set([groups[0]?.site.id]);
+    // Redesenhar tira o foco do botão: devolve para o mesmo depois.
+    const at = active?.dataset.house ? `[data-house="${active.dataset.house}"]` : active?.dataset.act && active.closest('.acc') ? `.acc[data-id="${active.closest('.acc').dataset.id}"] [data-act="${active.dataset.act}"]` : null;
+    box.innerHTML = groups.map(houseHtml).join('');
+    if (at) box.querySelector(at)?.focus({ preventScroll: true });
   }
 
   /** Pendente cuja aumentada saiu da casa (expirou, o jogo começou ou a casa tirou): o bot não tenta mais. */
@@ -1553,12 +1604,21 @@ ${dayHtml(sel, days.get(sel))}`;
     };
     $('bot-add-open').addEventListener('click', () => addOpen($('bot-add-form').hidden));
     $('bot-add-cancel').addEventListener('click', () => addOpen(false));
-    $('bot-accounts').addEventListener('toggle', (e) => {
-      if (!e.target.matches?.('[data-cfg]')) return;
-      const id = Number(e.target.closest('.acc').dataset.id);
-      if (e.target.open) openCfg.add(id);
-      else openCfg.delete(id);
-    }, true);
+    $('bot-rule-open').addEventListener('click', (e) => {
+      const open = $('bot-rule').hidden;
+      $('bot-rule').hidden = !open;
+      e.currentTarget.setAttribute('aria-expanded', String(open));
+      e.currentTarget.textContent = open ? 'Fechar' : 'Alterar regra';
+    });
+    // Abrir e fechar mexe só na casa tocada: um depósito em preenchimento continua como está.
+    $('bot-accounts').addEventListener('click', (e) => {
+      const head = e.target.closest('[data-house]');
+      if (!head) return;
+      const id = head.dataset.house;
+      if (!openHouses.delete(id)) openHouses.add(id);
+      head.setAttribute('aria-expanded', String(openHouses.has(id)));
+      head.nextElementSibling.hidden = !openHouses.has(id);
+    });
     $('bot-miss-site').addEventListener('change', (e) => {
       betSite = e.target.value || null;
       renderBets();
@@ -1606,6 +1666,7 @@ ${dayHtml(sel, days.get(sel))}`;
       const btn = $('bot-add-submit');
       btn.disabled = true;
       btn.textContent = 'Conectando…';
+      openHouses?.add($('bot-add-site').value);
       const r = await act(
         () => api('bot-account-add', { site: $('bot-add-site').value, login: $('bot-add-login').value, password: $('bot-add-pass').value, maxStake: $('bot-add-max').value || null }),
         (r) => (r.test?.ok ? `Conta conectada${r.test.balance != null ? `, saldo ${brl(r.test.balance)}` : ''}.` : ''),
@@ -1637,7 +1698,7 @@ ${dayHtml(sel, days.get(sel))}`;
         },
       );
       btn.disabled = false;
-      btn.textContent = 'Atualizar todas';
+      btn.textContent = 'Atualizar';
     });
     $('bot-accounts').addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-act]');
@@ -1646,6 +1707,12 @@ ${dayHtml(sel, days.get(sel))}`;
       const id = Number(li.dataset.id);
       const a = state.accounts.find((x) => x.id === id);
       const kind = btn.dataset.act;
+      if (kind === 'cfg') {
+        if (!openCfg.delete(id)) openCfg.add(id);
+        btn.setAttribute('aria-expanded', String(openCfg.has(id)));
+        li.querySelector('[data-cfg]').hidden = !openCfg.has(id);
+        return;
+      }
       if (kind === 'deposit' || kind === 'withdraw') return openMoney(id, kind);
       if (kind === 'money-close') return closeMoney();
       if (kind === 'pix-copy') return copyPix(li);
