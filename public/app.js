@@ -682,7 +682,7 @@ function fmtLeft(ms) {
 function fmtValidity(endsAt, now = Date.now()) {
   if (!endsAt) return 'validade não informada';
   if (offerExpired(endsAt, now)) return 'expirada';
-  return `válida até ${fmtWhen(endsAt)} · expira em ${fmtLeft(endsAt - now)}`;
+  return `válida até ${fmtDay(endsAt)} · expira em ${fmtLeft(endsAt - now)}`;
 }
 /** Menos de 15 minutos de validade: destaca o aviso. */
 const offerEnding = (endsAt, now = Date.now()) => !!endsAt && endsAt - now < 15 * 60_000;
@@ -1014,7 +1014,7 @@ function renderOpenBoth(el, opp) {
     return;
   }
   const urls = new Set(opp.legs.map((l) => l.url)).size;
-  $('.open-both-text', el).textContent = urls === 1 ? 'Abrir partida' : 'Abrir nas casas';
+  $('.open-both-text', el).textContent = urls === 1 ? 'Abrir partida' : urls === 2 ? 'Abrir as duas' : 'Abrir as três';
   btn.title = '';
   btn.classList.remove('pending');
 }
@@ -1104,12 +1104,74 @@ async function takeOpportunity(id) {
   }
 }
 
-function renderEventName(el, item) {
+/** Nome do jogo que algumas casas põem antes dos times ("Counter-Strike: A vs B"): o selo já diz isso. */
+const GAME_NAME = 'counter[- ]?strike(?: 2|: global offensive)?|cs ?2|cs:go|dota ?2|lol|league of legends|valorant|rainbow six(?: siege)?|overwatch(?: 2)?|starcraft(?: ii| 2)?|mobile legends(?:: bang bang)?|honor of kings|arena of valor|rocket league|call of duty';
+const GAME_PREFIX = new RegExp(`^(?:${GAME_NAME})\\s*:\\s*`, 'i');
+const ONLY_GAME = new RegExp(`^(?:${GAME_NAME})$`, 'i');
+
+/** "Counter-Strike: A vs B (BO3) - Torneio" -> times, série e torneio separados. */
+function splitEvent(item) {
+  let name = item.eventName;
   const suffix = ` - ${item.league}`;
-  $('.event', el).textContent = item.league && item.eventName.endsWith(suffix)
-    ? item.eventName.slice(0, -suffix.length) : item.eventName;
-  // O título fica numa linha só (cards do mesmo tamanho): o nome inteiro aparece no title.
-  $('.event', el).title = item.eventName;
+  if (item.league && name.endsWith(suffix)) name = name.slice(0, -suffix.length);
+  name = name.replace(GAME_PREFIX, '');
+  const m = /^(.+?)\s*\((BO\d+)\)\s*(?:[-–]\s*(.+))?$/i.exec(name);
+  return m ? { name: m[1], series: m[2].toUpperCase(), tour: m[3] ?? '' } : { name, series: '', tour: '' };
+}
+
+/** "hoje, 06:00", "amanhã, 03:00" ou "25/12, 16:00". */
+function fmtDay(ms) {
+  const d = new Date(ms);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(new Date())) / 86_400_000);
+  const name = diff === 0 ? 'hoje' : diff === 1 ? 'amanhã' : diff === -1 ? 'ontem' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  return `${name}, ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** Título ("A x B"), série e a linha de baixo (quando, pareamento, campeonato) de um card. */
+function renderEventName(el, item, extra = []) {
+  const { name, series, tour } = splitEvent(item);
+  const title = $('.event', el);
+  const teams = name.split(/\s+vs\.?\s+/i);
+  if (teams.length === 2) {
+    const x = document.createElement('span');
+    x.className = 'vs';
+    x.textContent = ' x ';
+    title.replaceChildren(teams[0], x, teams[1]);
+  } else title.textContent = name;
+  title.title = item.eventName;
+  const tag = $('.series', el);
+  if (tag) {
+    tag.hidden = !series;
+    tag.textContent = series;
+  }
+  // O horário vem primeiro: se a linha não couber, o que corta é o campeonato.
+  const league = item.league && !ONLY_GAME.test(item.league) ? item.league : '';
+  const sub = $('.sub', el);
+  sub.textContent = [item.startTime ? fmtDay(item.startTime) : '', ...extra, league, tour && tour !== league ? tour : ''].filter(Boolean).join(' · ');
+  sub.title = sub.textContent;
+}
+
+/** "lay (Não)" / "dupla chance": no card vai ao lado da seleção; no modo lista, ao lado da casa. */
+function legNote(kind) {
+  const s = document.createElement('span');
+  s.className = 'leg-note';
+  s.textContent = ` · ${kind}`;
+  return s;
+}
+
+/** Ícone da casa na linha da aposta (casa sem ícone: a inicial na cor dela). */
+function renderLegLogo(box, book) {
+  if (box.dataset.book === book) return;
+  box.dataset.book = book;
+  box.style.setProperty('--book', BOOKS[book]?.color ?? '#3b82f6');
+  const logo = bookLogo(book);
+  if (!logo) return box.replaceChildren((BOOK_LABEL[book] ?? book).charAt(0).toUpperCase());
+  const img = document.createElement('img');
+  img.src = logo;
+  img.alt = '';
+  img.width = img.height = 28;
+  box.replaceChildren(img);
 }
 
 function renderCard(entry, prev) {
@@ -1132,13 +1194,8 @@ function renderCard(entry, prev) {
     : opp.status === 'confirmed' ? 'Confirmada' : 'Validando…';
   $('.profit-pct', el).textContent = pct(opp.profitPct, 2);
   el.classList.toggle('loss', opp.profitPct <= 0);
-  renderEventName(el, opp);
-  const parts = [];
-  if (opp.league) parts.push(opp.league);
-  if (opp.startTime) parts.push(new Date(opp.startTime).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
-  if (opp.matchScore < 0.9) parts.push(`Pareamento ${Math.round(opp.matchScore * 100)}%`);
+  renderEventName(el, opp, opp.matchScore < 0.9 ? [`Pareamento ${Math.round(opp.matchScore * 100)}%`] : []);
   $('.match-confidence', el).textContent = `Correspondência entre os eventos: ${Math.round(opp.matchScore * 100)}%`;
-  $('.sub', el).textContent = parts.join(' · ');
 
   const rows = $('.bet-lines', el).tBodies;
   const audit = $('.quote-audit', el).children;
@@ -1147,8 +1204,11 @@ function renderCard(entry, prev) {
   opp.legs.forEach((leg, i) => {
     const box = rows[i];
     box.style.setProperty('--book', BOOKS[leg.book]?.color ?? '#3b82f6');
+    renderLegLogo($('.leg-logo', box), leg.book);
     // Lay: o "Não" da seleção (Polymarket, Golazo): ganha com qualquer outro resultado.
-    $('.book', box).textContent = `${BOOK_LABEL[leg.book] ?? leg.book}${leg.doubleChance ? ' · dupla chance' : leg.lay ? ' · lay (Não)' : ''}`;
+    const kind = leg.doubleChance ? 'dupla chance' : leg.lay ? 'lay (Não)' : '';
+    $('.book', box).textContent = BOOK_LABEL[leg.book] ?? leg.book;
+    if (kind) $('.book', box).append(legNote(kind));
     box.classList.toggle('lay', !!leg.lay);
     const oddsBox = $('.quote-price', box);
     $('.odds', box).textContent = fmtOdds(leg.odds);
@@ -1166,6 +1226,7 @@ function renderCard(entry, prev) {
     }
     const selText = leg.selection || (leg.side === 'D' ? 'Empate' : '');
     $('.selection', box).textContent = selText;
+    if (kind) $('.selection', box).append(legNote(kind));
     // Nome longo é cortado (caixa de tamanho fixo): o inteiro fica no title.
     $('.selection', box).title = selText;
     const link = $('.book-link', box);
@@ -1182,7 +1243,7 @@ function renderCard(entry, prev) {
       icon.className = 'ui';
       icon.style.setProperty('--icon', uiIcon('triangle-alert'));
       const text = document.createElement('span');
-      text.textContent = w;
+      text.textContent = li.title = w;
       li.append(icon, text);
       return li;
     }),
@@ -1232,6 +1293,19 @@ function renderLegAges(entry, now = Date.now()) {
   });
 }
 
+/** Avisa quando o lucro anunciado (melhor odd do livro) encolhe com o valor que a pessoa vai apostar. */
+function renderDrop(el, opp, plan, real) {
+  const note = $('.drop-note', el);
+  $('.theory-note', el).textContent = `Lucro teórico, na melhor odd e sem contar o tamanho do livro: ${pct(opp.profitPct, 2)}`;
+  // Queda que muda a decisão: pelo menos 0,2 ponto e um quarto do anunciado.
+  const drop = real === null ? 0 : opp.profitPct - real;
+  note.hidden = !(drop >= 0.2 && drop >= Math.abs(opp.profitPct) * 0.25);
+  if (note.hidden) return;
+  const books = [...new Set(opp.legs.filter((l, i) => l.depth?.length && l.effectiveOdds - plan.odds[i] > 0.0005).map((l) => BOOK_LABEL[l.book] ?? l.book))];
+  const who = books.length ? `${books.join(' e ')}: pouco dinheiro na melhor odd. ` : '';
+  $('.drop-text', note).textContent = `${who}Os ${pct(opp.profitPct, 2).replace(/^\+/, '')} viram ${pct(real, 2).replace(/^\+/, '')} com a sua banca.`;
+}
+
 function renderCalc(entry) {
   const { opp, el } = entry;
   const plan = planCapped(opp, state.bankroll);
@@ -1252,6 +1326,11 @@ function renderCalc(entry) {
     // Casa em reais: o equivalente em dólar (moeda da banca) fica na dica.
     stakeEl.title = BOOK_CURRENCY[leg.book] === 'BRL' ? `≈ ${fmtMoney(stake)} · dólar a ${fmtBRL(state.usdBrl)}` : '';
     $('.leg-return', audit).textContent = fmtBookMoney(leg.book, stake * exec);
+    // Odd que sobra depois da taxa e do que o livro aguenta nesse valor.
+    const net = $('.net-odds', box);
+    net.hidden = !(leg.odds - exec >= 0.005);
+    net.textContent = net.hidden ? '' : `líquida ${exec.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    net.title = 'Odd que você recebe de verdade, com a taxa da casa e o dinheiro disponível no livro';
     const eff = [];
     if (Math.abs(leg.effectiveOdds - leg.odds) > 0.0005) eff.push(`Líquida de taxa: ${fmtOdds(leg.effectiveOdds)}`);
     if (leg.depth?.length && Math.abs(exec - leg.effectiveOdds) > 0.0005) eff.push(`Com a banca: ${fmtOdds(exec)}`);
@@ -1281,15 +1360,26 @@ function renderCalc(entry) {
   gain.title = fxNote;
   gain.classList.toggle('negative', plan.profit < 0);
   const cardGain = $('.card-gain', el);
+  // Lucro real (com a banca, as taxas e o livro) em destaque; o % teórico fica em Detalhes.
+  const real = bankroll > 0 ? (plan.profit / bankroll) * 100 : null;
   const usdEl = document.createElement('span');
   usdEl.className = 'gain-usd';
-  usdEl.textContent = `${usd} de lucro`;
+  usdEl.textContent = usd;
+  const info = document.createElement('span');
+  info.className = 'gain-info';
+  const realEl = document.createElement('b');
+  realEl.textContent = real === null ? pct(opp.profitPct, 2) : pct(real, 2).replace(/^\+/, '');
+  const line = document.createElement('span');
+  const bank = bankroll.toLocaleString('pt-BR', { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(bankroll) ? 0 : 2 });
+  line.append(realEl, real === null ? ' sem banca definida' : ` sobre $ ${bank}`);
   const brlEl = document.createElement('span');
   brlEl.className = 'gain-brl';
   brlEl.textContent = brl;
-  cardGain.replaceChildren(usdEl, brlEl);
+  info.append(line, brlEl);
+  cardGain.replaceChildren(usdEl, info);
   cardGain.title = `Lucro com a banca atual · ${fxNote}`;
   cardGain.classList.toggle('negative', plan.profit < 0);
+  renderDrop(el, opp, plan, real);
 
   const max = maxBankroll(opp);
   const note = $('.exec-note', el);
@@ -1402,17 +1492,16 @@ function renderEvCard(entry, prev) {
 
   $('.ev-pct', el).textContent = pct(bet.evPct);
   renderEventName(el, bet);
-  const parts = [];
-  if (bet.league) parts.push(bet.league);
-  if (bet.startTime) parts.push(new Date(bet.startTime).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
-  $('.sub', el).textContent = parts.join(' · ');
 
   const best = bet.books[0];
   $('.ev-selection', el).textContent = bet.selection;
   $('.ev-vs', el).textContent = `contra ${bet.opponent}`;
   const bestBox = $('.ev-best', el);
   bestBox.style.setProperty('--book', BOOKS[best.book]?.color);
-  $('.odds-label', bestBox).textContent = BOOK_LABEL[best.book];
+  renderLegLogo($('.value-pick .leg-logo', el), best.book);
+  $('.odds-label', el).textContent = BOOK_LABEL[best.book];
+  $('.ev-fair', bestBox).textContent = `justa ${fmtOdds(bet.fairOdds)}`;
+  $('.ev-per', el).textContent = `${bet.evPct >= 0 ? '+' : '−'}${fmtMoney(Math.abs(bet.evPct))} a cada $ 100`;
   $('.odds', bestBox).textContent = fmtOdds(best.odds);
   $('.prob', bestBox).textContent = `${fmtPct(1 / best.odds)} implícitos`;
   const before = prev?.books.find((b) => b.book === best.book)?.odds;
@@ -1491,7 +1580,7 @@ function renderEvCard(entry, prev) {
       icon.className = 'ui';
       icon.style.setProperty('--icon', uiIcon('triangle-alert'));
       const text = document.createElement('span');
-      text.textContent = w;
+      text.textContent = li.title = w;
       if (FROZEN_RE.test(w)) text.dataset.frozen = w;
       li.append(icon, text);
       return li;
@@ -2030,6 +2119,11 @@ function initCalc() {
   });
 }
 
+// Modo lista é uma tabela de odds: em Promoções não há o que alinhar, então lá valem sempre os cards.
+function applyCompact() {
+  document.body.classList.toggle('compact', $('#compact').checked && view() !== 'promo');
+}
+
 function setTab(tab) {
   state.tab = tab;
   localStorage.setItem('tab', tab);
@@ -2037,6 +2131,7 @@ function setTab(tab) {
   document.body.dataset.tab = v;
   document.body.dataset.subtab = tab;
   document.body.dataset.universe = state.universe;
+  applyCompact();
   $('#panel-title').textContent = { arb: 'Arbitragens', live: 'Arbitragens ao vivo', boost: 'Sures com aumentadas', promo: 'Promoções das casas', ev: 'Apostas de valor', hist: 'Histórico', calc: 'Calculadora', bot: 'Bot das aumentadas' }[tab];
   for (const b of document.querySelectorAll('#universe .uni')) b.setAttribute('aria-pressed', String(b.dataset.universe === state.universe));
   $('#tab-arb').hidden = v !== 'arb';
@@ -2612,22 +2707,13 @@ function renderPromos() {
 function promoCard(p) {
   const el = $('#promo-tpl').content.firstElementChild.cloneNode(true);
   const book = BOOKS[p.book] ?? { label: p.book, color: '#8a96ad' };
-  $('.promo-book', el).style.setProperty('--b', book.color);
-  $('.promo-book-name', el).textContent = book.label;
-  const logo = bookLogo(p.book);
-  if (logo) {
-    const img = document.createElement('img');
-    img.className = 'book-logo';
-    img.src = logo;
-    img.alt = '';
-    img.width = img.height = 16;
-    $('.promo-book .dot', el).replaceWith(img);
-  }
+  renderLegLogo($('.leg-logo', el), p.book);
   const game = $('.game', el);
   if (p.game) gameBadge(game, p.game);
   else {
     game.hidden = !p.sport;
     $('.glabel', game).textContent = p.sport ?? '';
+    $('.gicon', game).hidden = true;
   }
   el.style.setProperty('--g', p.game ? gameMeta(p.game).color : '#8a96ad');
   const tags = [];
@@ -2649,13 +2735,8 @@ function promoCard(p) {
     if (cls === 'nocover') t.title = 'O bot ainda não lê esse mercado em outras casas (props, totais de time, especiais)';
     return t;
   }));
-  $('.event', el).textContent = p.eventName;
-  $('.event', el).title = p.eventName;
-  const sub = [];
-  if (p.league) sub.push(p.league);
-  if (p.startTime) sub.push(fmtWhen(p.startTime));
-  $('.sub', el).textContent = sub.join(' · ');
-  $('.promo-market', el).textContent = p.market;
+  renderEventName(el, p);
+  $('.promo-market', el).textContent = `${book.label} · ${p.market}`;
   $('.promo-market', el).title = p.market;
   $('.promo-selection', el).textContent = p.selection;
   $('.promo-selection', el).title = p.selection;
@@ -2663,7 +2744,7 @@ function promoCard(p) {
   const limit = $('.promo-limit', el);
   const known = p.maxStake != null;
   limit.classList.toggle('unknown', !known);
-  $('.promo-limit-text', el).textContent = known
+  limit.textContent = known
     ? `Passa até ${promoMoney(p, p.maxStake)}${p.maxPayout ? ` · retorno máx. ${promoMoney(p, p.maxPayout)}` : ''}`
     : 'Passa até: a casa não divulga';
   // Aumentada para 10,00 ou 20,00 nas casas Altenar: a casa não informa, mas o limite é R$ 1 (servidor preenche).
@@ -2673,12 +2754,12 @@ function promoCard(p) {
       ? 'Aumentadas para 10,00 e 20,00 passam só R$ 1 (a casa mostra o limite apenas no bilhete).'
       : 'Aposta máxima informada pela própria promoção'
     : `A ${book.label} só mostra a aposta máxima no bilhete, com a conta logada. Confira lá antes de apostar ou de cobrir.`;
-  const base = $('.promo-base', el);
-  base.hidden = !p.baseOdds;
-  if (p.baseOdds) base.textContent = fmtOdds(p.baseOdds);
   $('.promo-boosted', el).textContent = fmtOdds(p.odds);
+  const was = [];
+  if (p.baseOdds) was.push(`era ${fmtOdds(p.baseOdds)}`);
+  if (p.boostPct != null) was.push(`+${p.boostPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% na odd`);
+  $('.promo-was', el).textContent = was.join(' · ') || 'Odd da oferta';
   const meta = [];
-  if (p.boostPct != null) meta.push(`+${p.boostPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% na odd`);
   if (p.betsLimit && p.betsUsed != null) meta.push(`restam ${Math.max(0, p.betsLimit - p.betsUsed)} de ${p.betsLimit} apostas`);
   else if (p.betsUsed != null) meta.push(`${p.betsUsed} apostas feitas`);
   $('.promo-meta', el).textContent = meta.join(' · ');
@@ -2724,7 +2805,7 @@ function openDetailPopup(details) {
     dlg.addEventListener('close', () => { details.open = false; });
   }
   const event = card.querySelector('.event')?.textContent ?? '';
-  const pct = card.querySelector('.profit-pct, .ev-pct')?.textContent ?? '';
+  const pct = card.querySelector('.card-gain .gain-usd, .ev-pct')?.textContent ?? '';
   $('.detail-pop-title', dlg).innerHTML = '';
   const t = document.createElement('strong');
   t.textContent = event || 'Detalhes';
@@ -3436,7 +3517,7 @@ function initControls() {
   // "Detalhes" de card: abre direto no popup. Sem isso o <details> abre primeiro (um quadro com o
   // conteúdo dentro do card, que estica e pisca) e só depois o conteúdo vai para o popup.
   document.addEventListener('click', e => {
-    const summary = e.target.closest?.('.card > .card-detail > summary');
+    const summary = e.target.closest?.('.card .card-detail > summary');
     if (!summary) return;
     e.preventDefault();
     const details = summary.parentElement;
@@ -3583,9 +3664,9 @@ function initControls() {
 
   const compact = $('#compact');
   compact.checked = localStorage.getItem('compact') === '1';
-  document.body.classList.toggle('compact', compact.checked);
+  applyCompact();
   compact.addEventListener('change', () => {
-    document.body.classList.toggle('compact', compact.checked);
+    applyCompact();
     localStorage.setItem('compact', compact.checked ? '1' : '0');
     if (!compact.checked) scheduleHistory();
   });
@@ -3634,8 +3715,7 @@ function initControls() {
     }
     for (const entry of state.opps.values()) {
       if (!onScreen(entry)) continue;
-      const secs = Math.round((now - entry.opp.firstSeen) / 1000);
-      $('.age-text', entry.el).textContent = `aberta há ${secs}s`;
+      $('.age-text', entry.el).textContent = `há ${fmtAge(now - entry.opp.firstSeen)}`;
       renderLegAges(entry, now);
     }
     // Promoções: contagem regressiva; ao vencer, a oferta sai da lista.

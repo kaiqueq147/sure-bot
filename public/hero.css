@@ -1194,10 +1194,7 @@ body[data-tab='promo'] .dashboard { grid-template-columns: minmax(0,1fr); }
 .promo-search { flex: 1 1 220px; min-width: 0; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13px; }
 .promo-note { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
 .promo-feed { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: start; }
-.promo-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-top: 2px solid var(--g, var(--border)); }
 .promo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
-.promo-book { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--text); }
-.promo-book .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--b, var(--blue)); }
 .promo-card .game { font-size: 11px; }
 .promo-tags { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .promo-tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid var(--border); color: var(--muted); }
@@ -1206,16 +1203,6 @@ body[data-tab='promo'] .dashboard { grid-template-columns: minmax(0,1fr); }
 .promo-tag.welcome { color: #1d1300; background: var(--amber); border-color: transparent; }
 .promo-tag.special { color: #ffd1e6; border-color: rgba(225, 29, 116, .5); background: rgba(225, 29, 116, .14); }
 .promo-tag.claimed { color: var(--red); border-color: rgba(255, 146, 156, .4); }
-.promo-card .event { margin: 2px 0 0; font-size: 16px; line-height: 1.25; }
-.promo-card .sub { margin: 0; color: var(--muted); font-size: 12px; }
-.promo-market { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-.promo-pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(245, 180, 0, .08); border: 1px solid rgba(245, 180, 0, .3); }
-.promo-card:has(.promo-tag.special) .promo-pick { background: rgba(225, 29, 116, .08); border-color: rgba(225, 29, 116, .3); }
-.promo-selection { font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
-.promo-odds { display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; }
-.promo-base { color: var(--muted); font-size: 13px; }
-.promo-boosted { font-size: 22px; color: #ffd36b; font-variant-numeric: tabular-nums; }
-.promo-validity { margin: 0; font-size: 12px; font-weight: 600; color: var(--green); }
 .promo-validity.ending { color: var(--amber); }
 .promo-validity.unknown { color: var(--muted); font-weight: 500; }
 .promo-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; font-size: 12px; color: var(--muted); }
@@ -1250,20 +1237,11 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
 
 /* Promoções: todos os cards do mesmo tamanho (linhas iguais; textos longos cortados, inteiros no title) */
 .promo-feed { align-items: stretch; grid-auto-rows: 1fr; }
-.promo-card { min-height: 0; }
 .promo-head { flex-wrap: nowrap; min-height: 22px; }
 .promo-tags { flex-wrap: nowrap; min-width: 0; overflow: hidden; justify-content: flex-end; }
 .promo-tag { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.promo-card .event, .promo-market { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.promo-card .sub { min-height: 1.4em; }
-/* Caixa da seleção com altura fixa (até 3 linhas de texto), igual em todos os cards */
-.promo-pick { height: 82px; min-height: 0; box-sizing: border-box; flex: none; }
-.promo-selection { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 1.35; }
 .promo-foot { margin-top: auto; }
 .promo-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.promo-limit { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 600; color: var(--money-soft, #9fe6c3); }
-.promo-limit .ui { width: 13px; height: 13px; flex: none; }
-.promo-limit.unknown { color: var(--amber); font-weight: 500; }
 
 /* Arbitragens/aumentadas: todos os cards com a mesma proporção, seja qual for o conteúdo.
    Linhas da grade com a mesma altura; título, liga e faixa da aumentada com altura fixa; as caixas
@@ -1428,7 +1406,7 @@ body.compact .feed > .quote-card {
 body.compact .feed > .quote-card:hover { background: rgba(85,166,255,.05); }
 body.compact .feed > .quote-card::before, body.compact .feed > .quote-card::after { display: none; }
 body.compact .feed > .quote-card .quote-heading { display: contents; }
-body.compact .feed > .quote-card :is(.quote-context, .quote-rate small, .card-detail, .age, .exec-note, .cap-note) { display: none !important; }
+body.compact .feed > .quote-card :is(.quote-rate small, .card-detail, .age, .exec-note, .cap-note) { display: none !important; }
 
 /* lucro */
 body.compact .feed > .quote-card .quote-rate { grid-column: 1; grid-row: 1 / span 4; text-align: left; align-self: center; }
@@ -1666,7 +1644,6 @@ body.compact .feed > .ev-card .value-pick small { display: none; }
 .promo-books button[aria-pressed='true'] .seg-count { background: var(--b); color: #071225; }
 .promo-books button.empty:not([aria-pressed='true']) { opacity: .45; }
 .promo-books button.empty:not([aria-pressed='true']) .seg-logo { filter: grayscale(.8); }
-.promo-book .book-logo { width: 16px; height: 16px; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
 
 @media (max-width: 760px) {
   .promo-books { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -1870,4 +1847,160 @@ body[data-tab='bot'] .dashboard { grid-template-columns: minmax(0,1fr); }
   .c-total-label, .calc-total-row .c-stake { grid-column: 1 / -1; justify-self: start; }
   .calc-total-row .c-stake { justify-self: stretch; }
   .calc-pct strong { font-size: 26px; }
+}
+
+/* ═══════════════ Cards: lucro real no centro, uma faixa de vidro por casa ═══════════════
+   Vale para arbitragem, aumentadas, valor esperado e promoções. O modo lista (body.compact) tem o
+   desenho dele, mais acima; aqui só o que ele precisa para conviver com o novo HTML. */
+.leg-logo {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; overflow: hidden;
+  background: var(--book, #3b82f6); color: #fff; font-size: 14px; font-weight: 700; box-shadow: 0 0 0 1px rgba(255,255,255,.12);
+}
+.leg-logo:has(img) { background: none; }
+.leg-logo img { display: block; width: 28px; height: 28px; object-fit: contain; }
+.event .vs { color: var(--muted); font-weight: 500; }
+.theory-note { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.theory-note:empty { display: none; }
+
+body.compact .feed > .quote-card .quote-context { display: contents; }
+body.compact .feed > .quote-card :is(.quote-context > :is(.game, .state, .when, .series), .leg-logo, .net-odds, .drop-note, .ev-fair, .ev-line, .selection .leg-note, .card-gain .gain-info > span:first-child) { display: none !important; }
+body.compact .feed > .ev-card .gain-info { display: none; }
+body.compact .feed > .quote-card .card-gain .gain-brl { font-size: 11px; font-weight: 600; color: inherit; opacity: .8; }
+.gicon[hidden] { display: none; }
+
+/* cabeçalho: jogo · série · mercado · situação; times; quando */
+body[data-tab]:not(.compact) .feed > .quote-card { gap: 10px; padding: 16px; border-radius: 16px; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-heading { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context > :not(.market-tag) { flex: none; line-height: inherit; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context .game { font-size: 13px; letter-spacing: 0; text-transform: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context .game .gicon { width: 16px; height: 16px; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context .market-tag { display: block; flex: 0 1 auto; min-width: 0; line-height: inherit; margin: 0; padding: 0; background: none; color: #cfe0f5; font-size: 13px; font-weight: 600; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context .market-tag::before { content: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context .market-tag.derived { color: #d5c8ff; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-context > :is(.state, .when) { margin-left: auto; font-size: 13px; font-weight: 600; white-space: nowrap; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-heading .event {
+  order: 1; margin: 8px 0 0; font: 600 19px/1.25 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.01em; white-space: normal;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+body[data-tab]:not(.compact) .feed > .quote-card .quote-heading .sub { order: 2; margin: 2px 0 0; min-height: 1.4em; font-size: 13px; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-heading .boost-tag { order: 5; margin-top: 10px; align-self: stretch; }
+
+/* lucro */
+body[data-tab]:not(.compact) .feed > .quote-card .quote-rate { order: 3; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 14px; margin-top: 10px; text-align: left; }
+body[data-tab]:not(.compact) .feed > .quote-card .quote-rate .profit-pct { display: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .card-gain { display: flex; align-items: center; gap: 14px; margin: 0; text-align: left; min-width: 0; }
+body[data-tab]:not(.compact) .feed > .quote-card :is(.gain-usd, .ev-pct) { padding: 0; background: none; font: 700 clamp(26px, 8.5cqi, 32px)/1.1 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.02em; white-space: nowrap; }
+.quote-heading { container-type: inline-size; }
+.gain-info { display: grid; gap: 1px; min-width: 0; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--muted); white-space: normal; }
+.gain-info b { color: var(--text); font-weight: 600; }
+.quote-card .card-gain .gain-info .gain-brl { margin: 0; font-size: 13px; font-weight: 400; opacity: 1; }
+.drop-note { display: flex; gap: 8px; margin: 0; font-size: 13px; line-height: 1.4; color: var(--amber); }
+.drop-note[hidden] { display: none; }
+.drop-note .ui { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+body[data-tab]:not(.compact) .feed > .quote-card .drop-note { order: 4; margin-top: 8px; }
+
+/* uma faixa por casa; tocar na faixa abre a casa */
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 8px; width: 100%; margin-top: auto; padding: 0; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody:not([hidden]) {
+  position: relative; display: grid; grid-template-columns: 28px minmax(0, auto) minmax(auto, 1fr) auto minmax(76px, auto); grid-template-rows: auto auto;
+  column-gap: 10px; align-items: center; height: auto; padding: 10px 12px; border: 0; border-radius: 12px; overflow: hidden;
+  background: rgba(255,255,255,.055); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); transition: background .15s;
+}
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody.boosted { background: rgba(245,180,0,.09); box-shadow: inset 0 0 0 1px rgba(245,180,0,.35); }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody:hover { background: rgba(255,255,255,.1); }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody > tr:first-child,
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody > tr:first-child > th { display: contents; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .leg-logo { grid-column: 1; grid-row: 1 / span 2; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .selection {
+  grid-column: 2 / span 2; grid-row: 1; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; text-align: left; white-space: normal;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link { grid-column: 2; grid-row: 2; min-width: 0; min-height: 20px; margin: 0; font-size: 13px; font-weight: 400; color: var(--muted); }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link::before { content: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link:focus-visible { outline: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link:focus-visible::after { outline: 2px solid #79b8ff; outline-offset: -2px; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link .book { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .book-link .ui { display: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines tr:first-child > td.quote-price { position: relative; grid-column: 4; grid-row: 1 / span 2; padding: 0 0 0 14px; text-align: right; flex: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .quote-price .trend { position: absolute; left: 0; top: 5px; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .odds { padding: 0; font: 600 16px/1.3 'Space Grotesk', system-ui, sans-serif; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .net-odds:not([hidden]) { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines tr:first-child > td.stake { grid-column: 5; grid-row: 1 / span 2; margin: 0; text-align: right; font-size: 16px; white-space: nowrap; }
+/* dado velho / liquidez: na linha do nome da casa, espaço que já existe (não empurra nada) */
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .line-status { position: static; grid-column: 3; grid-row: 2; z-index: 1; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .line-status td { display: flex; gap: 8px; padding: 0; overflow: visible; }
+/* os dois avisos juntos não cabem: fica o do limite, que muda quanto dá para apostar */
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .line-status td:has(> .liq:not([hidden])) > .odds-age { display: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .book .leg-note { display: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .bet-lines .line-status td > :is(.odds-age.stale, .liq:not([hidden])) { height: 20px; padding: 0; gap: 4px; border: 0; background: none; font-weight: 600; }
+
+/* valor esperado: a mesma faixa */
+body[data-tab]:not(.compact) .feed > .ev-card .value-pick {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin: auto 0 0; padding: 10px 12px; border: 0; border-radius: 12px;
+  background: rgba(255,255,255,.055); box-shadow: inset 0 1px 0 rgba(255,255,255,.1);
+}
+body[data-tab]:not(.compact) .feed > .ev-card .value-pick small, body[data-tab]:not(.compact) .feed > .ev-card .value-pick .prob { display: none; }
+body[data-tab]:not(.compact) .feed > .ev-card .ev-selection { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0; line-height: 1.3; overflow-wrap: anywhere; }
+body[data-tab]:not(.compact) .feed > .ev-card .ev-line { display: block; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-line .odds-label { font-size: inherit; font-weight: inherit; opacity: 1; }
+.ev-line .odds-label::after { content: ' · '; }
+.value-pick .ev-line .ev-vs { font-size: inherit; }
+body[data-tab]:not(.compact) .feed > .ev-card .ev-best { padding: 0; border: 0; background: none; box-shadow: none; text-align: right; }
+body[data-tab]:not(.compact) .feed > .ev-card .ev-best .odds { font: 600 20px/1.2 'Space Grotesk', system-ui, sans-serif; letter-spacing: 0; color: var(--money); }
+.ev-fair { display: block; font-size: 13px; color: var(--muted); }
+
+/* rodapé: avisos numa linha própria; tempo, detalhes, calculadora e abrir embaixo */
+body[data-tab]:not(.compact) .feed > .quote-card > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 0; }
+body[data-tab]:not(.compact) .feed > .quote-card > footer .warnings:not(:empty) { order: -1; flex: 1 0 100%; display: grid !important; gap: 4px; width: 100%; height: auto; padding: 0; border-radius: 0; background: none; cursor: default; }
+body[data-tab]:not(.compact) .feed > .quote-card > footer .warnings:not(:empty)::after { display: none; }
+body[data-tab]:not(.compact) .feed > .quote-card > footer .warnings > li,
+body[data-tab]:not(.compact) .feed > .quote-card > footer .warnings:is(:hover, :focus) > li {
+  display: flex; align-items: center; gap: 8px; width: auto; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: var(--amber); font-size: 13px; line-height: 1.4; white-space: nowrap;
+}
+body[data-tab]:not(.compact) .feed > .quote-card > footer .warnings > li > .ui { flex: none; width: 14px; height: 14px; margin: 0; background: currentColor; }
+body[data-tab]:not(.compact) .feed > .quote-card > footer .warnings > li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body[data-tab]:not(.compact) .feed > .quote-card .age { flex: 1 1 0; min-width: 0; font-size: 13px; white-space: nowrap; }
+body[data-tab]:not(.compact) .feed > .quote-card .age .ui { display: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .card-detail { flex: none; margin: 0; padding: 0; }
+body[data-tab]:not(.compact) .feed > .quote-card .card-detail > summary { min-height: 40px; padding: 0 8px; color: #9cc9ff; font-size: 14px; }
+body[data-tab]:not(.compact) .feed > .quote-card .card-detail > summary::after { content: none; }
+body[data-tab]:not(.compact) .feed > .quote-card .card-actions { flex: none; flex-wrap: nowrap; margin: 0; gap: 8px; }
+body[data-tab]:not(.compact) .feed > .quote-card .to-calc { width: 40px; min-height: 40px; }
+body[data-tab]:not(.compact) .feed > .quote-card :is(.open-both, .open-best) { min-height: 40px; margin: 0; padding: 0 13px; border-radius: 10px; font-size: 14px; font-weight: 600; }
+
+/* promoções: a odd aumentada no lugar do lucro */
+.promo-card { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 16px; border-radius: 16px; font-variant-numeric: tabular-nums; }
+.promo-card .promo-head { padding: 0; border: 0; font-size: 13px; }
+.promo-card .game { flex: none; text-transform: none; letter-spacing: 0; margin: 0; padding: 0; border: 0; background: none; color: var(--g, #c8d4e6); font-size: 13px; font-weight: 700; }
+.promo-card .game .gicon { width: 16px; height: 16px; background: currentColor; }
+.promo-card .event { margin: 8px 0 0; font: 600 19px/1.25 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.promo-card .sub { min-height: 1.4em; margin: 2px 0 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.promo-hero { display: flex; align-items: center; gap: 14px; margin: 10px 0 12px; }
+.promo-boosted { flex: none; font: 700 32px/1.1 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.02em; color: #ffd36b; }
+.promo-hero-info { display: grid; gap: 1px; min-width: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.promo-was { color: var(--text); font-weight: 600; }
+.promo-limit.unknown { color: var(--amber); }
+.promo-pick { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: center; margin-top: auto; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.055); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+.promo-pick-text { display: grid; min-width: 0; }
+.promo-selection { font-size: 15px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.promo-market { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.promo-validity { margin: 10px 0 0; font-size: 13px; color: var(--green); }
+.promo-validity.ending { color: var(--amber); }
+.promo-validity.unknown { color: var(--muted); }
+.promo-card .promo-foot { margin-top: 8px; font-size: 13px; }
+.promo-card .promo-open {
+  flex: none; min-height: 40px; padding: 0 13px; border-radius: 10px; font-size: 14px; font-weight: 600; color: #f0f8ff;
+  background: linear-gradient(135deg, rgba(85,166,255,.38), rgba(85,166,255,.14)); border-color: rgba(140,195,255,.45); box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+}
+.promo-card .promo-open:hover { background: linear-gradient(135deg, rgba(85,166,255,.5), rgba(85,166,255,.22)); }
+
+@media (max-width: 480px) {
+  body[data-tab]:not(.compact) .feed > .quote-card, .promo-card { padding: 14px; }
+  body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody:not([hidden]) { column-gap: 8px; padding: 10px; }
+  body[data-tab]:not(.compact) .feed > .quote-card :is(.open-both, .open-best, .to-calc), .promo-card .promo-open { min-height: 44px; }
+  body[data-tab]:not(.compact) .feed > .quote-card > footer { gap: 8px 6px; }
+  .age-pre { display: none; }
 }

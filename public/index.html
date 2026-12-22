@@ -373,8 +373,8 @@
     <template id="leg-tpl">
       <tbody class="bet-line">
         <tr>
-          <th scope="row"><strong class="selection"></strong><a class="book-link" target="_blank" rel="noopener noreferrer"><span class="book"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a></th>
-          <td class="quote-price"><s class="base-odds" hidden></s><span class="odds"></span><i class="ui trend"></i></td>
+          <th scope="row"><span class="leg-logo"></span><strong class="selection"></strong><a class="book-link" target="_blank" rel="noopener noreferrer"><span class="book"></span><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i></a></th>
+          <td class="quote-price"><s class="base-odds" hidden></s><span class="odds"></span><i class="ui trend"></i><small class="net-odds" hidden></small></td>
           <td class="stake"></td>
         </tr>
         <tr class="line-status"><td colspan="3"><span class="odds-age"><span class="odds-age-text"></span></span><span class="liq"><span class="liq-text"></span></span></td></tr>
@@ -386,19 +386,20 @@
     <template id="promo-tpl">
       <article class="card promo-card">
         <header class="promo-head">
-          <span class="promo-book"><i class="dot"></i><span class="promo-book-name"></span></span>
           <span class="game"><i class="gicon"></i><span class="glabel"></span></span>
           <span class="promo-tags"></span>
         </header>
         <h2 class="event"></h2>
         <p class="sub"></p>
-        <p class="promo-validity"></p>
-        <p class="promo-market"></p>
-        <p class="promo-limit"><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span class="promo-limit-text"></span></p>
-        <div class="promo-pick">
-          <span class="promo-selection"></span>
-          <span class="promo-odds"><s class="promo-base"></s><strong class="promo-boosted"></strong></span>
+        <div class="promo-hero">
+          <strong class="promo-boosted"></strong>
+          <span class="promo-hero-info"><span class="promo-was"></span><span class="promo-limit"></span></span>
         </div>
+        <div class="promo-pick">
+          <span class="leg-logo"></span>
+          <span class="promo-pick-text"><strong class="promo-selection"></strong><span class="promo-market"></span></span>
+        </div>
+        <p class="promo-validity"></p>
         <footer class="promo-foot">
           <span class="promo-meta"></span>
           <a class="promo-open" target="_blank" rel="noopener"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i>Abrir na casa</a>
@@ -408,37 +409,38 @@
     <template id="card-tpl">
       <article class="card quote-card">
         <header class="quote-heading">
-          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
+          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="series" hidden></span><span class="market-tag"><span class="market-text"></span></span><span class="state"><i class="ui"></i><span class="state-text"></span></span></div>
           <h2 class="event"></h2>
           <div class="quote-rate"><small>Lucro teórico</small><strong class="profit-pct"></strong><span class="card-gain" title="Lucro com a banca atual"></span></div>
           <p class="sub"></p>
-          <span class="market-tag"><span class="market-text"></span></span>
+          <p class="drop-note" hidden><i class="ui" style="--icon: url(/icons/ui/triangle-alert.svg)"></i><span class="drop-text"></span></p>
           <span class="boost-tag" hidden><i class="ui" style="--icon: url(/icons/ui/zap.svg)"></i><span class="boost-text"></span></span>
         </header>
         <table class="bet-lines" aria-label="Distribuição das apostas">
           <thead><tr><th scope="col">Seleção / casa</th><th scope="col">Odd</th><th scope="col">Apostar</th></tr></thead>
         </table>
-        <details class="card-detail">
-          <summary>Detalhes</summary>
-          <dl class="quote-totals">
-            <div><dt><i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i>Banca</dt><dd class="bank-value"></dd></div>
-            <div><dt><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Retorno</dt><dd class="payout"></dd></div>
-            <div><dt><i class="ui" style="--icon: url(/icons/ui/arrow-up.svg)"></i>Lucro calculado</dt><dd class="gain-value"></dd></div>
-          </dl>
-          <p class="exec-note"><span class="exec-text"></span></p>
-          <p class="cap-note" hidden><span class="cap-text"></span></p>
-          <button type="button" class="take"><i class="ui" style="--icon: url(/icons/ui/circle-check.svg)"></i><span class="take-text">Marcar como feita</span></button>
-          <small class="match-confidence"></small>
-          <ul class="quote-audit"></ul>
-          <div class="chart">
-            <div class="chart-head"><span>Soma das probabilidades</span><span class="chart-legend"></span></div>
-            <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none" aria-label="Histórico da margem"></svg>
-          </div>
-          <button type="button" class="wrong-pair">Informar pareamento incorreto</button>
-        </details>
         <footer>
           <ul class="warnings" tabindex="0" aria-label="Avisos"></ul>
-          <span class="age"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="age-text"></span></span>
+          <span class="age"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="age-pre">aberta</span><span class="age-text"></span></span>
+          <details class="card-detail">
+            <summary>Detalhes</summary>
+            <dl class="quote-totals">
+              <div><dt><i class="ui" style="--icon: url(/icons/ui/wallet.svg)"></i>Banca</dt><dd class="bank-value"></dd></div>
+              <div><dt><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Retorno</dt><dd class="payout"></dd></div>
+              <div><dt><i class="ui" style="--icon: url(/icons/ui/arrow-up.svg)"></i>Lucro real</dt><dd class="gain-value"></dd></div>
+            </dl>
+            <p class="theory-note"></p>
+            <p class="exec-note"><span class="exec-text"></span></p>
+            <p class="cap-note" hidden><span class="cap-text"></span></p>
+            <button type="button" class="take"><i class="ui" style="--icon: url(/icons/ui/circle-check.svg)"></i><span class="take-text">Marcar como feita</span></button>
+            <small class="match-confidence"></small>
+            <ul class="quote-audit"></ul>
+            <div class="chart">
+              <div class="chart-head"><span>Soma das probabilidades</span><span class="chart-legend"></span></div>
+              <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none" aria-label="Histórico da margem"></svg>
+            </div>
+            <button type="button" class="wrong-pair">Informar pareamento incorreto</button>
+          </details>
           <div class="card-actions">
             <button type="button" class="to-calc" title="Levar para a calculadora (para refazer as apostas se a odd mudar)" aria-label="Abrir na calculadora"><i class="ui" style="--icon: url(/icons/ui/calculator.svg)"></i></button>
             <button type="button" class="open-both"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i><span class="open-both-text">Abrir casas</span></button>
@@ -450,39 +452,39 @@
     <template id="ev-tpl">
       <article class="card quote-card ev-card">
         <header class="quote-heading">
-          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="when"><i class="ui"></i><span class="when-text"></span></span></div>
+          <div class="quote-context"><span class="game"><i class="gicon"></i><span class="glabel"></span></span><span class="series" hidden></span><span class="market-tag"><span class="market-text"></span></span><span class="when"><i class="ui"></i><span class="when-text"></span></span></div>
           <h2 class="event"></h2>
-          <div class="quote-rate"><small>EV estimado</small><strong class="ev-pct"></strong></div>
+          <div class="quote-rate"><small>EV estimado</small><strong class="ev-pct"></strong><span class="gain-info"><b>Ganho esperado</b><span class="ev-per"></span></span></div>
           <p class="sub"></p>
-          <span class="market-tag"><span class="market-text"></span></span>
         </header>
         <div class="value-pick">
-          <div><small>Seleção</small><strong class="ev-selection"></strong><span class="ev-vs"></span></div>
-          <div class="ev-best"><small class="odds-label"></small><strong class="odds"></strong><span class="prob"></span></div>
+          <span class="leg-logo"></span>
+          <div class="ev-what"><small>Seleção</small><strong class="ev-selection"></strong><span class="ev-line"><span class="odds-label"></span><span class="ev-vs"></span></span></div>
+          <div class="ev-best"><strong class="odds"></strong><span class="prob"></span><span class="ev-fair"></span></div>
         </div>
-        <details class="card-detail">
-          <summary>Detalhes</summary>
-          <dl class="quote-totals">
-            <div><dt><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Odd justa</dt><dd class="fair-odds"></dd></div>
-            <div><dt><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Diferença</dt><dd class="disparity"></dd></div>
-            <div><dt><i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>EV por $ 100</dt><dd class="ev-money"></dd></div>
-          </dl>
-          <div class="comparison-scroll">
-          <table class="ev-table">
-          <thead>
-            <tr><th>Casa</th><th>Odd</th><th>Prob.</th><th>Margem</th><th><i class="ui" style="--icon: url(/icons/ui/flag.svg)"></i> Abertura</th><th></th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-          </div>
-        <div class="chart">
-          <div class="chart-head"><span><i class="ui" style="--icon: url(/icons/ui/chart-line.svg)"></i>Odd da seleção por casa</span><span class="chart-legend"></span></div>
-          <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
-        </div>
-        </details>
         <footer>
           <ul class="warnings" tabindex="0" aria-label="Avisos"></ul>
           <span class="age"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span class="age-text"></span></span>
+          <details class="card-detail">
+            <summary>Detalhes</summary>
+            <dl class="quote-totals">
+              <div><dt><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Odd justa</dt><dd class="fair-odds"></dd></div>
+              <div><dt><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Diferença</dt><dd class="disparity"></dd></div>
+              <div><dt><i class="ui" style="--icon: url(/icons/ui/sparkles.svg)"></i>EV por $ 100</dt><dd class="ev-money"></dd></div>
+            </dl>
+            <div class="comparison-scroll">
+            <table class="ev-table">
+            <thead>
+              <tr><th>Casa</th><th>Odd</th><th>Prob.</th><th>Margem</th><th><i class="ui" style="--icon: url(/icons/ui/flag.svg)"></i> Abertura</th><th></th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+            </div>
+          <div class="chart">
+            <div class="chart-head"><span><i class="ui" style="--icon: url(/icons/ui/chart-line.svg)"></i>Odd da seleção por casa</span><span class="chart-legend"></span></div>
+            <svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
+          </div>
+          </details>
           <a class="open-both open-best" target="_blank" rel="noopener noreferrer"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i><span></span></a>
         </footer>
       </article>
