@@ -481,3 +481,16 @@
   .bot-tab .miss > .btn, .bot-tab .miss-st { grid-column: 1 / -1; text-align: left; }
   .bot-tab .miss > .btn { text-align: center; min-height: 44px; }
 }
+
+/* Busca por time ou jogador: o resultado fica no lugar do painel da aba */
+.bot-tab .bot-search { display: block; width: 100%; box-sizing: border-box; min-height: 44px; margin: 0 0 10px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--b-line-strong); background: rgba(0, 0, 0, .25); color: inherit; font: inherit; font-size: 16px; }
+.bot-tab .bot-search::placeholder { color: var(--b-muted); opacity: 1; }
+.bot-tab .bot-search:focus-visible { outline: 2px solid var(--b-blue); outline-offset: 1px; }
+.bot-tab .bot-side.searching > .box:not(#bot-search-box) { display: none; }
+.bot-tab .bot-side.searching .side-switch button[aria-selected="true"] { background: none; box-shadow: none; font-weight: inherit; }
+.bot-tab #bot-search-box .miss-h:first-child { margin-top: 0; }
+.bot-tab .miss-st b { font-size: 15px; }
+.bot-tab .miss-st b.up { color: var(--b-green); }
+.bot-tab .miss-st b.down { color: var(--b-red); }
+@media (min-width: 1180px) { .bot-tab .bot-side #bot-search-box { max-height: calc(100dvh - 190px); overflow-y: auto; } }
+@media (max-width: 560px) { .bot-tab .miss-st br { display: none; } .bot-tab .miss-st b { margin-right: 6px; } }

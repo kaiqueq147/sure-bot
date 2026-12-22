@@ -70,13 +70,15 @@
       <div id="bot-accounts"></div>
     </section>
   </div>
-  <aside class="bot-side">
+  <aside class="bot-side" id="bot-side">
+    <input type="search" id="bot-search" class="bot-search" aria-label="Buscar aposta por time ou jogador" placeholder="Buscar time ou jogador" autocomplete="off" spellcheck="false" enterkeyhint="search" />
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
       <button type="button" role="tab" data-view="live" aria-selected="true" aria-controls="bot-live-box">Abertas <span class="n" id="bot-n-live">0</span></button>
       <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Para pegar <span class="n" id="bot-n-open">0</span></button>
       <button type="button" role="tab" data-view="results" aria-selected="false" aria-controls="bot-results-box">Resultados</button>
       <button type="button" role="tab" data-view="rank" aria-selected="false" aria-controls="bot-rank-box">Ranking</button>
     </div>
+    <section class="box" id="bot-search-box" aria-label="Resultado da busca" hidden></section>
     <section class="box" id="bot-open-box" hidden>
       <div class="box-head">
         <h3>Apostas para pegar</h3>
@@ -134,6 +136,11 @@
   /** "Não pegas": grupos abertos e listas mostradas inteiras (sobrevivem à atualização periódica) */
   const missOpen = new Set(['modelo']);
   const missAll = new Set();
+  /** Busca por time ou jogador: palavras sem acento (vazio = sem busca) e seções mostradas inteiras */
+  let query = [];
+  const searchAll = new Set();
+  /** Resultados já conferidos na casa nesta visita (a busca carrega só o que o servidor já sabe) */
+  let resFull = false;
   /** Casa escolhida em "Para pegar" (null = todas) */
   let openSite = null;
   /** Painel "Resultados": linhas do servidor (todo o histórico) e casa escolhida */
@@ -577,7 +584,109 @@
         : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma boa para pegar agora. Veja "Todas" para as outras aumentadas.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
   }
 
+  // ---------------------------------------------------------------- busca
+
+  const plain = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  /** Todas as palavras precisam aparecer no jogo ou na aposta, em qualquer ordem. */
+  const matches = (b) => {
+    const text = plain(`${b.eventName} ${b.label ?? ''} ${b.market} ${b.selection}`);
+    return query.every((w) => text.includes(w));
+  };
+
+  function searchRow(b, { title, sub, why = '', side }) {
+    return `<li class="miss" data-listing="${esc(b.listingId)}">
+  <div class="miss-main"><strong>${esc(title)}</strong>${sub}${why ? `<small class="miss-why">${esc(why)}</small>` : ''}</div>
+  <strong class="miss-odd">${odd(b.odds)}</strong>
+  ${side}
+</li>`;
+  }
+
+  const searchGame = (b, tail) =>
+    `<small>${icon(b.site, 16)} <a href="${esc(b.url)}" target="_blank" rel="noopener" title="Abrir na ${esc(siteName(b.site))}">${esc(vsName(b.eventName))}</a>${tail ? ` · ${tail}` : ''}</small>`;
+
+  /** Aposta feita (aberta ou encerrada). */
+  function searchBet(g) {
+    const live = g.result === 'open' ? (liveNow.get(g.listingId)?.live ?? g.live) : null;
+    const flat = g.result === 'void' || g.result === 'rejected' || g.profit == null;
+    const side =
+      g.result === 'open'
+        ? `<span class="miss-st">${brl(g.stake)}<br> volta ${brl(g.ret)}</span>`
+        : `<span class="miss-st"><b class="${flat ? '' : tone(g.profit)}">${flat ? (RES[g.result] ?? esc(g.result)) : signed(g.profit)}</b><br>${brl(g.stake)}</span>`;
+    const score = scoreText(live?.score ?? g.score);
+    return searchRow(g, { title: g.label, sub: searchGame(g, [esc(score), when(g.startTime ?? g.at)].filter(Boolean).join(' · ') + accountsHtml(g)), why: live?.text ?? '', side });
+  }
+
+  /** Aumentada aberta para pegar. */
+  function searchOpen(o) {
+    const a = o.analysis;
+    const side = o.placed
+      ? `<span class="miss-st">Apostada em ${o.placed} de ${o.accounts}</span>`
+      : !state.accounts.some((x) => x.site === o.site && x.enabled)
+        ? '<span class="miss-st">Sem conta ativa</span>'
+        : `<button type="button" class="btn small ghost" data-pick="${o.picked ? 'off' : 'on'}">${o.picked ? 'Desfazer' : 'Apostar'}</button>`;
+    const why = !a ? 'Analisando…' : !a.signals ? 'Sem análise' : a.blocked ? missReason({ reason: a.blocked, odds: o.odds }) : `Boa: chance de ${pct(a.p)}`;
+    return searchRow(o, { title: o.selection, sub: `<small>${esc(o.market)}</small>${searchGame(o, o.startTime ? `jogo ${when(o.startTime)}` : '')}`, why, side });
+  }
+
+  /** Resultado da busca: junta Abertas, Para pegar, Não pegas e Resultados, no lugar do painel da aba. */
+  function renderSearch() {
+    const on = query.length > 0;
+    const box = $('bot-search-box');
+    $('bot-side').classList.toggle('searching', on);
+    box.hidden = !on;
+    if (!on || !state) return;
+    const groups = betItems();
+    const open = (state.open ?? []).filter(matches);
+    const openIds = new Set(open.map((o) => o.listingId));
+    // A que está em "Para pegar" não repete em "Não pegas", a não ser que o bot tenha tentado.
+    const missed = mergeAccounts([...groups.missed, ...groups.closed].filter((b) => matches(b) && !(b.status === 'ignored' && openIds.has(b.listingId))));
+    const live = liveRows && groupBets(liveRows.filter((r) => r.result === 'open' && matches(r)));
+    const done = results && groupBets(results.filter((r) => r.result !== 'open' && matches(r))).sort((x, y) => (y.startTime ?? y.at) - (x.startTime ?? x.at));
+    const sections = [
+      ['live', 'Abertas', live ?? [], searchBet],
+      ['open', 'Para pegar', open, searchOpen],
+      ['missed', 'Não pegas', missed.sort((x, y) => (y.at ?? 0) - (x.at ?? 0)), (b) => missRow(b, true)],
+      ['done', 'Resultados', done ?? [], searchBet],
+    ].filter(([, , list]) => list.length);
+    const max = 10;
+    const loading = !live || !done;
+    const html =
+      sections
+        .map(([key, title, list, row]) => {
+          const all = searchAll.has(key);
+          const more = list.length > max ? `<li class="miss-more"><button type="button" data-search-all="${key}">${all ? 'Ver menos' : `Ver mais ${list.length - max}`}</button></li>` : '';
+          return `<h4 class="miss-h">${title} <span class="n">${list.length}</span></h4><div class="miss-box"><ul class="miss-list">${(all ? list : list.slice(0, max)).map(row).join('')}${more}</ul></div>`;
+        })
+        .join('') +
+      (loading
+        ? '<p class="bot-empty" role="status">Buscando nas apostas feitas…</p>'
+        : sections.length
+          ? ''
+          : `<p class="bot-empty" role="status">Nenhuma aposta com "${esc($('bot-search').value.trim())}". Confira o nome ou tente só uma parte dele.</p>`);
+    // Igual ao que está na tela: não redesenha (não tira o foco nem o toque de um botão).
+    if (renderSearch.html === html) return;
+    renderSearch.html = html;
+    box.innerHTML = html;
+  }
+
+  function setQuery(text) {
+    const was = query.length > 0;
+    query = plain(text).split(/\s+/).filter(Boolean);
+    searchAll.clear();
+    renderSearch();
+    if (query.length && !was && state) {
+      loadLive();
+      if (!results) loadResults(false);
+    }
+  }
+
   function setView(v) {
+    // Trocar de aba sai da busca.
+    clearTimeout(setQuery.t);
+    if (query.length || $('bot-search').value) {
+      $('bot-search').value = '';
+      setQuery('');
+    }
     view = v;
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.setAttribute('aria-selected', String(b.dataset.view === v));
     $('bot-open-box').hidden = v !== 'open';
@@ -586,7 +695,7 @@
     if (v === 'live') loadLive();
     $('bot-rank-box').hidden = v !== 'rank';
     if (v === 'rank') loadRank();
-    if (v === 'results') loadResults(!results);
+    if (v === 'results') loadResults(!results || !resFull);
     syncLive();
   }
 
@@ -596,14 +705,15 @@
     renderBets();
     renderOpen();
     if (!view) setView('live');
+    renderSearch();
   }
 
   async function load() {
     try {
       state = await api('bot');
       if (state) render();
-      if (state && view === 'live') loadLive();
-      if (state && view === 'results') loadResults(false);
+      if (state && (view === 'live' || query.length)) loadLive();
+      if (state && (view === 'results' || query.length)) loadResults(false);
       if (state && view === 'rank') loadRank();
     } catch (err) {
       showMsg(err.message);
@@ -640,13 +750,17 @@
    */
   async function loadResults(first) {
     const seq = ++resSeq;
-    if (first) renderResults();
+    if (first) {
+      resFull = true;
+      renderResults();
+    }
     try {
       for (const check of first ? [false, true] : [false]) {
         const r = await api('bot-results', { since: 0, check });
         if (seq !== resSeq || !r) return;
         results = r.rows;
         renderResults();
+        renderSearch();
       }
     } catch (err) {
       if (seq !== resSeq) return;
@@ -664,6 +778,7 @@
       if (seq !== liveSeq || !r) return;
       liveRows = r.rows;
       renderLive();
+      renderSearch();
     } catch (err) {
       if (seq !== liveSeq) return;
       showMsg(err.message);
@@ -936,6 +1051,7 @@
     }
     // Primeira vez com ao vivo: redesenha para o selo "ao vivo" e a ordem.
     if (fresh && msg.full !== true && liveRows) renderLive();
+    if (query.length) renderSearch();
     // Jogo acabou: o servidor confere na casa sozinho e avisa (bot-settled); aqui só recarrega por garantia.
     if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadLive()), 90_000);
   }
@@ -1046,6 +1162,7 @@
     settled.t = setTimeout(() => {
       if (liveRows) renderLive();
       if (results) renderResults();
+      renderSearch();
     }, 900);
   }
 
@@ -1592,6 +1709,21 @@ ${dayHtml(sel, days.get(sel))}`;
     };
     $('bot-open').addEventListener('click', onPick);
     $('bot-missed').addEventListener('click', onPick);
+    $('bot-search-box').addEventListener('click', onPick);
+    $('bot-search-box').addEventListener('click', (e) => {
+      const key = e.target.closest('[data-search-all]')?.dataset.searchAll;
+      if (!key) return;
+      if (!searchAll.delete(key)) searchAll.add(key);
+      renderSearch();
+      $('bot-search-box').querySelector(`[data-search-all="${key}"]`)?.focus({ preventScroll: true });
+    });
+    $('bot-search').addEventListener('input', (e) => {
+      clearTimeout(setQuery.t);
+      const text = e.target.value;
+      // Limpar responde na hora; digitando, espera a pausa entre as teclas.
+      if (!text.trim()) setQuery('');
+      else setQuery.t = setTimeout(() => setQuery(text), 150);
+    });
 
     $('bot-res-site').addEventListener('change', (e) => {
       resSite = e.target.value || null;
