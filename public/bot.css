@@ -466,7 +466,7 @@
 .bot-tab .bot-main { position: relative; isolation: isolate; }
 .bot-tab .bot-main::before {
   content: ""; position: absolute; inset: -14px 0; z-index: -1; pointer-events: none; border-radius: 28px;
-  background: radial-gradient(46% 300px at 22% 130px, rgba(45, 116, 226, .42), transparent), radial-gradient(44% 320px at 80% 260px, rgba(112, 68, 214, .34), transparent), radial-gradient(48% 40% at 38% 76%, rgba(18, 140, 130, .28), transparent);
+  background: radial-gradient(70% 380px at 30% 120px, rgba(70, 116, 184, .2), transparent);
 }
 .bot-tab :is(.bot-settings, .house) {
   background: linear-gradient(140deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .045)); border: 1px solid rgba(255, 255, 255, .15); border-radius: 16px;
@@ -481,7 +481,7 @@
 .bot-tab .house { overflow: hidden; }
 .bot-tab .house + .house { margin-top: 10px; }
 .bot-tab .house-row { position: relative; display: flex; align-items: center; }
-.bot-tab .house-fill { position: absolute; inset: 0 auto 0 0; max-width: 100%; border-right: 1px solid color-mix(in srgb, var(--c) 65%, transparent); background: linear-gradient(90deg, color-mix(in srgb, var(--c) 40%, transparent), color-mix(in srgb, var(--c) 12%, transparent)); transition: width .6s; }
+.bot-tab .house-fill { position: absolute; inset: 0 auto 0 0; max-width: 100%; border-right: 1px solid rgba(170, 200, 240, .3); background: linear-gradient(90deg, rgba(130, 170, 225, .2), rgba(130, 170, 225, .07)); transition: width .6s; }
 .bot-tab .house-head { position: relative; display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 0; min-height: 58px; padding: 8px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bot-tab .house-head:hover { background: rgba(255, 255, 255, .05); }
 .bot-tab .house-head:focus-visible { outline-offset: -3px; border-radius: 16px; }
@@ -527,7 +527,7 @@
 .bot-tab .bot-side { isolation: isolate; }
 .bot-tab .bot-side::before {
   content: ""; position: absolute; inset: -14px 0; z-index: -1; pointer-events: none; border-radius: 28px;
-  background: radial-gradient(60% 280px at 82% 90px, rgba(112, 68, 214, .36), transparent), radial-gradient(60% 320px at 14% 300px, rgba(45, 116, 226, .34), transparent), radial-gradient(60% 38% at 70% 78%, rgba(18, 140, 130, .24), transparent);
+  background: radial-gradient(80% 380px at 60% 120px, rgba(70, 116, 184, .2), transparent);
 }
 .bot-tab .bot-side :is(.bet, .ri.live, .miss-box, .miss-fold, .bot-search, .side-switch, .pick-seg), .bot-tab .bot-side > :is(#bot-results-box, #bot-rank-box) {
   background: linear-gradient(140deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .045)); border: 1px solid rgba(255, 255, 255, .15); border-radius: 16px;
@@ -543,7 +543,7 @@
 .bot-tab .seg button { min-height: 36px; border-radius: 10px; }
 .bot-tab .side-switch button { min-height: 44px; border-radius: 12px; }
 .bot-tab .seg button:is([aria-selected="true"], [aria-checked="true"]), .bot-tab .bot-side .reason[aria-pressed="true"] {
-  color: #f2f8ff; background: linear-gradient(135deg, rgba(85, 166, 255, .5), rgba(85, 166, 255, .2)); box-shadow: inset 0 0 0 1px rgba(150, 205, 255, .42), inset 0 1px 0 rgba(255, 255, 255, .2);
+  color: #f2f8ff; background: rgba(150, 185, 235, .2); box-shadow: inset 0 0 0 1px rgba(180, 208, 245, .28), inset 0 1px 0 rgba(255, 255, 255, .16);
 }
 @media (hover: hover) { .bot-tab .seg button:not([aria-selected="true"], [aria-checked="true"]):hover { background: rgba(255, 255, 255, .07); color: inherit; } }
 .bot-tab .bot-side .bot-search { padding: 8px 16px; }
@@ -567,8 +567,8 @@
 .bot-tab .bot-side .sb-ring circle:not(.v) { stroke: rgba(255, 255, 255, .13); }
 .bot-tab .bot-side .cal-nav { border-color: rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .07); }
 .bot-tab .bot-side .cal-day { border-radius: 10px; }
-.bot-tab .bot-side .cal-day.up { background: rgba(112, 221, 180, .2); }
-.bot-tab .bot-side .cal-day.down { background: rgba(255, 146, 156, .2); }
+.bot-tab .bot-side .cal-day.up { background: rgba(112, 221, 180, .13); }
+.bot-tab .bot-side .cal-day.down { background: rgba(255, 146, 156, .13); }
 .bot-tab .bot-side .res-day { border-color: rgba(255, 255, 255, .13); border-radius: 14px; background: rgba(4, 10, 28, .22); }
 .bot-tab .bot-side .res-day header { background: rgba(255, 255, 255, .06); }
 

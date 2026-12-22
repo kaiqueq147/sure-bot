@@ -223,9 +223,6 @@
   }
 
   const noBalance = (a) => /^saldo insuficiente/.test(a.status ?? '');
-  /** Cor da faixa de cada casa: a mesma sempre, pela posição na lista de sites. */
-  const HOUSE_COLORS = ['#55a6ff', '#70ddb4', '#ffd17a', '#b79bf0', '#ff9f6e', '#6fd3e8', '#e58fc4', '#b5c96a'];
-  const houseColor = (id) => HOUSE_COLORS[siteRank(id) % HOUSE_COLORS.length];
   const listText = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} e ${xs.at(-1)}` : (xs[0] ?? ''));
 
   /** Contas por casa, do maior saldo para o menor. */
@@ -372,7 +369,7 @@
     const notes = [g.accs.length > 1 ? `${g.accs.length} contas` : '', bad ? `<b class="house-bad">${bad} com erro</b>` : '', off ? `${off} pausada${off > 1 ? 's' : ''}` : '', skipped].filter(Boolean).join(' · ');
     const bal = !known ? '<span class="house-bal">—</span>' : empty ? '<span class="house-bal low">sem saldo</span>' : `<span class="house-bal" data-bal="site-${esc(id)}">${brl(g.bal)}</span>`;
     const share = total > 0 ? (g.bal / total) * 100 : 0;
-    return `<section class="house" aria-label="${esc(g.site.name)}" style="--c:${houseColor(id)}">
+    return `<section class="house" aria-label="${esc(g.site.name)}">
   <div class="house-row"${share ? ` title="${Math.round(share)}% do saldo somado"` : ''}>
     ${share ? `<i class="house-fill" style="width:${share.toFixed(2)}%"></i>` : ''}
     <button type="button" class="house-head" data-house="${esc(id)}" aria-expanded="${open}">${icon(id, 30)}<span class="house-name"><strong>${esc(g.site.name)}</strong>${notes ? `<small>${notes}</small>` : ''}</span>${bal}</button>
