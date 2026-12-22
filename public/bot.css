@@ -387,6 +387,11 @@
 .bot-tab .res-day header b::first-letter { text-transform: uppercase; }
 .bot-tab .res-day header span { font-size: 13px; color: var(--b-muted); }
 .bot-tab .res-day header strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.bot-tab .res-house-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 10px 14px; border-top: 1px solid var(--b-line); background: rgba(150, 185, 240, .07); }
+.bot-tab .res-house + .res-house { margin-top: 10px; }
+.bot-tab .res-house-head b { font-weight: 600; }
+.bot-tab .res-house-head span { font-size: 13px; color: var(--b-muted); }
+.bot-tab .res-house-head strong { margin-left: auto; font-variant-numeric: tabular-nums; }
 .bot-tab .ri.done { grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 14px; border-top: 1px solid var(--b-line); border-bottom: 0; }
 .bot-tab .ri-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 700; color: var(--b-muted); background: rgba(160, 175, 200, .14); }
 .bot-tab .ri-mark.green { color: var(--b-green); background: rgba(112, 221, 180, .14); }
@@ -397,7 +402,7 @@
 .bot-tab .ri-money .flat { color: var(--b-muted); font-weight: 600; }
 @media (max-width: 560px) {
   .bot-tab .ri.done { gap: 10px; padding: 9px 10px; }
-  .bot-tab .res-day header { padding: 10px; }
+  .bot-tab :is(.res-day header, .res-house-head) { padding: 10px; }
   .bot-tab .cal-day b { font-size: 13px; }
 }
 

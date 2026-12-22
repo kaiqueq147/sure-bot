@@ -1240,14 +1240,13 @@
     return `${n === 0 ? '' : v > 0 ? '+' : '−'}${t}`;
   }
 
-  /** Um dia: lucro e green/red no topo, uma linha por aposta. */
+  /** Um dia: lucro e green/red no topo e as apostas separadas por casa, cada casa com o seu lucro. */
   function dayHtml(k, list) {
     const today = new Date();
     const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
     const date = keyDate(k).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
     const name = k === dayKey(today) ? 'Hoje' : k === dayKey(yesterday) ? 'Ontem' : keyDate(k).toLocaleDateString('pt-BR', { weekday: 'long' }).replace('-feira', '');
-    const green = list.filter((g) => g.result === 'green').length;
-    const red = list.filter((g) => g.result === 'red').length;
+    const count = (l) => `${l.filter((g) => g.result === 'green').length} green · ${l.filter((g) => g.result === 'red').length} red`;
     const p = profitOf(list);
     const item = (g) => {
       const mark = g.result === 'green' ? ['green', '✓'] : g.result === 'red' ? ['red', '✕'] : ['', '–'];
@@ -1256,10 +1255,17 @@
       return `<li class="ri done" data-lid="${esc(g.listingId)}">
   <span class="ri-mark ${mark[0]}" role="img" aria-label="${RES[g.result] ?? esc(g.result)}">${mark[1]}</span>
   <div class="ri-what"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-sub">${finalScore(g)}${note}</span></div>
-  <div class="ri-money"><strong class="${flat ? 'flat' : tone(g.profit)}">${flat ? (RES[g.result] ?? esc(g.result)) : signed(g.profit)}</strong><small>${icon(g.site, 14)} ${brl(g.stake)} · ${odd(g.odds)}${accountsHtml(g)}</small></div>
+  <div class="ri-money"><strong class="${flat ? 'flat' : tone(g.profit)}">${flat ? (RES[g.result] ?? esc(g.result)) : signed(g.profit)}</strong><small>${brl(g.stake)} · ${odd(g.odds)}${accountsHtml(g)}</small></div>
 </li>`;
     };
-    return `<section class="res-day" aria-label="Apostas de ${date}"><header><b>${name}, ${date}</b><span>${green} green · ${red} red</span><strong class="${tone(p)}">${signed(p)}</strong></header><ul class="res-list">${list.map(item).join('')}</ul></section>`;
+    const houses = new Map();
+    for (const g of list) houses.set(g.site, [...(houses.get(g.site) ?? []), g]);
+    const house = ([site, l]) => {
+      const hp = profitOf(l);
+      return `<section class="res-house" aria-label="${esc(siteName(site))}"><div class="res-house-head">${icon(site, 20)}<b>${esc(siteName(site))}</b><span>${count(l)}</span><strong class="${tone(hp)}">${signed(hp)}</strong></div><ul class="res-list">${l.map(item).join('')}</ul></section>`;
+    };
+    const body = [...houses].sort((x, y) => siteRank(x[0]) - siteRank(y[0])).map(house).join('');
+    return `<section class="res-day" aria-label="Apostas de ${date}"><header><b>${name}, ${date}</b><span>${count(list)}</span><strong class="${tone(p)}">${signed(p)}</strong></header>${body}</section>`;
   }
 
   /** "Flamengo 2 x 1 Palmeiras" (sem placar, só os times). */
