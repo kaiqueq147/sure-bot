@@ -2670,7 +2670,8 @@ const PROMO_PROGRAM = / · (?:Odds Turbinadas|Golden Boost)$/i;
 /** Ofertas de cada jogo à vista antes do "Ver mais". */
 const PROMO_VISIBLE = 4;
 state.promoOpen = new Set();
-state.promoSort = localStorage.getItem('promoSort') === 'soon' ? 'soon' : 'boost';
+/** Ordem: menor odd (padrão), maior aumento ou começa antes. */
+state.promoSort = ['boost', 'soon'].includes(localStorage.getItem('promoSort')) ? localStorage.getItem('promoSort') : 'odds';
 
 /**
  * Chaves de agrupamento: `game` = o jogo; `offer` = a mesma aposta dentro dele. As casas da mesma
@@ -2706,10 +2707,14 @@ function groupPromos(list) {
   const out = [...games.values()].map((g) => {
     const offers = [...g.offers.values()];
     for (const o of offers) o.sort((a, b) => b.odds - a.odds || (b.maxStake ?? 0) - (a.maxStake ?? 0));
-    offers.sort((a, b) => targetHits(b[0]).length - targetHits(a[0]).length || boost(b) - boost(a));
-    return { key: g.key, offers, best: Math.max(...offers.map(boost)), start: Math.min(...offers.map((o) => o[0].startTime ?? Infinity)) };
+    offers.sort(state.promoSort === 'odds'
+      ? (a, b) => a[0].odds - b[0].odds || boost(b) - boost(a)
+      : (a, b) => targetHits(b[0]).length - targetHits(a[0]).length || boost(b) - boost(a));
+    return { key: g.key, offers, best: Math.max(...offers.map(boost)), low: Math.min(...offers.map((o) => o[0].odds)), start: Math.min(...offers.map((o) => o[0].startTime ?? Infinity)) };
   });
   const byBoost = (a, b) => b.best - a.best;
+  // Menor odd: o jogo entra pela menor odd dele.
+  if (state.promoSort === 'odds') return out.sort((a, b) => a.low - b.low || byBoost(a, b));
   return out.sort(state.promoSort === 'soon' ? (a, b) => (a.start === b.start ? byBoost(a, b) : a.start - b.start) : byBoost);
 }
 
@@ -2766,20 +2771,24 @@ function renderPromos() {
   $('#result-count').textContent = `${n} ${n === 1 ? 'promoção' : 'promoções'}`;
   const games = groupPromos(list);
   $('#promo-summary').textContent = n ? `${n} ${n === 1 ? 'oferta' : 'ofertas'} em ${games.length} ${games.length === 1 ? 'jogo' : 'jogos'}.` : '';
-  // Cada card vai para a coluna mais curta: jogos com muitas e com poucas ofertas convivem sem buraco.
-  const feed = $('#promo-feed');
+  // Cada card vai para a coluna mais curta: jogos com muitas e com poucas ofertas convivem sem buraco
+  // e a ordem segue de cima para baixo. As alturas são lidas todas de uma vez (um layout só).
   const cols = Array.from({ length: promoColumns() }, () => {
     const el = document.createElement('div');
     el.className = 'promo-col';
     return { el, h: 0 };
   });
   const now = Date.now();
-  for (const g of games) {
+  const cards = games.map((g) => promoCard(g, now));
+  cols[0].el.append(...cards);
+  $('#promo-feed').replaceChildren(...cols.map((c) => c.el));
+  if (cols.length === 1) return;
+  const heights = cards.map((c) => c.offsetHeight);
+  cards.forEach((card, i) => {
     const col = cols.reduce((a, b) => (b.h < a.h ? b : a));
-    col.el.append(promoCard(g, now));
-    col.h += promoHeight(g);
-  }
-  feed.replaceChildren(...cols.map((c) => c.el));
+    col.el.append(card);
+    col.h += heights[i] + 14;
+  });
 }
 
 const promoColumns = () => Math.max(1, Math.floor(($('#promo-feed').clientWidth + 14) / 364));
@@ -2789,12 +2798,6 @@ window.addEventListener('resize', () => {
   promoCols = promoColumns();
   renderPromos();
 });
-/** Altura aproximada do card (px), só para equilibrar as colunas sem medir a tela. */
-function promoHeight(g) {
-  const shown = state.promoOpen.has(g.key) ? g.offers : g.offers.slice(0, PROMO_VISIBLE);
-  return 120 + shown.reduce((h, o) => h + 90 + 20 * promoLines(o).length + 38 * Math.ceil(o.length / 3), 0);
-}
-
 /** Texto da casa mais enxuto; o original fica no title. */
 const shortPromoText = (s) => s
   .replace(/\s*\((?:incluindo|incl\.?) Prorrogação(?: e Disputa de Pênaltis)?\)/gi, ' (com prorrogação)')
