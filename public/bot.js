@@ -34,8 +34,6 @@
           <span class="track"><span class="thumb"></span></span>
         </label>
       </div>
-      <div class="bal-bar" id="bot-bal-bar" role="img" hidden></div>
-      <p class="hero-low" id="bot-low" role="status" hidden></p>
       <div class="bot-issues" id="bot-issues" role="status" hidden></div>
       <div class="rule-line"><span id="bot-rule-text"></span><button type="button" class="link-btn" id="bot-rule-open" aria-expanded="false" aria-controls="bot-rule">Alterar regra</button></div>
       <div class="rule-edit" id="bot-rule" hidden>
@@ -59,7 +57,7 @@
       <p class="hint" id="bot-mode-hint"></p>
       </div>
     </section>
-    <section class="box">
+    <section class="box bot-houses">
       <div class="box-head">
         <h3>Casas</h3>
         <div class="box-actions">
@@ -225,12 +223,12 @@
   }
 
   const noBalance = (a) => /^saldo insuficiente/.test(a.status ?? '');
-  /** Cor de cada casa na barra de saldo e na lista: a mesma sempre, pela posição na lista de sites. */
+  /** Cor da faixa de cada casa: a mesma sempre, pela posição na lista de sites. */
   const HOUSE_COLORS = ['#55a6ff', '#70ddb4', '#ffd17a', '#b79bf0', '#ff9f6e', '#6fd3e8', '#e58fc4', '#b5c96a'];
   const houseColor = (id) => HOUSE_COLORS[siteRank(id) % HOUSE_COLORS.length];
   const listText = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} e ${xs.at(-1)}` : (xs[0] ?? ''));
 
-  /** Contas por casa, na ordem da lista de sites; as casas sem saldo ficam no fim. */
+  /** Contas por casa, do maior saldo para o menor. */
   function houses() {
     return state.sites
       .map((site) => {
@@ -238,7 +236,7 @@
         return { site, accs, bal: accs.reduce((sum, a) => sum + balOf(a), 0) };
       })
       .filter((g) => g.accs.length)
-      .sort((x, y) => Number(x.bal < 1) - Number(y.bal < 1));
+      .sort((x, y) => y.bal - x.bal);
   }
 
   function renderSettings() {
@@ -259,16 +257,6 @@
     const issues = botIssues();
     $('bot-on-sub').textContent = accs.length ? `${live} de ${accs.length} conta${accs.length > 1 ? 's' : ''} ${s.enabled ? 'em uso' : `pronta${accs.length > 1 ? 's' : ''}`}` : 'Nenhuma conta ainda';
     $('bot-summary').innerHTML = `<small>Saldo somado</small><strong data-bal="total">${brl(total)}</strong>`;
-    const funded = houses().filter((g) => g.bal > 0);
-    const bar = $('bot-bal-bar');
-    bar.hidden = !funded.length;
-    bar.setAttribute('aria-label', `Saldo por casa: ${funded.map((g) => `${g.site.name} ${brl(g.bal)}`).join(', ')}`);
-    bar.innerHTML = funded.map((g) => `<i style="flex-grow:${g.bal.toFixed(2)};background:${houseColor(g.site.id)}" title="${esc(g.site.name)}: ${brl(g.bal)}"></i>`).join('');
-    const low = accs.filter((a) => a.enabled && noBalance(a));
-    $('bot-low').hidden = !low.length;
-    $('bot-low').innerHTML = low.length
-      ? `<b>${low.length} conta${low.length > 1 ? 's' : ''} sem saldo:</b> ${esc(listText([...new Set(low.map((a) => siteName(a.site)))]))}. O bot pula ${low.length > 1 ? 'essas' : 'essa'} até você depositar.`
-      : '';
     const odds = `odd${s.targetOdds.length > 1 ? 's' : ''} <b>${listText(s.targetOdds.map(odd))}</b>`;
     $('bot-rule-text').innerHTML = s.mode === 'manual' ? '<b>Manual</b> · só as que você escolher' : `<b>Automático</b> · ${odds}`;
     $('bot-issues').hidden = !issues.length;
@@ -352,7 +340,7 @@
     <div class="acc-money-btns">
       <button type="button" class="btn small" data-act="deposit" aria-expanded="${busy && money.kind === 'deposit'}">Depositar</button>
       <button type="button" class="btn small ghost" data-act="withdraw" aria-expanded="${busy && money.kind === 'withdraw'}">Sacar</button>
-      <button type="button" class="btn small ghost acc-dots" data-act="cfg" aria-expanded="${cfg}" aria-label="Configurar a conta ${esc(a.login)}" title="Teto, login e senha">⋯</button>
+      <button type="button" class="btn small ghost acc-dots" data-act="cfg" aria-expanded="${cfg}" aria-label="Configurar a conta ${esc(a.login)}" title="Teto, login e senha">•••</button>
     </div>
     <label class="switch" title="Usar esta conta"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} aria-label="Usar a conta ${esc(a.login)}" /><span class="track"><span class="thumb"></span></span></label>
   </div>
@@ -371,16 +359,25 @@
 </li>`;
   }
 
-  function houseHtml(g) {
+  /** Uma faixa por casa: a cor de dentro é a parte do saldo somado que está nela. */
+  function houseHtml(g, total) {
     const id = g.site.id;
     const open = openHouses.has(id);
     const bad = g.accs.filter((a) => a.status && a.status !== 'ok' && !noBalance(a)).length;
     const off = g.accs.filter((a) => !a.enabled).length;
-    const notes = [g.accs.length > 1 ? `${g.accs.length} contas` : '', bad ? `<b class="house-bad">${bad} com erro</b>` : '', off ? `${off} pausada${off > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+    const dry = g.accs.filter((a) => a.enabled && noBalance(a));
     const known = g.accs.some((a) => a.balance != null || a.pending);
-    const bal = !known ? '<span class="house-bal">—</span>' : g.bal < 1 ? '<span class="house-bal low">sem saldo</span>' : `<span class="house-bal" data-bal="site-${esc(id)}">${brl(g.bal)}</span>`;
-    return `<section class="house" aria-label="${esc(g.site.name)}">
-  <button type="button" class="house-head" data-house="${esc(id)}" aria-expanded="${open}"><i class="house-dot"${g.bal > 0 ? ` style="background:${houseColor(id)}"` : ''}></i>${icon(id, 26)}<strong>${esc(g.site.name)}</strong><small>${notes}</small>${bal}</button>
+    const empty = known && g.bal < 1;
+    const skipped = !dry.length ? '' : empty ? 'o bot pula até você depositar' : `${dry.length} sem saldo`;
+    const notes = [g.accs.length > 1 ? `${g.accs.length} contas` : '', bad ? `<b class="house-bad">${bad} com erro</b>` : '', off ? `${off} pausada${off > 1 ? 's' : ''}` : '', skipped].filter(Boolean).join(' · ');
+    const bal = !known ? '<span class="house-bal">—</span>' : empty ? '<span class="house-bal low">sem saldo</span>' : `<span class="house-bal" data-bal="site-${esc(id)}">${brl(g.bal)}</span>`;
+    const share = total > 0 ? (g.bal / total) * 100 : 0;
+    return `<section class="house" aria-label="${esc(g.site.name)}" style="--c:${houseColor(id)}">
+  <div class="house-row"${share ? ` title="${Math.round(share)}% do saldo somado"` : ''}>
+    ${share ? `<i class="house-fill" style="width:${share.toFixed(2)}%"></i>` : ''}
+    <button type="button" class="house-head" data-house="${esc(id)}" aria-expanded="${open}">${icon(id, 30)}<span class="house-name"><strong>${esc(g.site.name)}</strong>${notes ? `<small>${notes}</small>` : ''}</span>${bal}</button>
+    ${empty && dry.length ? `<button type="button" class="btn small house-dep" data-house-dep="${dry[0].id}" aria-label="Depositar na ${esc(g.site.name)}">Depositar</button>` : ''}
+  </div>
   <div class="house-body" ${open ? '' : 'hidden'}>
     <ul class="accounts">${g.accs.map(accountCard).join('')}</ul>
     <a class="house-link" href="${esc(g.site.url)}" target="_blank" rel="noopener">Abrir o site da ${esc(g.site.name)}</a>
@@ -398,10 +395,11 @@
       return;
     }
     const groups = houses();
+    const total = groups.reduce((sum, g) => sum + g.bal, 0);
     openHouses ??= new Set([groups[0]?.site.id]);
     // Redesenhar tira o foco do botão: devolve para o mesmo depois.
     const at = active?.dataset.house ? `[data-house="${active.dataset.house}"]` : active?.dataset.act && active.closest('.acc') ? `.acc[data-id="${active.closest('.acc').dataset.id}"] [data-act="${active.dataset.act}"]` : null;
-    box.innerHTML = groups.map(houseHtml).join('');
+    box.innerHTML = groups.map((g) => houseHtml(g, total)).join('');
     if (at) box.querySelector(at)?.focus({ preventScroll: true });
   }
 
@@ -1612,12 +1610,21 @@ ${dayHtml(sel, days.get(sel))}`;
     });
     // Abrir e fechar mexe só na casa tocada: um depósito em preenchimento continua como está.
     $('bot-accounts').addEventListener('click', (e) => {
+      const dep = e.target.closest('[data-house-dep]');
+      if (dep) {
+        const id = Number(dep.dataset.houseDep);
+        openHouses.add(state.accounts.find((a) => a.id === id).site);
+        // Já aberto nesta conta (casa só recolhida): mostra de novo em vez de fechar.
+        if (money?.id === id && money.kind === 'deposit') renderAccounts(true);
+        else openMoney(id, 'deposit');
+        return;
+      }
       const head = e.target.closest('[data-house]');
       if (!head) return;
       const id = head.dataset.house;
       if (!openHouses.delete(id)) openHouses.add(id);
       head.setAttribute('aria-expanded', String(openHouses.has(id)));
-      head.nextElementSibling.hidden = !openHouses.has(id);
+      head.closest('.house').querySelector('.house-body').hidden = !openHouses.has(id);
     });
     $('bot-miss-site').addEventListener('change', (e) => {
       betSite = e.target.value || null;

@@ -450,34 +450,51 @@
 @media (min-width: 1180px) { .bot-tab .bot-side #bot-search-box { max-height: calc(100dvh - 190px); overflow-y: auto; } }
 @media (max-width: 560px) { .bot-tab .miss-st br { display: none; } .bot-tab .miss-st b { margin-right: 6px; } }
 
-/* Saldo em destaque: total, barra por casa, aviso de sem saldo e a regra numa linha */
+/* Saldo em destaque: total, liga/desliga e a regra numa linha */
 .bot-tab .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .bot-tab .hero-total small { display: block; font-size: 13px; color: var(--b-muted); }
 .bot-tab .hero-total strong { display: block; font: 700 34px/1.15 "Space Grotesk", system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bot-tab .hero-on-text { display: grid; gap: 1px; text-align: right; }
 .bot-tab .hero-on-text small { font-size: 13px; color: var(--b-muted); }
-.bot-tab .bal-bar { display: flex; gap: 3px; height: 12px; margin-top: 14px; }
-.bot-tab .bal-bar[hidden] { display: none; }
-.bot-tab .bal-bar i { flex: 1 1 0; min-width: 6px; border-radius: 4px; transition: flex-grow .6s; }
-.bot-tab .hero-low { margin: 12px 0 0; font-size: 14px; line-height: 1.45; color: var(--b-amber); }
 .bot-tab .bot-issues { margin: 12px 0 0; }
 .bot-tab .rule-line { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--b-line); font-size: 14px; color: var(--b-muted); }
 .bot-tab .rule-line b { color: var(--text, #f3f7ff); }
 .bot-tab .rule-line .link-btn { min-height: 44px; flex: none; }
 .bot-tab .rule-edit { padding-top: 8px; }
 
-/* Casas: uma linha por casa; tocar abre as contas dela */
+/* Vidro: saldo e casas são placas translúcidas sobre um brilho de fundo */
+.bot-tab .bot-main { position: relative; isolation: isolate; }
+.bot-tab .bot-main::before {
+  content: ""; position: absolute; inset: -14px 0; z-index: -1; pointer-events: none; border-radius: 28px;
+  background: radial-gradient(46% 300px at 22% 130px, rgba(45, 116, 226, .42), transparent), radial-gradient(44% 320px at 80% 260px, rgba(112, 68, 214, .34), transparent), radial-gradient(48% 40% at 38% 76%, rgba(18, 140, 130, .28), transparent);
+}
+.bot-tab :is(.bot-settings, .house) {
+  background: linear-gradient(140deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .045)); border: 1px solid rgba(255, 255, 255, .15); border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 10px 28px rgba(0, 0, 0, .24);
+}
+.bot-tab .bot-settings { padding: 18px 20px 12px; border-radius: 18px; }
+.bot-tab .bot-houses { padding: 0; border: 0; background: none; }
+.bot-tab .bot-houses > .box-head { padding: 0 4px; }
+
+/* Casas: uma faixa por casa, preenchida pela parte do saldo que está nela; tocar abre as contas */
 .bot-tab #bot-accounts { container-type: inline-size; }
-.bot-tab .house { border: 1px solid var(--b-line); border-radius: 12px; overflow: hidden; }
-.bot-tab .house + .house { margin-top: 8px; }
-.bot-tab .house-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 8px 14px; border: 0; background: rgba(255, 255, 255, .03); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.bot-tab .house-head:hover { background: var(--b-fill); }
-.bot-tab .house-head:focus-visible { outline-offset: -2px; }
-.bot-tab .house-head::before { content: "▸"; width: 12px; flex: none; color: var(--b-muted); }
-.bot-tab .house-head[aria-expanded="true"]::before { content: "▾"; }
-.bot-tab .house-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
-.bot-tab .house-head strong { white-space: nowrap; font: 600 16px/1.2 "Space Grotesk", system-ui, sans-serif; }
-.bot-tab .house-head small { font-size: 13px; color: var(--b-muted); min-width: 0; }
+.bot-tab .house { overflow: hidden; }
+.bot-tab .house + .house { margin-top: 10px; }
+.bot-tab .house-row { position: relative; display: flex; align-items: center; }
+.bot-tab .house-fill { position: absolute; inset: 0 auto 0 0; max-width: 100%; border-right: 1px solid color-mix(in srgb, var(--c) 65%, transparent); background: linear-gradient(90deg, color-mix(in srgb, var(--c) 40%, transparent), color-mix(in srgb, var(--c) 12%, transparent)); transition: width .6s; }
+.bot-tab .house-head { position: relative; display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 0; min-height: 58px; padding: 8px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bot-tab .house-head:hover { background: rgba(255, 255, 255, .05); }
+.bot-tab .house-head:focus-visible { outline-offset: -3px; border-radius: 16px; }
+.bot-tab .house-head .book-ico { flex: none; border-radius: 8px; }
+.bot-tab .house-head::after { content: ""; width: 7px; height: 7px; flex: none; margin: -4px 3px 0 0; border: solid var(--b-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.bot-tab .house-head[aria-expanded="true"]::after { margin-top: 4px; transform: rotate(-135deg); }
+.bot-tab .house-name { display: grid; gap: 1px; min-width: 0; }
+.bot-tab .house-name strong { font: 600 16px/1.25 "Space Grotesk", system-ui, sans-serif; }
+.bot-tab .house-name small { font-size: 13px; line-height: 1.35; color: #b9c8e0; }
+.bot-tab .house-dep { position: relative; flex: none; margin-right: 12px; }
+.bot-tab .house-head[aria-expanded="true"] + .house-dep { display: none; }
+.bot-tab :is(.house-dep, .acc-money-btns .btn:not(.ghost)) { color: #f2f8ff; border-color: rgba(150, 205, 255, .5); background: linear-gradient(135deg, rgba(85, 166, 255, .58), rgba(85, 166, 255, .26)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22); }
+.bot-tab :is(.house-dep, .acc-money-btns .btn:not(.ghost)):hover { background: linear-gradient(135deg, rgba(85, 166, 255, .72), rgba(85, 166, 255, .38)); }
 .bot-tab .house-bad { color: var(--b-red); font-weight: 600; }
 .bot-tab .house-bal { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bot-tab :is(.house-bal, .acc-bal).low { color: var(--b-red); }
@@ -490,7 +507,7 @@
 .bot-tab .acc-id .acc-pending { color: var(--b-green); }
 .bot-tab .acc.off .acc-id { opacity: .7; }
 .bot-tab .acc-money-btns { display: flex; gap: 6px; }
-.bot-tab .acc-dots { width: 42px; padding: 0; }
+.bot-tab .acc-dots { width: 42px; padding: 0; font-size: 11px; letter-spacing: 1px; }
 .bot-tab .acc-more { display: grid; gap: 10px; padding: 12px; border-radius: 10px; background: rgba(0, 0, 0, .18); }
 .bot-tab .acc-more[hidden] { display: none; }
 .bot-tab .acc-more .acc-actions { align-items: flex-end; }
@@ -502,4 +519,4 @@
   .bot-tab .acc-money-btns .btn:not(.acc-dots) { flex: 1; }
 }
 @media (max-width: 560px) { .bot-tab .hero-total strong { font-size: 26px; } .bot-tab .hero-top { gap: 10px; } }
-@media (prefers-reduced-motion: reduce) { .bot-tab .bal-bar i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bot-tab .house-fill { transition: none; } }
