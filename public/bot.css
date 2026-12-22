@@ -293,8 +293,8 @@
 .bot-tab .res-split .r { background: var(--b-red); }
 .bot-tab .res-counts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 14px; color: var(--b-muted); }
 .bot-tab .res-counts b { color: var(--text, #f3f7ff); font-variant-numeric: tabular-nums; }
-.bot-tab :is(.res-sum, .res-list, .res-day, .cal-head) .up { color: var(--b-green); }
-.bot-tab :is(.res-sum, .res-list, .res-day, .cal-head) .down { color: var(--b-red); }
+.bot-tab :is(.res-sum, .res-list, .res-day) .up { color: var(--b-green); }
+.bot-tab :is(.res-sum, .res-list, .res-day) .down { color: var(--b-red); }
 .bot-tab .res-sec + .res-sec { margin-top: 18px; }
 .bot-tab .res-sec-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
 .bot-tab .res-sec-head h4 { margin: 0; font: 600 15px/1.2 "Space Grotesk", system-ui, sans-serif; }
@@ -407,10 +407,10 @@
 @media (prefers-reduced-motion: reduce) { .bot-tab .sb-ring .v { transition: none; } }
 
 /* Encerradas: calendário do mês e as apostas do dia escolhido */
-.bot-tab .cal-head { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.bot-tab .cal-head { display: flex; align-items: center; gap: 10px; }
+.bot-tab .cal-head b { min-width: 86px; text-align: center; }
 .bot-tab .cal-head b { font: 600 16px/1.2 "Space Grotesk", system-ui, sans-serif; }
 .bot-tab .cal-head b::first-letter { text-transform: uppercase; }
-.bot-tab .cal-head strong { margin-left: auto; font-size: 18px; font-variant-numeric: tabular-nums; }
 .bot-tab .cal-nav { width: 40px; height: 40px; border: 1px solid var(--b-line-strong); border-radius: 10px; background: none; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
 .bot-tab .cal-nav:disabled { opacity: .35; cursor: default; }
 .bot-tab .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
