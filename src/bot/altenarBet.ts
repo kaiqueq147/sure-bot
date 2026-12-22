@@ -246,63 +246,6 @@ export function parseBetResult(data: unknown): { result: BetResult; payout: numb
   }
 }
 
-/** Status de bilhete já fechado (ganhou, perdeu, anulada, cashout): o filtro do histórico da conta. */
-export const SETTLED_STATUSES = [1, 11, 19, 2, 12, 8, 18, 21, 4, 14];
-/** A casa só devolve 10 bilhetes por página (mais que isso volta vazio). */
-export const HISTORY_PAGE = 10;
-
-/** Uma página do histórico (`WidgetReports/widgetBetHistory`): os ids dos bilhetes e se é a última. */
-export function parseHistoryPage(data: unknown): { ids: string[]; last: boolean } {
-  const d = (data ?? {}) as { bets?: unknown; isLastPage?: unknown };
-  const bets = Array.isArray(d.bets) ? (d.bets as Array<{ id?: unknown }>) : [];
-  const ids = bets.map((b) => String(b.id ?? '')).filter((id) => /^\d+$/.test(id));
-  return { ids, last: d.isLastPage !== false || !bets.length };
-}
-
-/** Bilhete da conta lido no detalhe (`WidgetGetBetDetails`), para listar nos Resultados mesmo sem o bot. */
-export interface HistoryBet {
-  eventName: string;
-  market: string;
-  selection: string;
-  odds: number;
-  stake: number;
-  /** início do jogo mais cedo do bilhete (ms) */
-  startTime: number | null;
-  /** quando o bilhete foi feito (ms) */
-  at: number;
-  result: BetResult;
-  payout: number | null;
-  score: string | null;
-}
-
-/** Bilhete do detalhe da casa (null se faltar o que a lista precisa). Múltiplas viram uma linha só. */
-export function parseHistoryBet(data: unknown): HistoryBet | null {
-  const bet = (data as { bet?: Record<string, unknown> } | null)?.bet;
-  const res = parseBetResult(data);
-  if (!bet || !res) return null;
-  const sels = (Array.isArray(bet.selections) ? bet.selections : []) as Array<Record<string, unknown>>;
-  if (!sels.length) return null;
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
-  const times = sels.map((s) => Date.parse(str(s.eventDate))).filter(Number.isFinite);
-  const at = Date.parse(str(bet.createdDate));
-  const stake = Number(bet.totalStake ?? bet.unitStake ?? 0);
-  const odds = Number(bet.totalOdds ?? sels[0].price ?? 0);
-  if (!Number.isFinite(at) || !(stake > 0) || !(odds > 0)) return null;
-  const one = sels.length === 1;
-  return {
-    eventName: one ? str(sels[0].eventName) : [...new Set(sels.map((s) => str(s.eventName)))].join(' / '),
-    market: one ? str(sels[0].marketName) : `Múltipla (${sels.length})`,
-    selection: one ? str(sels[0].name) : sels.map((s) => str(s.name)).join(' + '),
-    odds,
-    stake,
-    startTime: times.length ? Math.min(...times) : null,
-    at,
-    result: res.result,
-    payout: res.payout,
-    score: res.score,
-  };
-}
-
 export function parseBalance(data: unknown): number | undefined {
   if (data == null) return undefined;
   const direct = num(data);
@@ -494,33 +437,6 @@ export class AltenarAccount {
   /** Resultado do bilhete na casa (null se a casa não respondeu direito). */
   async betResult(betId: string): Promise<ReturnType<typeof parseBetResult>> {
     return parseBetResult(await this.betDetails(betId));
-  }
-
-  /** Bilhete da conta lido na casa, com jogo, mercado, odd, valor e resultado. */
-  async historyBet(betId: string): Promise<HistoryBet | null> {
-    return parseHistoryBet(await this.betDetails(betId));
-  }
-
-  /**
-   * Ids dos bilhetes já fechados da conta feitos entre `fromMs` e `toMs` (os mais novos primeiro), a
-   * mesma lista da aba Apostas do site: inclui o que o usuário apostou à mão. Para em `maxPages`.
-   */
-  async historyIds(fromMs: number, toMs: number, maxPages = 10): Promise<string[]> {
-    const ids: string[] = [];
-    for (let page = 1; page <= maxPages; page++) {
-      const data = await this.historyPost('WidgetReports/widgetBetHistory', {
-        dateFrom: new Date(fromMs).toISOString(),
-        dateTo: new Date(toMs).toISOString(),
-        liveOnly: false,
-        pageNumber: page,
-        pageSize: HISTORY_PAGE,
-        statuses: SETTLED_STATUSES,
-      });
-      const p = parseHistoryPage(data);
-      ids.push(...p.ids);
-      if (p.last) break;
-    }
-    return ids;
   }
 
   /** Manda o bilhete. Token vencido (401/403): refaz o login uma vez. */

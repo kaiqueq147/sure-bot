@@ -118,7 +118,6 @@
           <button type="button" role="tab" data-rank-period="30" aria-selected="false">30 dias</button>
           <button type="button" role="tab" data-rank-period="all" aria-selected="true">Tudo</button>
         </div>
-        <label class="res-site"><span class="sr">Origem das apostas</span><select id="bot-rank-origin"><option value="">Bot e feitas à mão</option><option value="bot">Só do bot</option><option value="manual">Só feitas à mão</option></select></label>
       </div>
       <div id="bot-rank-body"></div>
     </section>
@@ -150,10 +149,9 @@
   let calDay = null;
   let resSite = null;
   let resSeq = 0;
-  /** Painel "Ranking": linhas do servidor, período ('7', '30', 'all') e origem ('', 'bot', 'manual') */
+  /** Painel "Ranking": linhas do servidor e período ('7', '30', 'all') */
   let rankRows = null;
   let rankPeriod = 'all';
-  let rankOrigin = '';
   let rankSeq = 0;
   let moneyTimer;
   let mounted = false;
@@ -1123,7 +1121,7 @@ ${dayHtml(sel, days.get(sel))}`;
     const focus = $('bot-results-box').contains(document.activeElement) ? document.activeElement.dataset : {};
     $('bot-cal-head').innerHTML = calHeadHtml(months, month);
     body.innerHTML = `${summaryHtml(inMonth.flatMap((k) => days.get(k)), `Lucro em ${monthName(month)}`)}<div class="res-scroll">${calendarHtml(days, month, inMonth)}</div>
-<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. A planilha traz todos os meses e as apostas em andamento.</span></div>`;
+<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Só apostas feitas pelo bot, com o resultado lido na própria casa. A planilha traz todos os meses e as apostas em andamento.</span></div>`;
     body.querySelector('.res-scroll').scrollTop = scroll;
     // Redesenhou com o foco no calendário: devolve para o mesmo dia (ou para o dia aberto, se trocou o mês).
     if (focus.calDay) body.querySelector(`[data-cal-day="${focus.calDay}"]`)?.focus({ preventScroll: true });
@@ -1174,11 +1172,9 @@ ${dayHtml(sel, days.get(sel))}`;
       body.innerHTML = '<p class="bot-empty">Carregando…</p>';
       return;
     }
-    const isManual = (r) => r.listingId.startsWith('manual:');
-    const rows = rankOrigin ? rankRows.filter((r) => isManual(r) === (rankOrigin === 'manual')) : rankRows;
-    const done = groupBets(rows).filter((g) => g.result !== 'open' && g.profit != null);
+    const done = groupBets(rankRows).filter((g) => g.result !== 'open' && g.profit != null);
     if (!done.length) {
-      body.innerHTML = '<p class="bot-empty">Nenhuma aposta encerrada com esses filtros.</p>';
+      body.innerHTML = '<p class="bot-empty">Nenhuma aposta do bot encerrada neste período.</p>';
       return;
     }
     const houses = new Map();
@@ -1200,7 +1196,7 @@ ${dayHtml(sel, days.get(sel))}`;
   <div class="rank-money"><strong class="${tone(h.profit)}">${signed(h.profit)}</strong><small>${roi(h)} sobre ${brl(h.stake)}</small></div>
 </li>`;
     body.innerHTML = `${summaryHtml(done)}<ol class="res-list">${list.map(item).join('')}</ol>
-<p class="hint">Só as apostas encerradas das suas contas. A mesma aposta em várias contas conta como uma, com os valores somados. Com poucas apostas, a posição da casa ainda pode mudar bastante.</p>`;
+<p class="hint">Só as apostas feitas pelo bot e já encerradas. A mesma aposta em várias contas conta como uma, com os valores somados. Com poucas apostas, a posição da casa ainda pode mudar bastante.</p>`;
   }
 
   // ---------------------------------------------------------------- planilha
@@ -1557,10 +1553,6 @@ ${dayHtml(sel, days.get(sel))}`;
         loadRank();
       });
     }
-    $('bot-rank-origin').addEventListener('change', (e) => {
-      rankOrigin = e.target.value;
-      renderRank();
-    });
   }
 
   /** Aba aberta: monta na primeira vez, carrega e atualiza a cada 30 s enquanto ela estiver na tela. */

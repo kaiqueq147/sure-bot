@@ -474,25 +474,6 @@ export class BotStore {
     return r ? toBet(r) : undefined;
   }
 
-  /** Bilhetes desta conta que o banco já tem (feitos pelo bot ou importados do histórico da casa). */
-  knownBetIds(accountId: number): Set<string> {
-    const rows = prepared(this.db, 'SELECT bet_id FROM bot_bets WHERE account_id = ? AND bet_id IS NOT NULL').all(accountId) as Array<{ bet_id: string }>;
-    return new Set(rows.map((r) => r.bet_id));
-  }
-
-  /**
-   * Bilhete que o usuário fez à mão na casa e já fechou: entra em Resultados com o resultado da casa
-   * (o id da aposta é `manual:<bilhete>`, então não cruza com nenhuma aumentada). Devolve false se já existia.
-   */
-  importBet(b: { userId: number; accountId: number; site: string; url: string; betId: string; eventName: string; market: string; selection: string; odds: number; stake: number; startTime: number | null; at: number; result: BetResult; payout: number | null; score: string | null }): boolean {
-    const r = prepared(
-      this.db,
-      `INSERT OR IGNORE INTO bot_bets (user_id, account_id, listing_id, site, event_name, market, selection, odds, stake, status, reason, bet_id, url, start_time, attempts, at, result, payout, score, checked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed', 'feita na casa (histórico da conta)', ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-    ).run(b.userId, b.accountId, `manual:${b.betId}`, b.site, b.eventName, b.market, b.selection, b.odds, b.stake, b.betId, b.url, b.startTime, b.at, b.result, b.payout, b.score, Date.now());
-    return Number(r.changes) > 0;
-  }
-
   /** Grava (ou atualiza) o resultado de uma aumentada numa conta; cada tentativa soma 1. */
   recordBet(b: Omit<BotBet, 'id' | 'attempts' | 'at'>): void {
     prepared(
@@ -575,8 +556,12 @@ export class BotStore {
     prepared(this.db, 'UPDATE bot_bets SET checked_at = ? WHERE id = ?').run(Date.now(), id);
   }
 
+  /**
+   * Apostas do bot. As linhas `manual:<bilhete>` são apostas feitas à mão na casa, importadas até
+   * 2026-12-22: continuam no banco, mas não aparecem em lugar nenhum.
+   */
   bets(userId: number, sinceMs: number, limit = 500): BotBet[] {
-    return (prepared(this.db, 'SELECT * FROM bot_bets WHERE user_id = ? AND at >= ? ORDER BY at DESC LIMIT ?').all(userId, sinceMs, limit) as unknown as BetRow[]).map(toBet);
+    return (prepared(this.db, `SELECT * FROM bot_bets WHERE user_id = ? AND at >= ? AND listing_id NOT LIKE 'manual:%' ORDER BY at DESC LIMIT ?`).all(userId, sinceMs, limit) as unknown as BetRow[]).map(toBet);
   }
 
   // ---------------------------------------------------------------- escolhas manuais

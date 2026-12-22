@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BoostBot, type SettledEvent } from '../src/bot/BoostBot.js';
 import { BotStore, SecretBox } from '../src/bot/BotStore.js';
-import { buildPlaceBody, listingTarget, parseBalance, parseBetResult, parseHistoryBet, parseHistoryPage, parsePlaceResponse, type BotSite, type EventDetails } from '../src/bot/altenarBet.js';
+import { buildPlaceBody, listingTarget, parseBalance, parseBetResult, parsePlaceResponse, type BotSite, type EventDetails } from '../src/bot/altenarBet.js';
 import type { HttpClient, HttpResponse } from '../src/sources/impit.js';
 import type { PromoListing } from '../src/types.js';
 
@@ -100,7 +100,7 @@ test('saldo, alvo da aumentada e cofre das senhas', () => {
 });
 
 /** HTTP falso: responde login, sessão, SignIn, saldo, jogo e aposta; o bilhete com mais de R$ 5 cai no limite. */
-function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number; bets?: Record<number, unknown>; history?: number[] } = {}) {
+function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number; bets?: Record<number, unknown> } = {}) {
   const ok = (body: unknown): HttpResponse => ({ status: 200, text: JSON.stringify(body) });
   const jwt = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.y`;
   const http = {
@@ -120,12 +120,6 @@ function fakeHttp(calls: string[], opts: { badLogin?: boolean; balance?: number;
         const id = (JSON.parse(body) as { id: number }).id;
         const bet = opts.bets?.[id];
         return bet ? ok({ bet }) : ok({ error: { errorStringCode: 'internal_error' } });
-      }
-      if (url.endsWith('WidgetReports/widgetBetHistory')) {
-        const q = JSON.parse(body) as { pageNumber: number; pageSize: number };
-        if (q.pageSize > 10) return ok({ isLastPage: true, bets: [] });
-        const all = opts.history ?? [];
-        return ok({ isLastPage: q.pageNumber * q.pageSize >= all.length, bets: all.slice((q.pageNumber - 1) * q.pageSize, q.pageNumber * q.pageSize).map((id) => ({ id })) });
       }
       if (url.endsWith('widget/placeWidget')) {
         const stake = (JSON.parse(body) as { stakes: number[] }).stakes[0];
@@ -388,56 +382,18 @@ test('resultados: lê green, red e aberta na casa, calcula o lucro e confere a a
   store.close();
 });
 
-// Bilhete real (recorte do WidgetGetBetDetails): aposta feita à mão na 99play, perdida.
-const MANUAL_BET = {
-  id: 5799062028,
-  status: 2,
-  totalStake: 50,
-  totalWin: 0,
-  totalOdds: 3,
-  createdDate: '2026-12-19T13:01:17.01Z',
-  selections: [{ name: 'AZ Alkmaar/AZ Alkmaar e mais 1,5', marketName: 'Intervalo/Tempo Regulamentar e Total 1,5', eventName: 'Excelsior vs. AZ Alkmaar', eventScore: '1:3', eventDate: '2026-12-19T15:30:00Z', price: 3 }],
-};
-
-test('histórico da casa: lê o bilhete e a página de ids', () => {
-  assert.deepEqual(parseHistoryPage({ isLastPage: false, bets: [{ id: 5 }, { id: 'x' }, { id: 7 }] }), { ids: ['5', '7'], last: false });
-  assert.deepEqual(parseHistoryPage({ isLastPage: true, bets: [] }), { ids: [], last: true });
-  assert.deepEqual(parseHistoryPage(null), { ids: [], last: true });
-  const b = parseHistoryBet({ bet: MANUAL_BET })!;
-  assert.deepEqual([b.eventName, b.market, b.selection, b.odds, b.stake, b.result, b.payout, b.score], ['Excelsior vs. AZ Alkmaar', 'Intervalo/Tempo Regulamentar e Total 1,5', 'AZ Alkmaar/AZ Alkmaar e mais 1,5', 3, 50, 'red', 0, '1:3']);
-  assert.equal(b.startTime, Date.parse('2026-12-19T15:30:00Z'));
-  const multi = parseHistoryBet({ bet: { ...MANUAL_BET, status: 1, totalWin: 150, selections: [...MANUAL_BET.selections, { name: 'Sim', marketName: 'Ambos', eventName: 'A vs B', eventDate: '2026-12-19T12:00:00Z' }] } })!;
-  assert.deepEqual([multi.market, multi.result, multi.startTime], ['Múltipla (2)', 'green', Date.parse('2026-12-19T12:00:00Z')]);
-  assert.equal(parseHistoryBet({ bet: { ...MANUAL_BET, selections: [] } }), null);
-  assert.equal(parseHistoryBet({}), null);
-});
-
-test('resultados: aposta feita à mão na casa entra como red/green, sem repetir e sem duplicar as do bot', async () => {
+test('resultados: aposta feita à mão na casa (importada antes) não aparece no painel, só as do bot', async () => {
   const store = await BotStore.open(':memory:', 'segredo');
   const calls: string[] = [];
-  const houseBets: Record<number, unknown> = {
-    5799062028: MANUAL_BET,
-    5799062029: { ...MANUAL_BET, id: 5799062029, status: 1, totalStake: 20, totalWin: 60, totalOdds: 3 },
-    5799062030: { ...MANUAL_BET, id: 5799062030, status: 0 },
-    11: { status: 1, totalStake: 100, totalWin: 150, selections: [{ eventScore: '1:3' }] },
-  };
-  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp(calls, { bets: houseBets, history: [5799062028, 5799062029, 5799062030, 11] }), OPTS);
+  const bot = new BoostBot(store, [SITE], () => [], () => fakeHttp(calls), OPTS);
   const add = await bot.addAccount(1, { site: 'br365', login: 'eu@x.com', password: 'pw' });
   assert.ok('ok' in add);
-  // O bilhete 11 foi o bot que fez: não entra de novo.
-  store.recordBet({ userId: 1, accountId: add.account!.id, site: 'br365', market: 'Vencedor', odds: 1.5, url: '#', reason: null, status: 'placed', listingId: 'br365:1:1', eventName: 'A vs B', selection: 'A', stake: 100, betId: '11', startTime: Date.now() - 3_600_000 });
-
-  assert.equal(await bot.syncHistory(1), 2, 'a vermelha e a verde; a aberta fica de fora');
-  assert.equal(await bot.syncHistory(1), 0, 'já estão no banco');
-  const { rows } = await bot.results(1, { days: 7, check: true });
-  const manual = rows.filter((r) => r.betId !== '11');
-  assert.equal(manual.length, 2);
-  const red = manual.find((r) => r.betId === '5799062028')!;
-  assert.deepEqual([red.result, red.profit, red.stake, red.odds, red.eventName, red.score], ['red', -50, 50, 3, 'Excelsior vs. AZ Alkmaar', '1:3']);
-  assert.equal(manual.find((r) => r.betId === '5799062029')!.profit, 40);
-  assert.equal(rows.filter((r) => r.betId === '11').length, 1);
-  // Fora da aba Apostas do bot (já fechadas) e sem virar aposta aberta para conferir.
-  assert.equal(store.toCheck(Date.now() + 86_400_000, 0, 30).filter((b) => b.betId !== '11').length, 0);
+  const base = { userId: 1, accountId: add.account!.id, site: 'br365', market: 'Vencedor', odds: 1.5, url: '#', reason: null, status: 'placed' as const, selection: 'A', stake: 100, startTime: null };
+  store.recordBet({ ...base, listingId: 'br365:1:1', eventName: 'A vs B', betId: '11' });
+  store.recordBet({ ...base, listingId: 'manual:12', eventName: 'C vs D', betId: '12' });
+  assert.deepEqual((await bot.results(1)).rows.map((r) => r.eventName), ['A vs B']);
+  assert.deepEqual(bot.view(1).bets.map((b) => b.eventName), ['A vs B']);
+  assert.ok(store.bet(add.account!.id, 'manual:12'), 'continua no banco');
   store.close();
 });
 
