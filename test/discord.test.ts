@@ -53,7 +53,7 @@ test('alerta espera a análise do modelo e mostra o histórico e os últimos jog
   const f = promoMessage(got[0]!, cfg).embeds[0].fields;
   const an = f.find((x) => x.name === 'Análise pelo histórico')!;
   assert.match(an.value, /Boa\*\* · bateu \*\*80%\*\* em 10 jogos/);
-  assert.doesNotMatch(an.value, /valor|Chance/);
+  assert.equal(f.find((x) => x.name === 'Modelo de valor')!.value, 'Ganho esperado **+11%** · chance prevista **74%** · odd justa **1,35**');
   const home = f.find((x) => x.name === 'A · VVDVE')!;
   assert.equal(home.value, '`V` 2-1 vs C · 10/12');
   assert.ok(!f.some((x) => x.name.startsWith('B ·')), 'time sem jogos fica de fora');
@@ -75,6 +75,17 @@ test('aposta sem histórico ainda mostra a análise: chance pelo mercado e forma
   assert.doesNotMatch(an.value, /mercado sem histórico/);
   assert.ok(f.some((x) => x.name === 'Hawks · DV'));
   assert.ok(f.some((x) => x.name === 'Nuggets · V'));
+});
+
+test('só avisa o que o modelo aprova; a barrada pode ser avisada depois', () => {
+  const seen = new Seen(path.join(mkdtempSync(path.join(tmpdir(), 'dsc-')), 's.json'));
+  const waiting = new Map<string, number>();
+  const at = (blocked: string | null, analyzing: boolean, t: number) => fresh([promo('1', 1.5, { blocked, analyzing })], seen, cfg, t, waiting).length;
+  assert.equal(at('modelo ainda analisando', true, 0), 0);
+  assert.equal(at('modelo ainda analisando', true, 10 * 60_000), 0, 'passar da espera não libera sem análise');
+  assert.equal(at('modelo: valor de 3%', false, 11 * 60_000), 0);
+  assert.equal(at(null, false, 12 * 60_000), 1, 'passou a valer: avisa');
+  assert.equal(at(null, false, 13 * 60_000), 0, 'uma vez só');
 });
 
 test('odd extra por casa: 1,55 avisa só na BR365 e na fut365', () => {

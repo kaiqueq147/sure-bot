@@ -723,7 +723,9 @@ const server = startServer({
         return {
           promos: list.map((p, i) => {
             const a = analyses?.[i];
-            return { ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId), analysis: a === 'pending' || !a ? null : alertView(a), analyzing: a === 'pending' };
+            // Fora do JSON (undefined) quando não há modelo: o alerta volta a avisar só pela odd.
+            const blocked = bot?.alertBlock(p, a ?? null);
+            return { ...p, book: baseBook(p.book), bookName: bookName(baseBook(p.book) as BookId), analysis: a === 'pending' || !a ? null : alertView(a), analyzing: a === 'pending', blocked };
           }),
         };
       },

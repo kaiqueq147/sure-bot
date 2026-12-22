@@ -9,9 +9,11 @@
  * Chave de "já avisado": casa + jogo + seleção + odd (o id interno muda quando o site reinicia).
  * Na primeira vez, sem memória salva, só registra o que já existe, sem avisar.
  *
- * Quando o site diz que a aumentada ainda está sendo analisada (`analyzing`), espera até
- * `ANALYSIS_WAIT_MS` pela análise do histórico (quantas vezes a aposta bateu e os últimos jogos) e avisa
- * sem ela se não chegar.
+ * Só avisa o que o modelo de valor do site aprova (`blocked: null`), a mesma regra do bot automático
+ * (`src/bot/valueModel.ts`). A barrada não entra na memória: se a odd normal ou o histórico mudar e o
+ * modelo passar a aprovar, ela é avisada nessa hora.
+ *
+ * Site sem modelo (sem o campo `blocked`): avisa só pela odd e espera até `ANALYSIS_WAIT_MS` pela análise.
  *
  * Arquivo único, sem dependências: o `fn()` embute este código no comando de início (Bun).
  */
@@ -38,6 +40,8 @@ export interface Promo {
   analysis?: Analysis | null;
   /** O site ainda vai analisar esta aumentada */
   analyzing?: boolean;
+  /** Por que o modelo de valor barra (null = aprovada; ausente = site sem modelo) */
+  blocked?: string | null;
 }
 
 export interface PastGame {
@@ -116,7 +120,12 @@ export function analysisFields(a: Analysis | null | undefined) {
       : `**Sem nota** · ${a.notes.some((n) => n.startsWith('sem histórico do jogo')) ? 'jogo sem histórico na fonte de estatísticas' : 'sem histórico desse tipo de aposta (jogador, parcial ou handicap)'}`,
     ...a.notes.filter((n) => !noHist.test(n)).map((n) => `• ${n}`),
   ].filter(Boolean);
-  const out = [{ name: 'Análise pelo histórico', value: lines.join('\n').slice(0, 1024), inline: false }];
+  const out: Array<{ name: string; value: string; inline: boolean }> = [];
+  if (a.p != null && a.ev != null) {
+    const ev = (a.ev * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+    out.push({ name: 'Modelo de valor', value: `Ganho esperado **${ev}%** · chance prevista **${pct(a.p)}** · odd justa **${fmtOdd(Math.round(100 / a.p) / 100)}**`, inline: false });
+  }
+  out.push({ name: 'Análise pelo histórico', value: lines.join('\n').slice(0, 1024), inline: false });
   const team = (name: string | undefined, form: string, games: PastGame[] | undefined) => {
     if (!games?.length) return;
     const rows = games.map((g) => {
@@ -196,7 +205,8 @@ export class Seen {
 }
 
 /**
- * Promoções novas que batem com o alvo (e as marca como vistas). As que o site ainda está
+ * Promoções novas que batem com o alvo e o modelo aprova (e as marca como vistas). As barradas ficam
+ * fora da memória e são olhadas de novo a cada leitura. Sem modelo no site, as que o site ainda está
  * analisando ficam em `waiting` até a análise chegar ou passar `ANALYSIS_WAIT_MS`.
  */
 export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOdds' | 'bookOdds'>, now = Date.now(), waiting = new Map<string, number>(), waitMs = ANALYSIS_WAIT_MS): Promo[] {
@@ -205,6 +215,7 @@ export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOd
     if (!matches(p, cfg)) continue;
     const key = promoKey(p);
     if (seen.map.has(key)) continue;
+    if (p.blocked) continue;
     if (p.analyzing && !p.analysis) {
       const since = waiting.get(key) ?? now;
       waiting.set(key, since);
@@ -252,6 +263,7 @@ async function main(): Promise<void> {
   log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}${extra ? ` (e ${extra})` : ''}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
   let failing = false;
   const waiting = new Map<string, number>();
+  const barred = new Set<string>();
   for (;;) {
     try {
       const r = await fetch(`${sureUrl}/internal/promos`, { headers: { 'x-internal-token': token }, signal: AbortSignal.timeout(15_000) });
@@ -259,6 +271,14 @@ async function main(): Promise<void> {
       const { promos } = (await r.json()) as { promos: Promo[] };
       if (failing) log('site voltou');
       failing = false;
+      // Silêncio no canal tem explicação no log: cada barrada na odd alvo, uma vez, com o motivo.
+      if (barred.size > 5_000) barred.clear();
+      for (const p of promos) {
+        const key = promoKey(p);
+        if (!p.blocked || p.analyzing || barred.has(key) || seen.map.has(key) || !matches(p, cfg)) continue;
+        barred.add(key);
+        log(`barrou ${p.bookName ?? p.book}: ${p.eventName} · ${p.selection} @ ${fmtOdd(p.odds)} (${p.blocked})`);
+      }
       // Primeira vez: registra tudo, sem esperar análise.
       const news = fresh(promos, seen, cfg, Date.now(), waiting, silent ? 0 : ANALYSIS_WAIT_MS);
       for (const [k, at] of waiting) if (Date.now() - at > 3_600_000) waiting.delete(k);

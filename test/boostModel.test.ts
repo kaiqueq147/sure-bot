@@ -347,5 +347,14 @@ test('alertAnalyses dá o mesmo que alertAnalysis promoção a promoção', asyn
   const one = list.map((l) => bot.alertAnalysis(l, now));
   assert.deepEqual(bot.alertAnalyses(list, now), one);
   assert.deepEqual(one.map((a) => (a === 'pending' || a === null ? a : 'modelo')), ['modelo', 'pending', 'modelo', null, 'pending', null]);
+  // Alerta do Discord: a mesma decisão do bot, com a odd de agora.
+  const row = one[0] as Exclude<(typeof one)[number], 'pending' | null>;
+  const good = { ...row, signals: { market: 0.85, quality: 'justa' as const, hist: 0.9, histGames: 20, books: null, booksN: 0 } };
+  const l = { ...list[0], odds: 1.5, selection: 'A' };
+  assert.equal(bot.alertBlock(l, good, now), null);
+  assert.match(bot.alertBlock({ ...l, odds: 1.2 }, good, now)!, /valor de/);
+  assert.match(bot.alertBlock({ ...l, startTime: now - 1 }, good, now)!, /começou/);
+  assert.match(bot.alertBlock(l, 'pending', now)!, /analisando/);
+  assert.match(bot.alertBlock(l, null, now)!, /não avalia/);
   store.close();
 });

@@ -249,6 +249,19 @@ export class BoostBot {
     return list.map((l) => this.alertAnalysis(l, now, isOpen));
   }
 
+  /**
+   * Por que o alerta do Discord não deve sair (null = sai): a mesma regra do bot no automático, com a
+   * odd de agora. O que o modelo não sabe avaliar também fica de fora. `undefined` = sem modelo neste
+   * servidor, o filtro não vale. `a` é o resultado de `alertAnalyses` para a mesma promoção.
+   */
+  alertBlock(l: PromoListing, a: ModelRow | 'pending' | null, now = Date.now()): string | null | undefined {
+    if (!this.analyzer) return undefined;
+    if ((l.startTime && l.startTime <= now) || (l.endsAt && l.endsAt <= now)) return 'jogo começou ou promoção acabou';
+    if (a === 'pending') return 'modelo ainda analisando';
+    if (!a) return 'modelo não avalia este tipo de aposta ou casa';
+    return valueReject(l, a);
+  }
+
   /** Aumentadas apostáveis agora num site (pré-jogo, com prazo no futuro). `all`: a lista já montada. */
   private boostsOf(site: string, now = Date.now(), all = this.listings()): PromoListing[] {
     return all.filter(
