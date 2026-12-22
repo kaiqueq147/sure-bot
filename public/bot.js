@@ -75,6 +75,7 @@
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
       <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas do bot</button>
       <button type="button" role="tab" data-view="results" aria-selected="false" aria-controls="bot-results-box">Resultados</button>
+      <button type="button" role="tab" data-view="rank" aria-selected="false" aria-controls="bot-rank-box">Ranking</button>
       <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas abertas <span class="n" id="bot-n-open">0</span></button>
     </div>
     <section class="box" id="bot-open-box" hidden>
@@ -101,6 +102,18 @@
         <label class="res-site"><span class="sr">Casa</span><select id="bot-res-site"></select></label>
       </div>
       <div id="bot-res-body"></div>
+    </section>
+    <section class="box" id="bot-rank-box" hidden>
+      <div class="box-head"><h3>Lucro por casa</h3></div>
+      <div class="res-controls">
+        <div class="seg" role="tablist" aria-label="Período do ranking">
+          <button type="button" role="tab" data-rank-period="7" aria-selected="false">7 dias</button>
+          <button type="button" role="tab" data-rank-period="30" aria-selected="false">30 dias</button>
+          <button type="button" role="tab" data-rank-period="all" aria-selected="true">Tudo</button>
+        </div>
+        <label class="res-site"><span class="sr">Origem das apostas</span><select id="bot-rank-origin"><option value="">Bot e feitas à mão</option><option value="bot">Só do bot</option><option value="manual">Só feitas à mão</option></select></label>
+      </div>
+      <div id="bot-rank-body"></div>
     </section>
     <section class="box" id="bot-bets-box">
       <div class="box-head">
@@ -143,6 +156,11 @@
   let resSite = null;
   let resChecking = false;
   let resSeq = 0;
+  /** Painel "Ranking": linhas do servidor, período ('7', '30', 'all') e origem ('', 'bot', 'manual') */
+  let rankRows = null;
+  let rankPeriod = 'all';
+  let rankOrigin = '';
+  let rankSeq = 0;
   let moneyTimer;
   let mounted = false;
   let timer;
@@ -512,6 +530,8 @@
     $('bot-open-box').hidden = v !== 'open';
     $('bot-bets-box').hidden = v !== 'bets';
     $('bot-results-box').hidden = v !== 'results';
+    $('bot-rank-box').hidden = v !== 'rank';
+    if (v === 'rank') loadRank();
     if (v === 'results') loadResults(!results);
     syncLive();
   }
@@ -529,6 +549,7 @@
       state = await api('bot');
       if (state) render();
       if (state && view === 'results') loadResults(false);
+      if (state && view === 'rank') loadRank();
     } catch (err) {
       showMsg(err.message);
     }
@@ -1009,6 +1030,59 @@
     btn.textContent = 'Baixar planilha';
   }
 
+  // ---------------------------------------------------------------- ranking por casa
+
+  async function loadRank() {
+    const seq = ++rankSeq;
+    if (!rankRows) renderRank();
+    try {
+      const r = await api('bot-results', { since: rankPeriod === 'all' ? 0 : Date.now() - Number(rankPeriod) * 86_400_000 });
+      if (seq !== rankSeq || !r) return;
+      rankRows = r.rows;
+      renderRank();
+    } catch (err) {
+      if (seq !== rankSeq) return;
+      showMsg(err.message);
+      if (!rankRows) $('bot-rank-body').innerHTML = '<p class="bot-empty">Não deu para carregar o ranking. Ele tenta de novo em 30 segundos.</p>';
+    }
+  }
+
+  /** Casas da mais lucrativa para a menos, só com apostas encerradas (mesma conta da aba Resultados). */
+  function renderRank() {
+    const body = $('bot-rank-body');
+    if (!rankRows) {
+      body.innerHTML = '<p class="bot-empty">Carregando…</p>';
+      return;
+    }
+    const isManual = (r) => r.listingId.startsWith('manual:');
+    const rows = rankOrigin ? rankRows.filter((r) => isManual(r) === (rankOrigin === 'manual')) : rankRows;
+    const done = groupBets(rows).filter((g) => g.result !== 'open' && g.profit != null);
+    if (!done.length) {
+      body.innerHTML = '<p class="bot-empty">Nenhuma aposta encerrada com esses filtros.</p>';
+      return;
+    }
+    const houses = new Map();
+    for (const g of done) {
+      const h = houses.get(g.site) ?? { site: g.site, n: 0, green: 0, red: 0, stake: 0, profit: 0 };
+      h.n++;
+      if (g.result === 'green') h.green++;
+      if (g.result === 'red') h.red++;
+      h.stake += g.stake;
+      h.profit += g.profit;
+      houses.set(g.site, h);
+    }
+    const list = [...houses.values()].sort((a, b) => b.profit - a.profit);
+    const roi = (h) => (h.stake ? `${h.profit < 0 ? '−' : h.profit > 0 ? '+' : ''}${pct(Math.abs(h.profit) / h.stake, 1)}` : '—');
+    const item = (h, i) => `<li class="rank">
+  <span class="rank-pos">${i + 1}º</span>
+  ${icon(h.site, 28)}
+  <div class="rank-id"><strong>${esc(siteName(h.site))}</strong><small>${h.n} aposta${h.n > 1 ? 's' : ''} · ${h.green} green · ${h.red} red</small></div>
+  <div class="rank-money"><strong class="${tone(h.profit)}">${signed(h.profit)}</strong><small>${roi(h)} sobre ${brl(h.stake)}</small></div>
+</li>`;
+    body.innerHTML = `${summaryHtml(done)}<ol class="res-list">${list.map(item).join('')}</ol>
+<p class="hint">Só as apostas encerradas das suas contas. A mesma aposta em várias contas conta como uma, com os valores somados. Com poucas apostas, a posição da casa ainda pode mudar bastante.</p>`;
+  }
+
   // ---------------------------------------------------------------- planilha
 
   /**
@@ -1355,6 +1429,21 @@
       const b = e.target.closest('button[data-res-act]');
       if (!b || b.disabled) return;
       exportResults(b);
+    });
+
+    const rankSegs = document.querySelectorAll('#tab-bot [data-rank-period]');
+    for (const b of rankSegs) {
+      b.addEventListener('click', () => {
+        if (rankPeriod === b.dataset.rankPeriod) return;
+        rankPeriod = b.dataset.rankPeriod;
+        for (const x of rankSegs) x.setAttribute('aria-selected', String(x === b));
+        rankRows = null;
+        loadRank();
+      });
+    }
+    $('bot-rank-origin').addEventListener('change', (e) => {
+      rankOrigin = e.target.value;
+      renderRank();
     });
 
     const segs = document.querySelectorAll('#tab-bot [data-f]');
