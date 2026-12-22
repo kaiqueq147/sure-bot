@@ -2141,6 +2141,7 @@ function setTab(tab) {
   $('#tab-calc').hidden = v !== 'calc';
   $('#tab-bot').hidden = v !== 'bot';
   sendPrefs(0);
+  paintFilters();
   syncBoostScope();
   clearTabAlert(tab);
   for (const b of document.querySelectorAll('.tab[data-tab]')) {
@@ -2351,6 +2352,34 @@ function renderCounts() {
   renderChips();
 }
 
+const phoneBar = matchMedia('(max-width: 760px)');
+phoneBar.addEventListener('change', () => paintFilters());
+
+/** Barra de filtros: acende o que foi alterado e conta, em "Mais", o que está ativo mas escondido. */
+function paintFilters() {
+  const kind = view();
+  if (isPanelTab(kind)) return;
+  const on = {
+    'match-search': state.search.length > 0,
+    'books-filter': state.alertBooks !== null,
+    'focus-book': state.focusBook !== '',
+    'loss-mode': state.lossMode,
+    caps: Object.keys(state.bookCaps).length > 0,
+  };
+  for (const fields of Object.values(FILTER_FIELDS)) {
+    for (const [key, [id, initial]] of Object.entries(fields)) on[id] = state[key] !== initial;
+  }
+  for (const [id, active] of Object.entries(on)) {
+    document.getElementById(id).closest('.fchip, .match-search').classList.toggle('on', active);
+  }
+  // A perda máxima faz parte da Sure perdendo: não conta duas vezes.
+  // No celular todos os filtros ficam atrás do botão; no computador, só os extras.
+  const extra = phoneBar.matches ? '' : '.extra';
+  const hidden = document.querySelectorAll(`.filter-bar > .${kind}-only.on${extra}:not(.loss-only)`).length;
+  $('#filters-on').textContent = hidden;
+  $('#filters-on').hidden = hidden === 0;
+}
+
 /** Filtros ou banca mudaram: reaplica a visibilidade e marca tudo para re-renderizar. */
 function refreshAll() {
   for (const entry of state.opps.values()) {
@@ -2363,6 +2392,7 @@ function refreshAll() {
   }
   scheduleSort();
   updateEmpty();
+  paintFilters();
   // Filtro que o servidor também aplica (perda, casa fixa, casas, EV): avisa.
   sendPrefs();
 }
@@ -3271,7 +3301,7 @@ function bindAlertBooks() {
     if (state.alertBooks && state.alertBooks.size === ALERT_BOOK_IDS.length) state.alertBooks = null;
     if (state.alertBooks) localStorage.setItem('alertBooks', JSON.stringify([...state.alertBooks]));
     else localStorage.removeItem('alertBooks');
-    $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size}/${ALERT_BOOK_IDS.length}` : '';
+    $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size} de ${ALERT_BOOK_IDS.length}` : 'Todas';
     refreshAll();
   };
   const render = () => {
@@ -3307,7 +3337,7 @@ function bindAlertBooks() {
     render();
   });
   render();
-  $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size}/${ALERT_BOOK_IDS.length}` : '';
+  $('#books-count').textContent = state.alertBooks ? `${state.alertBooks.size} de ${ALERT_BOOK_IDS.length}` : 'Todas';
 }
 
 /** Filtro Sure perdendo: liga/desliga e mostra o campo de perda máxima. */
@@ -3654,7 +3684,10 @@ function renderBlocked(items) {
 
 function renderCaps() {
   const books = Object.keys(BOOKS).filter((b) => b !== 'simulator' && !b.endsWith('_boost'));
-  const count = () => ($('#caps-count').textContent = Object.keys(state.bookCaps).length || '');
+  const count = () => {
+    const n = Object.keys(state.bookCaps).length;
+    $('#caps-count').textContent = n ? `${n} ${n === 1 ? 'casa' : 'casas'}` : 'Sem limite';
+  };
   $('#caps-grid').replaceChildren(
     ...books.flatMap((book) => {
       const label = document.createElement('label');
@@ -3692,7 +3725,7 @@ function initControls() {
   const showMore = (on) => {
     $('.market-panel').classList.toggle('show-more', on);
     moreFilters.setAttribute('aria-expanded', String(on));
-    $('.mf-desk', moreFilters).textContent = on ? 'Menos filtros' : 'Mais filtros';
+    $('.mf-desk', moreFilters).textContent = on ? 'Menos' : 'Mais';
     $('.mf-mob', moreFilters).textContent = on ? 'Fechar filtros' : 'Filtros';
     localStorage.setItem('moreFilters', on ? '1' : '0');
   };
@@ -3867,6 +3900,7 @@ function initControls() {
   bindAlertBooks();
   bindLossMode();
   bindFocusBook();
+  paintFilters();
   const notifyBtn = $('#notify-btn');
   if (!('Notification' in window)) notifyBtn.hidden = true;
   else if (Notification.permission === 'granted') $('span', notifyBtn).textContent = 'Notificações ativas';

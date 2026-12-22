@@ -173,12 +173,6 @@
         <i class="ui" style="--icon: url(/icons/ui/search.svg)"></i>
         <input type="search" id="match-search" aria-label="Buscar por time ou campeonato" placeholder="Buscar time ou campeonato" autocomplete="off" />
       </div>
-      <label class="quick-sort live-only">
-        <span>Ordenar por</span>
-        <select id="sort"></select>
-      </label>
-      <label class="check live-only extra"><input type="checkbox" id="compact" /><i class="ui" style="--icon: url(/icons/ui/rows-3.svg)"></i>Modo lista</label>
-      <button type="button" class="reset-filters toolbar-reset live-only"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar filtros<span id="filter-count" class="count" hidden></span></button>
       <label class="hist-only">
         <span><i class="ui" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>Período</span>
         <select id="hist-period">
@@ -199,7 +193,7 @@
         <span class="adorn"><input type="number" id="min-profit" min="0" step="0.1" value="0" />%</span>
       </label>
       <details class="caps fchip arb-only" id="books-filter">
-        <summary><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i>Casas<span class="caps-count" id="books-count"></span></summary>
+        <summary><i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span>Casas</span><span class="fval" id="books-count"></span></summary>
         <div class="caps-body">
           <small>Só mostra e só alerta sures com <strong>todas</strong> as pernas nas casas marcadas.</small>
           <div class="alert-books">
@@ -216,20 +210,6 @@
         <i class="ui" style="--icon: url(/icons/ui/flag.svg)"></i><span>Casa fixa</span>
         <select id="focus-book"><option value="">Nenhuma</option></select>
       </label>
-      <label class="fchip check arb-only" title="Mostra também operações que perdem até o % escolhido (para quem cobre aposta com perda pequena)">
-        <input type="checkbox" id="loss-mode" /><i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i>Sure perdendo
-      </label>
-      <label class="fchip arb-only loss-only" title="Perda máxima aceita sobre a banca">
-        <span>Perda máx.</span>
-        <span class="adorn"><input type="number" id="max-loss" min="0.1" step="0.1" value="1" />%</span>
-      </label>
-      <details class="caps fchip arb-only extra" id="caps">
-        <summary><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i>Limite por casa<span class="caps-count" id="caps-count"></span></summary>
-        <div class="caps-body">
-          <small>Aposta máxima que cada casa aceita para você. Vazio = sem limite. A banca da arbitragem é reduzida para a perna caber.</small>
-          <div class="caps-grid" id="caps-grid"></div>
-        </div>
-      </details>
       <label class="fchip ev-only" title="EV mínimo da aposta">
         <i class="ui" style="--icon: url(/icons/ui/percent.svg)"></i><span>EV mín.</span>
         <span class="adorn"><input type="number" id="min-ev" min="0" step="0.5" value="0" />%</span>
@@ -238,6 +218,25 @@
         <i class="ui" style="--icon: url(/icons/ui/arrow-left-right.svg)"></i><span>Dif. mín.</span>
         <span class="adorn"><input type="number" id="min-diff" min="0" step="0.05" value="0.3" /></span>
       </label>
+      <label class="fchip quick-sort">
+        <span>Ordem</span>
+        <select id="sort"></select>
+      </label>
+      <button type="button" class="more-filters" id="more-filters" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/sliders-horizontal.svg)"></i><span class="mf-desk">Mais filtros</span><span class="mf-mob">Filtros</span><span class="count" id="filters-on" hidden></span></button>
+      <button type="button" class="reset-filters toolbar-reset"><i class="ui" style="--icon: url(/icons/ui/circle-x.svg)"></i>Limpar filtros<span id="filter-count" class="count" hidden></span></button>
+      <span class="filter-break extra" aria-hidden="true"></span>
+      <label class="fchip check arb-only extra" title="Mostra também operações que perdem até o % escolhido (para quem cobre aposta com perda pequena)"><input type="checkbox" id="loss-mode" /><span>Sure perdendo</span><b class="fval" aria-hidden="true"></b></label>
+      <label class="fchip arb-only loss-only extra" title="Perda máxima aceita sobre a banca">
+        <span>Perda máx.</span>
+        <span class="adorn"><input type="number" id="max-loss" min="0.1" step="0.1" value="1" />%</span>
+      </label>
+      <details class="caps fchip arb-only extra" id="caps">
+        <summary><i class="ui" style="--icon: url(/icons/ui/banknote.svg)"></i><span>Limite por casa</span><span class="fval" id="caps-count"></span></summary>
+        <div class="caps-body">
+          <small>Aposta máxima que cada casa aceita para você. Vazio = sem limite. A banca da arbitragem é reduzida para a perna caber.</small>
+          <div class="caps-grid" id="caps-grid"></div>
+        </div>
+      </details>
       <label class="fchip ev-only extra" title="A menor odd entre as casas precisa ser até este valor (0 = sem limite). Odds altas têm pouca chance de bater.">
         <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span>Menor odd ≤</span>
         <span class="adorn"><input type="number" id="max-base-odds" min="0" step="0.1" value="4" /></span>
@@ -246,8 +245,8 @@
         <i class="ui" style="--icon: url(/icons/ui/scale.svg)"></i><span>Maior odd ≤</span>
         <span class="adorn"><input type="number" id="max-top-odds" min="0" step="0.1" value="0" /></span>
       </label>
-      <label class="fchip check ev-only extra"><input type="checkbox" id="only-prematch" /><i class="ui" style="--icon: url(/icons/ui/calendar-clock.svg)"></i>Só pré-jogo</label>
-      <button type="button" class="more-filters" id="more-filters" aria-expanded="false"><i class="ui" style="--icon: url(/icons/ui/sliders-horizontal.svg)"></i><span class="mf-desk">Mais filtros</span><span class="mf-mob">Filtros</span></button>
+      <label class="fchip check ev-only extra"><input type="checkbox" id="only-prematch" /><span>Só pré-jogo</span><b class="fval" aria-hidden="true"></b></label>
+      <label class="fchip check extra"><input type="checkbox" id="compact" /><span>Modo lista</span><b class="fval" aria-hidden="true"></b></label>
     </div>
       </section>
 

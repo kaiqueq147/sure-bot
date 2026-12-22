@@ -2011,3 +2011,82 @@ body[data-tab]:not(.compact) .feed > .quote-card :is(.open-both, .open-best) { m
   body[data-tab]:not(.compact) .feed > .quote-card > footer { gap: 8px 6px; }
   .age-pre { display: none; }
 }
+
+/* ═══ Barra de filtros única: uma peça de vidro, nome em cima e valor embaixo; o alterado fica aceso ═══ */
+body:is([data-tab='arb'], [data-tab='ev']) .market-panel {
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; padding: 4px; border-radius: 16px;
+  background: linear-gradient(145deg, rgba(150,190,255,.1), rgba(150,190,255,.035) 60%);
+  border: 1px solid rgba(170,205,255,.17); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 10px 30px rgba(0,0,0,.22);
+}
+.filter-bar > :is(.fchip, .more-filters, .toolbar-reset), .market-panel .match-search { position: relative; order: 0; height: auto; min-height: 50px; border: 0; border-radius: 12px; background: transparent; }
+.filter-bar > .fchip {
+  flex: 0 0 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+  min-width: 84px; padding: 6px 16px; font-size: 14px; cursor: pointer;
+}
+.filter-bar > :is(.fchip, .more-filters):hover { background: rgba(150,190,255,.07); }
+.filter-bar > .fchip.on, .market-panel .match-search.on { background: rgba(110,165,240,.2); }
+.filter-bar > .fchip:focus-within, .market-panel .match-search:focus-within { background: rgba(110,165,240,.14); box-shadow: inset 0 0 0 1px rgba(140,195,255,.5); }
+/* divisória entre os itens; na borda esquerda ela some sobre a própria borda da barra */
+.filter-bar > :is(.fchip, .more-filters)::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 1px; background: rgba(170,205,255,.14); pointer-events: none; }
+.filter-bar > .fchip.on::before, .filter-bar > .filter-break + .fchip::before { opacity: 0; }
+
+.filter-bar > .fchip > .ui, .filter-bar > .fchip.caps > summary .ui { display: none; }
+.filter-bar > .fchip > span:first-of-type, .fchip.caps > summary > span:first-of-type {
+  position: static; width: auto; height: auto; clip: auto; clip-path: none; margin: 0;
+  color: #a6b9d6; font-size: 12px; font-weight: 500; line-height: 16px;
+}
+.filter-bar > .fchip .adorn, .filter-bar > .fchip:focus-within .adorn {
+  height: 20px; padding: 0; gap: 2px; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 14px; font-weight: 650;
+}
+.filter-bar > .fchip .adorn input { width: 4ch; height: 20px; font-size: 14px; text-align: left; field-sizing: content; min-width: 1.4ch; max-width: 8ch; }
+.filter-bar > .fchip #bankroll { width: 6ch; }
+@supports (field-sizing: content) { .filter-bar > .fchip .adorn input, .filter-bar > .fchip #bankroll { width: auto; } }
+.filter-bar > .fchip > :is(#focus-book, #sort) {
+  width: auto; max-width: 170px; height: 20px; min-height: 0; padding: 0 18px 0 0; border: 0; border-radius: 0; box-shadow: none; outline: none; cursor: pointer;
+  -webkit-appearance: none; appearance: none; color: #eef5ff; font-size: 14px; font-weight: 650; text-overflow: ellipsis;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%238fb0d6' stroke-width='1.6'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") right 1px center / 10px 6px no-repeat;
+}
+.filter-bar > .fchip.caps { padding: 0; align-self: stretch; align-items: stretch; }
+.fchip.caps::details-content { display: contents; }
+.filter-bar > .fchip.caps > summary {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+  width: 100%; height: auto; min-height: 50px; padding: 6px 16px; border-radius: 12px;
+}
+.fchip.caps .fval { padding-right: 18px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%238fb0d6' stroke-width='1.6'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") right 1px center / 10px 6px no-repeat; }
+.fval { color: #eef5ff; font-size: 14px; font-weight: 650; line-height: 20px; }
+.fchip.check > .fval::after { content: 'Não'; }
+.fchip.check:has(input:checked) > .fval::after { content: 'Sim'; }
+.filter-bar > .fchip.check:has(input:checked) { background: rgba(110,165,240,.2); color: inherit; }
+.filter-bar > .fchip.check > input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.filter-bar > .fchip.check:has(input:disabled) { opacity: .5; }
+.filter-bar .caps-body { z-index: 30; }
+
+.market-panel .match-search input { height: 100%; min-height: 50px; border: 0; border-radius: 12px; background: transparent; box-shadow: none; outline: none; }
+.filter-bar > .more-filters { padding: 0 16px; color: #dbe7f7; font-size: 14px; }
+#filters-on { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 999px; background: #8fc4ff; color: #071526; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+#filters-on[hidden] { display: none; }
+.filter-bar > .toolbar-reset { padding: 0 14px; color: #ffd9a0; }
+.filter-bar > .toolbar-reset:hover { background: rgba(255,209,122,.1); }
+.filter-break { flex: 0 0 100%; height: 1px; margin: 4px 0; background: rgba(170,205,255,.12); }
+
+/* tela larga: a busca para de crescer e o espaço vai para os filtros */
+@media (min-width: 1700px) {
+  .market-panel .match-search { flex-grow: 12; max-width: 38%; }
+  .filter-bar > .fchip:not(.extra) { flex: 1 1 auto; }
+}
+
+@media (max-width: 760px) {
+  body:is([data-tab='arb'], [data-tab='ev']) .market-panel { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .market-panel .match-search { grid-column: 1 / -1; }
+  .filter-bar > .quick-sort { order: 1; }
+  .filter-bar > .more-filters { order: 1; justify-content: center; }
+  .filter-bar > .toolbar-reset { order: 2; grid-column: 1 / -1; justify-content: center; min-height: 44px; }
+  .market-panel:not(.show-more) > .filter-bar > .quick-sort { display: flex !important; }
+  .filter-bar > .fchip:not(.quick-sort) { order: 3; }
+  .filter-break { order: 3; grid-column: 1 / -1; }
+  .market-panel .fchip:has(#focus-book), .market-panel .fchip.check.ev-only { grid-column: auto; }
+  .filter-bar > .fchip { min-width: 0; padding: 6px 12px; }
+  .filter-bar > .fchip.caps { position: static; }
+  .filter-bar > .fchip.caps > summary { padding: 6px 12px; }
+  .filter-bar > .fchip > :is(#focus-book, #sort) { width: 100%; max-width: 100%; }
+}
