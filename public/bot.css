@@ -258,11 +258,6 @@
 .bot-tab .bot-side .bet-house .bets { max-height: none; overflow: visible; padding-right: 0; }
 .bot-tab .reason .book-ico { vertical-align: -3px; margin-right: 2px; }
 
-/* Pendentes encerradas: a aumentada saiu da casa, o bot não tenta mais */
-.bot-tab .closed-toggle { min-height: 40px; font-size: 13px; color: var(--b-muted); margin-bottom: 6px; align-items: center; }
-.bot-tab .closed-toggle input { margin-top: 0; }
-.bot-tab .tag.closed { color: var(--b-muted); }
-.bot-tab .bet.closed { opacity: .6; }
 
 /* Status: por que não deu para apostar */
 .bot-tab .bot-summary strong.warn { color: var(--b-amber); }
@@ -449,3 +444,40 @@
 
 @media (min-width: 1180px) { .bot-tab .bot-side .live-scroll { max-height: max(280px, calc(100dvh - 250px)); overflow-y: auto; padding-right: 6px; } }
 @media (max-width: 560px) { .bot-tab .pick-seg { display: grid; grid-template-columns: 1fr 1fr; } }
+
+/* Não pegas: o que o bot tentou no topo; o que ficou de fora pela regra, em grupos fechados */
+.bot-tab .miss-site { display: inline-block; margin-bottom: 4px; }
+.bot-tab .miss-site[hidden] { display: none; }
+.bot-tab .miss-h { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; font: 600 15px/1.2 "Space Grotesk", system-ui, sans-serif; }
+.bot-tab .miss-box, .bot-tab .miss-fold { border: 1px solid var(--b-line); border-radius: 12px; overflow: hidden; }
+.bot-tab .miss-fold { margin-top: 8px; }
+.bot-tab .miss-none { margin: 0; font-size: 14px; color: var(--b-muted); }
+.bot-tab .miss-list { list-style: none; margin: 0; padding: 0; }
+.bot-tab .miss { display: grid; grid-template-columns: minmax(0, 1fr) auto 104px; gap: 14px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--b-line); }
+.bot-tab .miss-box .miss:first-child { border-top: 0; }
+.bot-tab .miss-main { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.bot-tab .miss-main strong { font-size: 15px; font-weight: 600; }
+.bot-tab .miss-main small { font-size: 13px; color: var(--b-muted); }
+.bot-tab .miss-main small.miss-why { color: var(--b-amber); }
+.bot-tab .miss-main a { color: inherit; }
+.bot-tab .miss-main .book-ico { vertical-align: -3px; }
+.bot-tab .miss-odd { font-size: 17px; font-variant-numeric: tabular-nums; }
+.bot-tab .miss-st { font-size: 13px; color: var(--b-muted); text-align: center; }
+.bot-tab .miss-st:empty { display: none; }
+.bot-tab .miss-more { border-top: 1px solid var(--b-line); }
+.bot-tab .miss-more button { width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: var(--b-blue); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.bot-tab .miss-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 14px; border: 0; background: rgba(255, 255, 255, .03); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bot-tab .miss-head::before { content: "▸"; color: var(--b-muted); }
+.bot-tab .miss-head[aria-expanded="true"]::before { content: "▾"; }
+.bot-tab .miss-title { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.bot-tab .miss-title strong { font-size: 15px; font-weight: 600; }
+.bot-tab .miss-title small { font-size: 13px; color: var(--b-muted); }
+.bot-tab .miss-head:hover, .bot-tab .miss-more button:hover { background: var(--b-fill); }
+.bot-tab .miss-head:focus-visible, .bot-tab .miss-more button:focus-visible { outline: 2px solid var(--b-blue); outline-offset: -2px; }
+@media (min-width: 1180px) { .bot-tab .bot-side #bot-missed { max-height: calc(100dvh - 300px); overflow-y: auto; padding-right: 4px; } }
+@media (max-width: 560px) {
+  .bot-tab .miss-site { display: block; }
+  .bot-tab .miss { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 10px 12px; }
+  .bot-tab .miss > .btn, .bot-tab .miss-st { grid-column: 1 / -1; text-align: left; }
+  .bot-tab .miss > .btn { text-align: center; min-height: 44px; }
+}

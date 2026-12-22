@@ -93,11 +93,9 @@
       <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Valor = chance × odd aumentada − 1. A chance junta a odd normal sem a margem da casa, as outras casas (quando há) e os jogos recentes. Boa = passa do valor mínimo do modelo (15%); sem histórico ou com margem estimada, o mínimo sobe 3 pontos.</p>
       </div>
       <div id="bot-missed-pane" hidden>
-        <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
-        <div class="reasons" id="bot-bet-sites" role="group" aria-label="Filtrar não pegas por casa"></div>
-        <div class="reasons" id="bot-reasons" role="group" aria-label="Filtrar por motivo"></div>
-        <ul class="bets" id="bot-bets"></ul>
-        <p class="hint">Últimos 7 dias: as recusadas pela casa, as que o bot ainda vai tentar de novo e as aumentadas de agora que ficaram de fora pelo seu ajuste.</p>
+        <label class="res-site miss-site"><span class="sr">Casa</span><select id="bot-miss-site"></select></label>
+        <div id="bot-missed"></div>
+        <p class="hint">As tentativas são dos últimos 7 dias. As que ficaram de fora são as aumentadas abertas agora. A mesma aposta em várias contas aparece uma vez só.</p>
       </div>
     </section>
     <section class="box" id="bot-live-box">
@@ -125,8 +123,6 @@
 </div>`;
 
   let state = null;
-  /** Mostrar as pendentes cuja aumentada já fechou na casa (o bot não tenta mais) */
-  let showClosed = false;
   /** Casa escolhida em "Não pegas" (null = todas) */
   let betSite = null;
   let view = null;
@@ -135,8 +131,9 @@
   let money = null;
   /** Contas com "Configurar" aberto (sobrevive à atualização periódica) */
   const openCfg = new Set();
-  /** Filtro de motivo na lista de não pegas */
-  let reasonFilter = null;
+  /** "Não pegas": grupos abertos e listas mostradas inteiras (sobrevivem à atualização periódica) */
+  const missOpen = new Set(['modelo']);
+  const missAll = new Set();
   /** Casa escolhida em "Para pegar" (null = todas) */
   let openSite = null;
   /** Painel "Resultados": linhas do servidor (todo o histórico) e casa escolhida */
@@ -363,7 +360,7 @@
   function betItems() {
     const live = state.bets.filter((b) => !isSettled(b));
     const closed = live.filter(isClosed);
-    const bets = showClosed ? live : live.filter((b) => !isClosed(b));
+    const bets = live.filter((b) => !isClosed(b));
     const placed = live.filter((b) => b.status === 'placed');
     const ignored = state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null, active: true }));
     const missed = [...bets.filter((b) => b.status !== 'placed'), ...ignored];
@@ -374,39 +371,112 @@
   /** Motivo agrupado (sem números variáveis): "odd diferente do alvo (1.50)" -> "odd diferente do alvo" */
   const reasonKey = (b) => String(b.reason ?? LABEL[b.status] ?? '').replace(/\s*\(.*\)\s*$/, '').replace(/^odd [\d.,]+ /, 'odd ');
 
-  /** "Não pegas", dentro de "Para pegar". */
+  /** Grupos de "ficaram de fora": o primeiro que casa com o motivo leva; o resto cai em "Outros motivos". */
+  const RULES = [
+    { key: 'modelo', re: /^modelo: /, title: 'O modelo não aprovou', desc: () => 'A odd é a do seu alvo, mas a chance não compensa' },
+    { key: 'analise', re: /^modelo ainda/, title: 'Ainda em análise', desc: () => 'O modelo ainda está calculando a chance' },
+    { key: 'odd', re: /^odd /, title: 'Odd fora do alvo', desc: () => `Diferente de ${state.settings.targetOdds.map(odd).join(' e ')}` },
+    { key: 'criar', re: /^"Criar aposta"/, title: '"Criar aposta" com várias seleções', desc: () => 'O bot ainda não monta esse tipo' },
+    { key: 'pausada', re: /^conta pausada/, title: 'Conta pausada', desc: () => 'Ative a conta para o bot apostar' },
+    { key: 'desligado', re: /^bot desligado/, title: 'Bot desligado', desc: () => 'Ligue o bot para ele apostar' },
+    { key: 'outros', re: /^/, title: 'Outros motivos', desc: () => '' },
+  ];
+
+  /** Motivo em frase. No corte do modelo, a chance que faltava: (1 + ganho mínimo) ÷ odd. */
+  function missReason(b) {
+    const raw = String(b.reason ?? '').replace(/^modelo: /, '');
+    const m = /^valor de .*\(chance de (\d+)%\), abaixo do mínimo de (\d+)%/.exec(raw);
+    const need = m ? Math.ceil((100 + Number(m[2])) / b.odds - 1e-9) : 0;
+    if (m && need > Number(m[1])) return `Chance de ${m[1]}%, precisa de ${need}%`;
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }
+
+  /** Junta a mesma aposta com o mesmo motivo em várias contas numa linha só, com a contagem de contas. */
+  function mergeAccounts(items) {
+    const by = new Map();
+    for (const b of items) {
+      const key = `${b.listingId}|${reasonKey(b)}|${isClosed(b)}`;
+      const g = by.get(key) ?? { ...b, ids: new Set() };
+      if (b.accountId) g.ids.add(b.accountId);
+      if (b.at > g.at) Object.assign(g, b);
+      by.set(key, g);
+    }
+    return [...by.values()];
+  }
+
+  function missRow(b, showWhy) {
+    const ignored = b.status === 'ignored';
+    const why = [showWhy ? missReason(b) : '', b.ids.size > 1 ? `${b.ids.size} contas` : ''].filter(Boolean).join(' · ');
+    // Só as que o bot não tentou podem ser escolhidas à mão; "Criar aposta" ele não monta.
+    const builder = /^Criar aposta/i.test(b.market) || b.selection.includes(' + ');
+    const canPick = ignored && !builder && state.accounts.some((a) => a.site === b.site && a.enabled);
+    const act = canPick
+      ? '<button type="button" class="btn small ghost" data-pick="on">Apostar</button>'
+      : `<span class="miss-st">${ignored || b.status === 'skipped' ? '' : b.active === false ? 'Encerrada' : LABEL[b.status]}</span>`;
+    const time = b.at && b.status !== 'skipped' ? when(b.at) : b.startTime ? `jogo ${when(b.startTime)}` : when(b.at);
+    return `<li class="miss" data-listing="${esc(b.listingId)}">
+  <div class="miss-main"><strong>${esc(b.selection)}</strong><small>${esc(b.market)}</small>
+    <small>${icon(b.site, 16)} <a href="${esc(b.url)}" target="_blank" rel="noopener" title="Abrir na ${esc(siteName(b.site))}">${esc(b.eventName)}</a>${time ? ` · ${time}` : ''}</small>${why ? `<small class="miss-why">${esc(why)}</small>` : ''}</div>
+  <strong class="miss-odd">${odd(b.odds)}</strong>
+  ${act}
+</li>`;
+  }
+
+  /** Lista curta com "Ver mais" (a lista inteira só entra na página quando pedida). */
+  function missList(key, items, showWhy, max) {
+    const shown = missAll.has(key) ? items : items.slice(0, max);
+    const more = items.length > max ? `<li class="miss-more"><button type="button" data-miss-all="${key}">${missAll.has(key) ? 'Ver menos' : `Ver mais ${items.length - max}`}</button></li>` : '';
+    return `<ul class="miss-list">${shown.map((b) => missRow(b, showWhy)).join('')}${more}</ul>`;
+  }
+
+  function missFold(key, title, desc, items, showWhy) {
+    const open = missOpen.has(key);
+    return `<section class="miss-fold">
+  <button type="button" class="miss-head" data-miss-fold="${key}" aria-expanded="${open}"><span class="miss-title"><strong>${esc(title)}</strong>${desc ? `<small>${esc(desc)}</small>` : ''}</span><span class="n">${items.length}</span></button>
+  ${open ? missList(key, items, showWhy, 10) : ''}
+</section>`;
+  }
+
+  /** "Não pegas", dentro de "Para pegar": primeiro o que o bot tentou, depois o que ficou de fora pela regra. */
   function renderBets() {
     const groups = betItems();
-    $('bot-closed-wrap').hidden = !groups.closed.length;
-    $('bot-n-closed').textContent = groups.closed.length;
-    $('bot-show-closed').checked = showClosed;
     if (!liveRows) $('bot-n-live').textContent = new Set(groups.placed.map((b) => b.listingId)).size;
-    $('bot-n-missed').textContent = groups.missed.length;
-    $('bot-bet-sites').innerHTML = siteChips(groups.missed, betSite);
-    // Não pegas: resumo por motivo, clicável para filtrar.
-    let items = betSite ? groups.missed.filter((b) => b.site === betSite) : groups.missed;
-    if (items.length) {
-      const counts = new Map();
-      for (const b of items) counts.set(reasonKey(b), (counts.get(reasonKey(b)) ?? 0) + 1);
-      if (reasonFilter && !counts.has(reasonFilter)) reasonFilter = null;
-      $('bot-reasons').innerHTML = [...counts]
-        .sort((x, y) => y[1] - x[1])
-        .map(([k, n]) => `<button type="button" class="reason" data-reason="${esc(k)}" aria-pressed="${reasonFilter === k}">${esc(k)} <span class="n">${n}</span></button>`)
-        .join('');
-      if (reasonFilter) items = items.filter((b) => reasonKey(b) === reasonFilter);
-    } else $('bot-reasons').innerHTML = '';
-    const accName = (id) => state.accounts.find((x) => x.id === id)?.login ?? '';
-    const card = (b) => `<li class="bet ${b.status}${isClosed(b) ? ' closed' : ''}">
-  <div class="bet-ev"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
-  <div class="bet-odds"><strong>${odd(b.odds)}</strong></div>
-  <div class="bet-sel">${esc(b.market)} · ${esc(b.selection)}</div>
-  <div class="bet-foot">${isClosed(b) ? '<span class="tag closed">Encerrada</span>' : `<span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>`}${b.reason ? `<span>${esc(b.reason)}</span>` : ''}${b.accountId ? `<span>${esc(accName(b.accountId))}</span>` : ''}${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
-</li>`;
-    $('bot-bets').innerHTML = items.length
-      ? bySiteHtml(items.slice(0, 300), card)
-      : betSite
-        ? `<li class="bot-empty">Nada na ${esc(siteName(betSite))} neste filtro.</li>`
-        : '<li class="bot-empty">Nada ficou de fora nos últimos 7 dias.</li>';
+    const missed = mergeAccounts(groups.missed);
+    const closed = mergeAccounts(groups.closed);
+    $('bot-n-missed').textContent = missed.length;
+
+    const counts = new Map();
+    for (const b of missed) counts.set(b.site, (counts.get(b.site) ?? 0) + 1);
+    for (const b of closed) if (!counts.has(b.site)) counts.set(b.site, 0);
+    if (betSite && !counts.has(betSite)) counts.set(betSite, 0);
+    const sel = $('bot-miss-site');
+    // Aberto pelo usuário: não redesenha as opções embaixo do dedo.
+    if (document.activeElement !== sel || !sel.options.length) {
+      sel.innerHTML =
+        `<option value="">Todas as casas (${missed.length})</option>` +
+        [...counts].sort((x, y) => siteRank(x[0]) - siteRank(y[0])).map(([id, n]) => `<option value="${esc(id)}">${esc(siteName(id))} (${n})</option>`).join('');
+      sel.value = betSite ?? '';
+    }
+    sel.parentElement.hidden = !counts.size;
+
+    const here = (b) => !betSite || b.site === betSite;
+    const newest = (x, y) => (y.at ?? 0) - (x.at ?? 0);
+    const tried = missed.filter((b) => here(b) && (b.status === 'failed' || b.status === 'pending')).sort(newest);
+    const gone = closed.filter(here).sort(newest);
+    const rules = new Map(RULES.map((r) => [r, []]));
+    for (const b of missed) if (here(b) && (b.status === 'ignored' || b.status === 'skipped')) rules.get(RULES.find((r) => r.re.test(b.reason ?? ''))).push(b);
+    const out = [...rules].filter(([, l]) => l.length);
+    const outN = out.reduce((n, [, l]) => n + l.length, 0);
+    const soon = (x, y) => (x.startTime ?? Infinity) - (y.startTime ?? Infinity) || 0;
+
+    const title = (t, n) => `<h4 class="miss-h">${t} <span class="n">${n}</span></h4>`;
+    $('bot-missed').innerHTML =
+      tried.length || gone.length || outN
+        ? title('O bot tentou e não conseguiu', tried.length) +
+          (tried.length ? `<div class="miss-box">${missList('tentou', tried, true, 3)}</div>` : '<p class="miss-none">Nenhuma tentativa falhou nos últimos 7 dias.</p>') +
+          (gone.length ? missFold('encerradas', 'Tentou até a aumentada encerrar', 'A aumentada saiu da casa e o bot parou de tentar', gone, true) : '') +
+          (outN ? title('Ficaram de fora pela sua regra', outN) + out.map(([r, l]) => missFold(r.key, r.title, r.desc(), l.sort(soon), r.key === 'modelo' || r.key === 'outros')).join('') : '')
+        : `<p class="bot-empty">${betSite ? `Nada na ${esc(siteName(betSite))} agora.` : 'Nada ficou de fora nos últimos 7 dias.'}</p>`;
   }
 
   const pct = (v, digits = 0) => (v == null ? '—' : `${(v * 100).toFixed(digits).replace('.', ',')}%`);
@@ -1372,21 +1442,20 @@ ${dayHtml(sel, days.get(sel))}`;
       if (e.target.open) openCfg.add(id);
       else openCfg.delete(id);
     }, true);
-    $('bot-bet-sites').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-site]');
-      if (!b) return;
-      betSite = b.dataset.site || null;
+    $('bot-miss-site').addEventListener('change', (e) => {
+      betSite = e.target.value || null;
       renderBets();
     });
-    $('bot-show-closed').addEventListener('change', (e) => {
-      showClosed = e.target.checked;
-      renderBets();
-    });
-    $('bot-reasons').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-reason]');
+    $('bot-missed').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-miss-fold], [data-miss-all]');
       if (!b) return;
-      reasonFilter = reasonFilter === b.dataset.reason ? null : b.dataset.reason;
+      const attr = b.dataset.missFold ? 'miss-fold' : 'miss-all';
+      const key = b.dataset.missFold ?? b.dataset.missAll;
+      const set = b.dataset.missFold ? missOpen : missAll;
+      if (!set.delete(key)) set.add(key);
       renderBets();
+      // A lista foi redesenhada: devolve o foco para quem usa teclado.
+      $('bot-missed').querySelector(`[data-${attr}="${key}"]`)?.focus({ preventScroll: true });
     });
     $('bot-on').addEventListener('change', async (e) => {
       const on = e.target.checked;
@@ -1509,7 +1578,7 @@ ${dayHtml(sel, days.get(sel))}`;
       openSite = b.dataset.site || null;
       renderOpen();
     });
-    $('bot-open').addEventListener('click', async (e) => {
+    const onPick = async (e) => {
       const btn = e.target.closest('button[data-pick]');
       if (!btn) return;
       const listingId = btn.closest('[data-listing]').dataset.listing;
@@ -1520,7 +1589,9 @@ ${dayHtml(sel, days.get(sel))}`;
         (r) => (!on ? 'Escolha desfeita.' : r.botOff ? 'Escolhida. Ligue o bot para ele apostar.' : 'Escolhida. O bot aposta em instantes.'),
       );
       btn.disabled = false;
-    });
+    };
+    $('bot-open').addEventListener('click', onPick);
+    $('bot-missed').addEventListener('click', onPick);
 
     $('bot-res-site').addEventListener('change', (e) => {
       resSite = e.target.value || null;
