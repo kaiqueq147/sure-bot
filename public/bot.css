@@ -520,3 +520,62 @@
 }
 @media (max-width: 560px) { .bot-tab .hero-total strong { font-size: 26px; } .bot-tab .hero-top { gap: 10px; } }
 @media (prefers-reduced-motion: reduce) { .bot-tab .house-fill { transition: none; } }
+
+/* Lado direito em vidro: busca e abas são placas; cada aposta, jogo ao vivo e grupo é uma placa própria;
+   calendário e ranking ficam numa placa só. Fica no fim para valer sobre os estilos de cada lista. */
+@media (max-width: 1179px) { .bot-tab .bot-side { position: relative; } }
+.bot-tab .bot-side { isolation: isolate; }
+.bot-tab .bot-side::before {
+  content: ""; position: absolute; inset: -14px 0; z-index: -1; pointer-events: none; border-radius: 28px;
+  background: radial-gradient(60% 280px at 82% 90px, rgba(112, 68, 214, .36), transparent), radial-gradient(60% 320px at 14% 300px, rgba(45, 116, 226, .34), transparent), radial-gradient(60% 38% at 70% 78%, rgba(18, 140, 130, .24), transparent);
+}
+.bot-tab .bot-side :is(.bet, .ri.live, .miss-box, .miss-fold, .bot-search, .side-switch, .pick-seg), .bot-tab .bot-side > :is(#bot-results-box, #bot-rank-box) {
+  background: linear-gradient(140deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .045)); border: 1px solid rgba(255, 255, 255, .15); border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 8px 22px rgba(0, 0, 0, .2);
+}
+.bot-tab .bot-side > :is(#bot-open-box, #bot-live-box, #bot-search-box) { padding: 0; border: 0; background: none; }
+.bot-tab .bot-side .box-head { padding: 0 4px; }
+.bot-tab .bot-side > #bot-rank-box .box-head { padding: 0; }
+
+/* abas: a escolhida é uma pastilha de vidro azul */
+.bot-tab .seg { gap: 3px; padding: 3px; border-radius: 13px; border-color: rgba(255, 255, 255, .15); background: rgba(255, 255, 255, .05); }
+.bot-tab .bot-side .side-switch { padding: 4px; border-radius: 16px; }
+.bot-tab .seg button { min-height: 36px; border-radius: 10px; }
+.bot-tab .side-switch button { min-height: 44px; border-radius: 12px; }
+.bot-tab .seg button:is([aria-selected="true"], [aria-checked="true"]), .bot-tab .bot-side .reason[aria-pressed="true"] {
+  color: #f2f8ff; background: linear-gradient(135deg, rgba(85, 166, 255, .5), rgba(85, 166, 255, .2)); box-shadow: inset 0 0 0 1px rgba(150, 205, 255, .42), inset 0 1px 0 rgba(255, 255, 255, .2);
+}
+@media (hover: hover) { .bot-tab .seg button:not([aria-selected="true"], [aria-checked="true"]):hover { background: rgba(255, 255, 255, .07); color: inherit; } }
+.bot-tab .bot-side .bot-search { padding: 8px 16px; }
+.bot-tab .bot-side .reason { border-color: rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06); }
+.bot-tab .bot-side select { border-color: rgba(255, 255, 255, .16); border-radius: 11px; background-color: rgba(255, 255, 255, .08); }
+.bot-tab .bot-side select option { background: #12233f; }
+
+/* listas */
+.bot-tab .bot-side .bet { padding: 12px 14px; }
+.bot-tab .bot-side .bet.placed { border-left: 3px solid var(--b-green); }
+.bot-tab .bot-side .bet.failed { border-left: 3px solid var(--b-red); }
+.bot-tab .bot-side .bet.open.picked { border-left: 3px solid var(--b-blue); }
+.bot-tab .bot-side .bet-house h4 { padding: 8px 12px; border-radius: 12px; background: rgba(14, 26, 54, .72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.bot-tab .bot-side .btn:not(.ghost, .danger) { color: #f2f8ff; border-color: rgba(150, 205, 255, .5); background: linear-gradient(135deg, rgba(85, 166, 255, .58), rgba(85, 166, 255, .26)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22); }
+.bot-tab .bot-side .btn:not(.ghost, .danger):hover { background: linear-gradient(135deg, rgba(85, 166, 255, .72), rgba(85, 166, 255, .38)); }
+.bot-tab .bot-side .miss-head { background: none; }
+
+/* placar ao vivo, calendário e dia escolhido: sem blocos opacos dentro do vidro */
+.bot-tab .bot-side .res-list > .ri.live:last-child { border-bottom: 1px solid rgba(255, 255, 255, .15); }
+.bot-tab .bot-side .sb { background: rgba(4, 10, 28, .34); }
+.bot-tab .bot-side .sb-ring circle:not(.v) { stroke: rgba(255, 255, 255, .13); }
+.bot-tab .bot-side .cal-nav { border-color: rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .07); }
+.bot-tab .bot-side .cal-day { border-radius: 10px; }
+.bot-tab .bot-side .cal-day.up { background: rgba(112, 221, 180, .2); }
+.bot-tab .bot-side .cal-day.down { background: rgba(255, 146, 156, .2); }
+.bot-tab .bot-side .res-day { border-color: rgba(255, 255, 255, .13); border-radius: 14px; background: rgba(4, 10, 28, .22); }
+.bot-tab .bot-side .res-day header { background: rgba(255, 255, 255, .06); }
+
+/* o brilho de fundo some aos poucos nas bordas, sem corte reto */
+.bot-tab :is(.bot-main, .bot-side)::before {
+  -webkit-mask: linear-gradient(90deg, transparent, #000 28px calc(100% - 28px), transparent), linear-gradient(transparent, #000 36px calc(100% - 60px), transparent); -webkit-mask-composite: source-in;
+  mask: linear-gradient(90deg, transparent, #000 28px calc(100% - 28px), transparent), linear-gradient(transparent, #000 36px calc(100% - 60px), transparent); mask-composite: intersect;
+}
+.bot-tab .bot-side.searching .side-switch button[aria-selected="true"] { color: var(--b-muted); }
+.bot-tab .bot-side :is(.miss-h, .res-sec-head), .bot-tab .bot-side > :is(#bot-open-box, #bot-live-box) .hint { padding: 0 4px; }
