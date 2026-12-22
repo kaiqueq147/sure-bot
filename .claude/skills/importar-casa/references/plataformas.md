@@ -14,6 +14,7 @@ apostas brasileiros são quase todos white-label: muda o domínio, a marca e um 
 | Apexium (broker) | `/config.js` com `__APEXIUM_CONFIG__`, API `user-api.<domínio>/public/trade/*` | `src/sources/apexium.ts` | Apexium | config, se for outra marca |
 | Kalshi (bolsa EUA) | `api.elections.kalshi.com/trade-api/v2`, pública sem chave; o site barra robô (Vercel 429), a API não | `src/sources/kalshi.ts` | Kalshi | config (séries por `SERIES_RE`) |
 | iolite / EVA (própria, Cloudflare) | `/static/iolite/`, imagens `evaplatform.tech`, API `/api/v1/lineup/events/<Esporte>/ordered?SegmentFilterId=live\|all` (impit passa) | `src/sources/jugabet.ts` | Jugabet | config, se for outra marca. Só o mercado principal tem preço por HTTP; o resto vem pelo websocket Centrifugo |
+| Pimba (própria, Vue + CloudFront) | `/api/sportsbook/public/v2/`, `/api/cms/api/v1/`, tema em `cloudfront.net/theme/ver/…/partners/<marca>/`; páginas com 202 do AWS WAF | `src/sources/pimba.ts` | Pimba | config, se for outra marca (`siteUrl`) |
 | Própria | nenhuma das acima | fonte nova | Chute da Sorte, fut365, Cloudbet, Stake, Thunderpick, Polymarket | fonte nova + teste |
 
 ## evoxgames: pergunte ao site qual sportsbook ele mostra
@@ -166,6 +167,27 @@ Fonte: `src/sources/jugabet.ts`. Outra marca da mesma plataforma entra só com `
 - Virtuais misturados no futebol: categoria "E-Futebol"/"E-Hóquei", torneios "ESportsBattle
   (2x6 mins)" e "Replays - …". Filtre por regex na categoria e no torneio.
 - Link do jogo: `/events/<slugA>_<slugB>_<id>`.
+
+## Pimba (API `/api/sportsbook/public/v2`)
+
+Fonte: `src/sources/pimba.ts`. O `partners/<marca>` do tema sugere outras marcas na mesma plataforma.
+
+- **202 com corpo pequeno e `challenge.js` de `token.awswaf.com` é desafio do AWS WAF, só nas páginas.**
+  A API JSON responde 200 sem token, daqui e do Railway. Para achar a API, abra a página no navegador
+  do Orca (`orca tab create`, depois `orca eval` com `performance.getEntriesByType('resource')`).
+- `sports?sportService=LIVE`: esportes com jogo ao vivo. `listing/tournaments-with-events?sportId=&sportService=LIVE|PREMATCH&offset=&limit=`:
+  jogos sem preço; `offset` e `limit` contam torneios, e a última página vem com menos que `limit`.
+- `events/main-markets?marketTypeIds=&eventIds=`: a linha principal de cada tipo, em lote (99 jogos passaram).
+  Aceita qualquer tipo do jogo, não só os de `filters/marketTypes`. As outras linhas só saem por jogo, em
+  `event/<id>/markets?offset=&limit=20`.
+- Mandante: `participants[].qualifier`, não a ordem. Linha do handicap: `specifiers` do **resultado**; no
+  esporte 92 a do mercado vem com o sinal trocado. Seleção fechada: `status: CLOSED`, com odd 1 ou menor.
+- eSports em dois esportes: 92 (provedor novo, ids 53028/53025/53034/52784/52840) e 26 (LSports, 48542…).
+  O mesmo jogo pode vir nos dois, com odds e nomes um pouco diferentes: fica o do 92.
+- MMA vem dentro do 17 (boxe): o torneio diz UFC, Oktagon, ACA; o boxe vem como "Fights".
+- Virtuais: região "E-Football", torneios "(E)" e "8 mins play", e a "Berserk League" (CS a cada 7 minutos).
+- Super Odds: `bet-cards?` (combinações em inglês, sem id do jogo; o jogo é achado pelos nomes).
+- LSports não quer dizer odds iguais: contra a Spartans, 7 iguais em 316 jogos.
 
 ## Bloqueio por país
 

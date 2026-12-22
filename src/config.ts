@@ -317,6 +317,24 @@ export const config = {
   },
 
   /**
+   * Pimba (pimba.io): plataforma própria, odds da LSports. A API JSON do site responde sem login e de
+   * qualquer país (só as páginas têm desafio do AWS WAF). Linha principal de cada mercado, ao vivo e
+   * pré-jogo, e as Super Odds. Ver sources/pimba.ts.
+   */
+  pimba: {
+    enabled: bool("PIMBA_ENABLED", true),
+    siteUrl: env("PIMBA_SITE_URL", "https://pimba.io"),
+    /** 1 futebol, 2 basquete, 3 tênis, 7 futebol americano, 8 beisebol, 17 boxe/MMA, 92 e 26 eSports */
+    sports: list("PIMBA_SPORTS", "92,26,1,2,3,7,8,17"),
+    liveIntervalMs: num("PIMBA_LIVE_INTERVAL_MS", 5_000),
+    prematchIntervalMs: num("PIMBA_PREMATCH_INTERVAL_MS", 300_000),
+    boostsIntervalMs: num("PIMBA_BOOSTS_INTERVAL_MS", 60_000),
+    gapMs: num("PIMBA_GAP_MS", 150),
+    staleMs: num("PIMBA_STALE_MS", 60_000),
+    commissionPct: num("PIMBA_COMMISSION_PCT", 0),
+  },
+
+  /**
    * Kalshi (kalshi.com): bolsa de previsão dos EUA, contratos Sim/Não de US$ 1. API REST pública de
    * leitura, sem chave. Séries de eSports descobertas por `/series?tags=Esports` (ver SERIES_RE em
    * sources/kalshi.ts). Taxa de taker: 0,07·p·(1−p) por contrato, vezes o fee_multiplier da série.

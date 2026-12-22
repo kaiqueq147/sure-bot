@@ -98,6 +98,10 @@ Faça todos estes passos antes de dizer que a casa está pronta.
 
 ## Subir
 
+`.env.example` e `package.json` costumam ter mudanças de outra aba. Para levar só as suas linhas, aplique a
+edição no arquivo e também na versão do `HEAD`, e ponha esta no índice com `git hash-object -w --stdin` e
+`git update-index --cacheinfo 100644,<sha>,<arquivo>`.
+
 Suba sem perguntar depois de validar (regra do usuário, salvo se ele mandar esperar). Faça
 `git add` arquivo por arquivo, nunca `-A`: outros agentes deixam arquivos soltos no repo
 (`test-out.txt`, `.unslop-anything/`). Commit, depois

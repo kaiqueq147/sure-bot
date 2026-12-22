@@ -23,6 +23,7 @@ export const BOOK_NAMES: Record<BookId, string> = {
   apexium: 'Apexium',
   kalshi: 'Kalshi',
   jugabet: 'Jugabet',
+  pimba: 'Pimba',
 };
 
 export const bookName = (book: BookId): string => BOOK_NAMES[book] ?? book;

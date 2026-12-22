@@ -26,6 +26,7 @@ const FINGERPRINTS = [
   ['invisiblesport / metagrator', /invisiblesport|metagrator/i, 'agregador de cassino; o sportsbook costuma ser outro (ver as linhas acima)'],
   ['Next.js (plataforma própria?)', /\/_next\/static/i, 'procure rotas /api/* nos chunks (_next/static/chunks/app/...)'],
   ['iolite / EVA (Jugabet)', /\/static\/iolite\/|evaplatform\.tech/i, 'JugabetSource: GET /api/v1/lineup/events/<Esporte>/ordered?SegmentFilterId=live|all. Ver plataformas.md#iolite'],
+  ['Pimba (API /api/sportsbook/public/v2)', /\/theme\/ver\/\d+\/partners\//i, 'PimbaSource: config com outro siteUrl. Ver plataformas.md#pimba'],
   ['Cloudflare', /cf-ray|__cf_bm|challenge-platform/i, 'use impit; Turnstile -> captcha-2captcha'],
   ['Kasada', /x-kpsdk|kpsdk/i, 'impit + sessão aquecida; ver cloudflare-access'],
 ];
@@ -53,6 +54,11 @@ for (const path of ['/', extraPath, '/sports', '/esportes', '/sportsbook', '/pt-
 const html = Object.values(pages).map((p) => p.text).join('\n');
 const headerDump = Object.values(pages).map((p) => JSON.stringify(p.headers)).join('\n');
 if (!html) {
+  if (Object.keys(pages).length === 0) {
+    // Desafio do AWS WAF (202) só nas páginas: o manifest costuma abrir, e a API da Pimba responde sem token.
+    const api = await get(`${site}/api/sportsbook/public/v2/sports?sportService=LIVE`);
+    if (api.status === 200 && api.text.includes('"sports"')) console.log('\nPLATAFORMA: Pimba (API /api/sportsbook/public/v2 responde). Ver plataformas.md#pimba');
+  }
   console.log('\nNenhuma página veio com 200. Isso é fingerprint, não bloqueio: rode o probe da skill cloudflare-access (impit).');
   process.exit(1);
 }
