@@ -104,8 +104,6 @@
 .bot-tab .seg { display: inline-flex; border: 1px solid var(--b-line-strong); border-radius: 10px; overflow: hidden; }
 .bot-tab .seg button { min-height: 40px; padding: 6px 12px; border: 0; background: transparent; cursor: pointer; color: var(--b-muted); white-space: nowrap; font: inherit; }
 .bot-tab .seg button[aria-selected="true"] { background: var(--b-fill); color: inherit; font-weight: 600; box-shadow: inset 0 -2px 0 var(--b-blue); }
-.bot-tab .totals { margin: 0 0 10px; color: var(--b-muted); font-size: 14px; }
-.bot-tab .totals b { color: var(--text, #f3f7ff); }
 .bot-tab .bets { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .bot-tab .bet { border: 1px solid var(--b-line); border-radius: 12px; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
 .bot-tab .bet-ev { font-weight: 600; overflow-wrap: anywhere; }
@@ -276,7 +274,6 @@
 .bot-tab .bot-issues li { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .bot-tab .bot-issues li .book-ico { margin-top: 2px; flex: none; }
 .bot-tab .bot-issues small { display: block; color: var(--b-muted); font-size: 12px; overflow-wrap: anywhere; }
-.bot-tab .bet-house h4 .house-sum { margin-left: auto; font: 600 13px/1 system-ui, sans-serif; color: var(--b-green); font-variant-numeric: tabular-nums; }
 .bot-tab .box-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* Resultados: resumo, em andamento (ao vivo) e encerradas por dia */
@@ -452,9 +449,5 @@
   .bot-tab .cal-day b { font-size: 13px; }
 }
 
-/* Abas da direita: cinco no computador; no celular quebram em duas linhas */
-@media (max-width: 560px) {
-  .bot-tab .side-switch { flex-wrap: wrap; }
-  .bot-tab .side-switch button { flex: 1 1 30%; }
-}
 @media (min-width: 1180px) { .bot-tab .bot-side .live-scroll { max-height: max(280px, calc(100dvh - 250px)); overflow-y: auto; padding-right: 6px; } }
+@media (max-width: 560px) { .bot-tab .pick-seg { display: grid; grid-template-columns: 1fr 1fr; } }

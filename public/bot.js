@@ -73,26 +73,35 @@
   </div>
   <aside class="bot-side">
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
-      <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas</button>
-      <button type="button" role="tab" data-view="live" aria-selected="false" aria-controls="bot-live-box">Ao vivo <span class="n" id="bot-n-live">0</span></button>
+      <button type="button" role="tab" data-view="live" aria-selected="true" aria-controls="bot-live-box">Abertas <span class="n" id="bot-n-live">0</span></button>
+      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Para pegar <span class="n" id="bot-n-open">0</span></button>
       <button type="button" role="tab" data-view="results" aria-selected="false" aria-controls="bot-results-box">Resultados</button>
       <button type="button" role="tab" data-view="rank" aria-selected="false" aria-controls="bot-rank-box">Ranking</button>
-      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas <span class="n" id="bot-n-open">0</span></button>
     </div>
     <section class="box" id="bot-open-box" hidden>
       <div class="box-head">
-        <h3>Aumentadas abertas</h3>
-        <div class="seg" role="tablist" aria-label="Filtrar aumentadas abertas">
+        <h3>Apostas para pegar</h3>
+        <div class="seg pick-seg" role="tablist" aria-label="Filtrar apostas para pegar">
           <button type="button" role="tab" data-of="good" aria-selected="true">Boas <span class="n" id="bot-n-good">0</span></button>
           <button type="button" role="tab" data-of="picked" aria-selected="false">Escolhidas <span class="n" id="bot-n-picked">0</span></button>
           <button type="button" role="tab" data-of="all" aria-selected="false">Todas</button>
+          <button type="button" role="tab" data-of="missed" aria-selected="false">Não pegas <span class="n" id="bot-n-missed">0</span></button>
         </div>
       </div>
+      <div id="bot-open-pane">
       <div class="reasons" id="bot-open-sites" role="group" aria-label="Filtrar por casa"></div>
       <ul class="bets" id="bot-open"></ul>
       <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Valor = chance × odd aumentada − 1. A chance junta a odd normal sem a margem da casa, as outras casas (quando há) e os jogos recentes. Boa = passa do valor mínimo que você escolheu; sem histórico ou com margem estimada, o mínimo sobe 3 pontos.</p>
+      </div>
+      <div id="bot-missed-pane" hidden>
+        <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
+        <div class="reasons" id="bot-bet-sites" role="group" aria-label="Filtrar não pegas por casa"></div>
+        <div class="reasons" id="bot-reasons" role="group" aria-label="Filtrar por motivo"></div>
+        <ul class="bets" id="bot-bets"></ul>
+        <p class="hint">Últimos 7 dias: as recusadas pela casa, as que o bot ainda vai tentar de novo e as aumentadas de agora que ficaram de fora pelo seu ajuste.</p>
+      </div>
     </section>
-    <section class="box" id="bot-live-box" hidden>
+    <section class="box" id="bot-live-box">
       <div id="bot-live-body"></div>
     </section>
     <section class="box" id="bot-results-box" hidden>
@@ -119,30 +128,13 @@
       </div>
       <div id="bot-rank-body"></div>
     </section>
-    <section class="box" id="bot-bets-box">
-      <div class="box-head">
-        <h3>Apostas</h3>
-        <div class="seg" role="tablist" aria-label="Filtrar apostas">
-          <button type="button" role="tab" data-f="placed" aria-selected="true">Pegas <span class="n" id="bot-n-placed">0</span></button>
-          <button type="button" role="tab" data-f="missed" aria-selected="false">Não pegas <span class="n" id="bot-n-missed">0</span></button>
-          <button type="button" role="tab" data-f="all" aria-selected="false">Todas</button>
-        </div>
-      </div>
-      <label class="check closed-toggle" id="bot-closed-wrap" hidden><input type="checkbox" id="bot-show-closed" /> Mostrar pendentes encerradas <span class="n" id="bot-n-closed">0</span></label>
-      <p class="totals" id="bot-totals"></p>
-      <div class="reasons" id="bot-bet-sites" role="group" aria-label="Filtrar apostas por casa"></div>
-      <div class="reasons" id="bot-reasons"></div>
-      <ul class="bets" id="bot-bets"></ul>
-      <p class="hint">Últimos 7 dias. "Não pegas" mostra as recusadas pela casa, as que ainda vão ser tentadas de novo e as aumentadas abertas agora que ficaram de fora pelo seu ajuste.</p>
-    </section>
   </aside>
 </div>`;
 
   let state = null;
-  let filter = 'placed';
   /** Mostrar as pendentes cuja aumentada já fechou na casa (o bot não tenta mais) */
   let showClosed = false;
-  /** Casa escolhida em "Apostas" (null = todas) */
+  /** Casa escolhida em "Não pegas" (null = todas) */
   let betSite = null;
   let view = null;
   let openFilter = 'good';
@@ -152,11 +144,11 @@
   const openCfg = new Set();
   /** Filtro de motivo na lista de não pegas */
   let reasonFilter = null;
-  /** Casa escolhida em "Aumentadas" (null = todas) */
+  /** Casa escolhida em "Para pegar" (null = todas) */
   let openSite = null;
   /** Painel "Resultados": linhas do servidor, período ('today', '7', '30', 'all') e casa escolhida */
   let results = null;
-  /** Painel "Ao vivo": apostas que a casa ainda não fechou, de qualquer data */
+  /** Painel "Abertas": apostas que a casa ainda não fechou, de qualquer data */
   let liveRows = null;
   let liveSeq = 0;
   let resPeriod = '30';
@@ -260,7 +252,7 @@
     $('tab-bot').classList.toggle('manual', s.mode === 'manual');
     $('bot-mode-hint').textContent =
       s.mode === 'manual'
-        ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Aumentadas", sozinho e no máximo da promoção.'
+        ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Para pegar", sozinho e no máximo da promoção.'
         : 'Automático: o bot aposta nas aumentadas com uma das odds alvo. Você também pode escolher outras à mão.';
     $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
     $('bot-model-filter').checked = s.modelFilter;
@@ -386,34 +378,28 @@
     const live = state.bets.filter((b) => !isSettled(b));
     const closed = live.filter(isClosed);
     const bets = showClosed ? live : live.filter((b) => !isClosed(b));
-    const placed = bets.filter((b) => b.status === 'placed');
+    const placed = live.filter((b) => b.status === 'placed');
     const ignored = state.ignored.map((x) => ({ ...x, status: 'ignored', at: null, stake: null, accountId: null, active: true }));
     const missed = [...bets.filter((b) => b.status !== 'placed'), ...ignored];
-    return { placed, missed, all: [...bets, ...ignored], closed };
+    return { placed, missed, closed };
   }
 
   const LABEL = { placed: 'Pega', failed: 'Não pega', pending: 'Vai tentar de novo', skipped: 'Não pega', ignored: 'Fora do ajuste' };
   /** Motivo agrupado (sem números variáveis): "odd diferente do alvo (1.50)" -> "odd diferente do alvo" */
   const reasonKey = (b) => String(b.reason ?? LABEL[b.status] ?? '').replace(/\s*\(.*\)\s*$/, '').replace(/^odd [\d.,]+ /, 'odd ');
 
+  /** "Não pegas", dentro de "Para pegar". */
   function renderBets() {
     const groups = betItems();
-    $('bot-closed-wrap').hidden = !groups.closed.length || filter === 'placed';
+    $('bot-closed-wrap').hidden = !groups.closed.length;
     $('bot-n-closed').textContent = groups.closed.length;
     $('bot-show-closed').checked = showClosed;
-    $('bot-n-placed').textContent = groups.placed.length;
     if (!liveRows) $('bot-n-live').textContent = new Set(groups.placed.map((b) => b.listingId)).size;
     $('bot-n-missed').textContent = groups.missed.length;
-    // Filtro por casa (dentro de Pegas/Não pegas/Todas)
-    $('bot-bet-sites').innerHTML = siteChips(groups[filter], betSite);
-    const inSite = (list) => (betSite ? list.filter((b) => b.site === betSite) : list);
-    const placed = inSite(groups.placed);
-    const total = placed.reduce((s, b) => s + (b.stake || 0), 0);
-    const ret = placed.reduce((s, b) => s + (b.stake || 0) * b.odds, 0);
-    $('bot-totals').innerHTML = filter !== 'missed' && placed.length ? `Apostado <b>${brl(total)}</b> · retorno possível <b>${brl(ret)}</b>` : '';
+    $('bot-bet-sites').innerHTML = siteChips(groups.missed, betSite);
     // Não pegas: resumo por motivo, clicável para filtrar.
-    let items = inSite(groups[filter]);
-    if (filter === 'missed' && items.length) {
+    let items = betSite ? groups.missed.filter((b) => b.site === betSite) : groups.missed;
+    if (items.length) {
       const counts = new Map();
       for (const b of items) counts.set(reasonKey(b), (counts.get(reasonKey(b)) ?? 0) + 1);
       if (reasonFilter && !counts.has(reasonFilter)) reasonFilter = null;
@@ -426,20 +412,15 @@
     const accName = (id) => state.accounts.find((x) => x.id === id)?.login ?? '';
     const card = (b) => `<li class="bet ${b.status}${isClosed(b) ? ' closed' : ''}">
   <div class="bet-ev"><a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.eventName)}</a></div>
-  <div class="bet-odds"><strong>${odd(b.odds)}</strong>${b.stake != null && b.status === 'placed' ? `<small>${brl(b.stake)}</small>` : ''}</div>
+  <div class="bet-odds"><strong>${odd(b.odds)}</strong></div>
   <div class="bet-sel">${esc(b.market)} · ${esc(b.selection)}</div>
   <div class="bet-foot">${isClosed(b) ? '<span class="tag closed">Encerrada</span>' : `<span class="tag ${b.status}">${LABEL[b.status] ?? b.status}</span>`}${b.reason ? `<span>${esc(b.reason)}</span>` : ''}${b.accountId ? `<span>${esc(accName(b.accountId))}</span>` : ''}${b.at ? `<span>${when(b.at)}</span>` : b.startTime ? `<span>jogo ${when(b.startTime)}</span>` : ''}</div>
 </li>`;
-    // Pegas: o título de cada casa traz quanto foi apostado nela.
-    const staked = (list) => {
-      const v = list.filter((b) => b.status === 'placed').reduce((sum, b) => sum + (b.stake || 0), 0);
-      return v ? `<small class="house-sum">${brl(v)}</small>` : '';
-    };
     $('bot-bets').innerHTML = items.length
-      ? bySiteHtml(items.slice(0, 300), card, staked)
+      ? bySiteHtml(items.slice(0, 300), card)
       : betSite
         ? `<li class="bot-empty">Nada na ${esc(siteName(betSite))} neste filtro.</li>`
-        : `<li class="bot-empty">${filter === 'placed' ? (state.bets.some(isSettled) ? 'Nenhuma aposta em aberto. As já resolvidas ficam em Resultados.' : 'Nenhuma aposta feita ainda.') : 'Nada por aqui.'}</li>`;
+        : '<li class="bot-empty">Nada ficou de fora nos últimos 7 dias.</li>';
   }
 
   const pct = (v, digits = 0) => (v == null ? '—' : `${(v * 100).toFixed(digits).replace('.', ',')}%`);
@@ -462,7 +443,9 @@
 
   function openItems() {
     const all = state.open ?? [];
-    return { all, good: all.filter((o) => o.analysis && !o.analysis.blocked), picked: all.filter((o) => o.picked) };
+    // Boas: passam na regra e ainda falta conta para apostar; a de maior valor primeiro.
+    const good = all.filter((o) => o.analysis && !o.analysis.blocked && !(o.placed && o.placed >= o.accounts)).sort((a, b) => (b.analysis.ev ?? 0) - (a.analysis.ev ?? 0));
+    return { all, good, picked: all.filter((o) => o.picked) };
   }
 
   /** Ordem das casas: a da lista de sites (casas fora da lista no fim) */
@@ -504,9 +487,12 @@
 
   function renderOpen() {
     const g = openItems();
-    $('bot-n-open').textContent = g.all.length;
+    $('bot-n-open').textContent = g.good.length;
     $('bot-n-good').textContent = g.good.length;
     $('bot-n-picked').textContent = g.picked.length;
+    $('bot-open-pane').hidden = openFilter === 'missed';
+    $('bot-missed-pane').hidden = openFilter !== 'missed';
+    if (openFilter === 'missed') return;
     const all = g[openFilter];
     // Filtro por casa: contagem de cada casa dentro do filtro atual (Boas/Escolhidas/Todas).
     $('bot-open-sites').innerHTML = siteChips(all, openSite);
@@ -532,14 +518,13 @@
       ? bySiteHtml(items.slice(0, 200), card)
       : openSite
         ? `<li class="bot-empty">Nada na ${esc(siteName(openSite))} neste filtro agora.</li>`
-        : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma aumentada aberta com análise boa agora.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
+        : `<li class="bot-empty">${openFilter === 'good' ? 'Nenhuma boa para pegar agora. Veja "Todas" para as outras aumentadas.' : openFilter === 'picked' ? 'Você ainda não escolheu nenhuma.' : 'Nenhuma aumentada aberta nos sites do bot.'}</li>`;
   }
 
   function setView(v) {
     view = v;
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.setAttribute('aria-selected', String(b.dataset.view === v));
     $('bot-open-box').hidden = v !== 'open';
-    $('bot-bets-box').hidden = v !== 'bets';
     $('bot-live-box').hidden = v !== 'live';
     $('bot-results-box').hidden = v !== 'results';
     if (v === 'live') loadLive();
@@ -554,7 +539,7 @@
     renderAccounts();
     renderBets();
     renderOpen();
-    if (!view) setView('bets');
+    if (!view) setView('live');
   }
 
   async function load() {
@@ -617,22 +602,19 @@
     if (seq === resSeq) renderResults();
   }
 
-  /** Apostas em andamento. Na primeira vez mostra o que já sabe e depois confere na casa (mais lento). */
+  /** Apostas em andamento (o servidor confere na casa sozinho e avisa quando fecha). */
   async function loadLive() {
-    const first = !liveRows;
     const seq = ++liveSeq;
-    if (first) renderLive();
+    if (!liveRows) renderLive();
     try {
-      for (const check of first ? [false, true] : [false]) {
-        const r = await api('bot-results', { since: 0, open: true, check });
-        if (seq !== liveSeq || !r) return;
-        liveRows = r.rows;
-        renderLive();
-      }
+      const r = await api('bot-results', { since: 0, open: true });
+      if (seq !== liveSeq || !r) return;
+      liveRows = r.rows;
+      renderLive();
     } catch (err) {
       if (seq !== liveSeq) return;
       showMsg(err.message);
-      if (!liveRows) $('bot-live-body').innerHTML = '<p class="bot-empty">Não deu para carregar as apostas em andamento. Tenta de novo em 30 segundos.</p>';
+      if (!liveRows) $('bot-live-body').innerHTML = '<p class="bot-empty">Não deu para carregar as apostas abertas. Tenta de novo em 30 segundos.</p>';
     }
   }
 
@@ -645,7 +627,7 @@
     const open = groupBets(liveRows).filter((g) => g.result === 'open');
     $('bot-n-live').textContent = open.length;
     const scroll = body.querySelector('.live-scroll')?.scrollTop ?? 0;
-    body.innerHTML = `<div class="live-scroll">${openHtml(open) || '<p class="bot-empty">Nenhuma aposta em andamento agora. As que já terminaram ficam em Resultados.</p>'}</div>`;
+    body.innerHTML = `<div class="live-scroll">${openHtml(open) || '<p class="bot-empty">Nenhuma aposta aberta agora. As que já terminaram ficam em Resultados.</p>'}</div>`;
     body.querySelector('.live-scroll').scrollTop = scroll;
   }
 
@@ -703,7 +685,7 @@
   let liveTick;
   let endTimer;
 
-  /** A aba Ao vivo está na tela: o servidor manda o ao vivo (preferência do websocket). */
+  /** A aba Abertas está na tela: o servidor manda o ao vivo (preferência do websocket). */
   const liveWanted = () => mounted && !$('tab-bot').hidden && view === 'live' && !document.hidden;
 
   /** Segundos do cronômetro agora (corre a partir de quando o ao vivo chegou). */
@@ -794,13 +776,16 @@
     return `<div class="sb ${esc(g.live?.state ?? 'wait')}">${side(0)}${mid}${side(1)}</div>`;
   }
 
+  /** Mais de uma conta na casa: diz em qual delas a aposta está. */
+  const oneAccount = (g) => (g.accounts[0] && state.accounts.filter((a) => a.site === g.site).length > 1 ? ` · ${esc(g.accounts[0])}` : '');
+
   function openItemHtml(g, now = Date.now()) {
     return `<li class="ri live" data-lid="${esc(g.listingId)}">
   ${boardHtml(g, now)}
   <div class="ri-bet">
     <div class="ri-head"><a class="ri-title" href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.label)}</a><span class="ri-odd">${odd(g.odds)}</span></div>
     ${liveStatusHtml(g, now)}
-    <div class="ri-meta">${icon(g.site, 14)} ${esc(siteName(g.site))}${accountsHtml(g)} · ${brl(g.stake)} → ${brl(g.ret)}</div>
+    <div class="ri-meta">${icon(g.site, 14)} ${esc(siteName(g.site))}${accountsHtml(g) || oneAccount(g)} · ${brl(g.stake)} → ${brl(g.ret)}</div>
   </div>
 </li>`;
   }
@@ -824,8 +809,8 @@
     const realtime = liveWanted() && liveNow.size > 0;
     const last = Math.max(0, ...items.map((g) => g.checkedAt ?? 0));
     const note = realtime ? '<span class="live-dot">ao vivo</span>' : last ? ` · atualizado ${hhmm(last)}` : '';
-    return `<section class="res-sec" aria-label="Em andamento">
-  <div class="res-sec-head"><h4>Em andamento <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo${realtime ? ' · ' : ''}${note}</span></div>
+    return `<section class="res-sec" aria-label="Apostas abertas">
+  <div class="res-sec-head"><h4>Apostas abertas <span class="n">${items.length}</span></h4><span class="res-note">${brl(inPlay)} em jogo, pode voltar ${brl(items.reduce((s, g) => s + g.ret, 0))}${realtime ? ' · ' : ''}${note}</span></div>
   <ul class="res-list">${items.map((g) => openItemHtml(g, now)).join('')}</ul>
 </section>`;
   }
@@ -988,7 +973,7 @@
       acc.pending = a.pending ?? 0;
     }
     const after = balancesNow();
-    // Apostas (aba Apostas) e Resultados: troca só as linhas destas apostas.
+    // Abertas, Não pegas e Resultados: troca só as linhas destas apostas.
     for (const b of bets) {
       const sb = state.bets.find((x) => x.id === b.id);
       if (sb) {
@@ -1523,7 +1508,7 @@ ${dayHtml(sel, days.get(sel))}`;
     for (const b of document.querySelectorAll('#tab-bot [data-mode]'))
       b.addEventListener('click', async () => {
         if (b.dataset.mode === state.settings.mode) return;
-        await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas".' : 'Modo automático.');
+        await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Para pegar".' : 'Modo automático.');
       });
     $('bot-model-filter').addEventListener('change', (e) =>
       act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas com valor.' : 'Filtro de valor desligado.'),
@@ -1602,15 +1587,6 @@ ${dayHtml(sel, days.get(sel))}`;
       rankOrigin = e.target.value;
       renderRank();
     });
-
-    const segs = document.querySelectorAll('#tab-bot [data-f]');
-    for (const b of segs) {
-      b.addEventListener('click', () => {
-        filter = b.dataset.f;
-        for (const x of segs) x.setAttribute('aria-selected', String(x === b));
-        if (state) renderBets();
-      });
-    }
   }
 
   /** Aba aberta: monta na primeira vez, carrega e atualiza a cada 30 s enquanto ela estiver na tela. */
