@@ -384,6 +384,10 @@ test('resultados: lê green, red e aberta na casa, calcula o lucro e confere a a
   assert.equal(await bot.checkResults(now + 60_000), 0, 'conferida há pouco');
   assert.equal(await bot.checkResults(now + 11 * 60_000), 1);
   assert.equal((await bot.results(1)).rows.find((r) => r.eventName === 'E vs F')!.profit, 20);
+  // Aba "Ao vivo": só as que a casa ainda não fechou.
+  const all = (await bot.results(1)).rows;
+  assert.deepEqual((await bot.results(1, { open: true })).rows.map((r) => r.id), all.filter((r) => r.result === 'open').map((r) => r.id));
+  assert.ok(all.some((r) => r.result === 'open') && all.some((r) => r.result !== 'open'));
   store.close();
 });
 

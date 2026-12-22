@@ -894,16 +894,16 @@ export class BoostBot {
   /**
    * Painel "Resultados" e a planilha: as apostas pegas pelo bot desde `since` (ms; 0 = todas) ou nos
    * últimos `days` dias, com o resultado lido na casa e o lucro. `check` confere antes as que estão
-   * sem resultado.
+   * sem resultado. `open` manda só as que a casa ainda não fechou (aba "Ao vivo").
    */
-  async results(userId: number, body: { since?: unknown; days?: unknown; check?: unknown } = {}) {
+  async results(userId: number, body: { since?: unknown; days?: unknown; check?: unknown; open?: unknown } = {}) {
     const days = Number(body.days) > 0 ? Math.min(Number(body.days), 3650) : 0;
     const since = Number(body.since) > 0 ? Number(body.since) : days ? Date.now() - days * 86_400_000 : 0;
     if (body.check) await this.checkResults(Date.now(), userId, 60);
     // As apostas feitas à mão na casa entram junto: com `check` espera ler; senão lê em segundo plano.
     if (body.check) await this.syncHistory(userId, since).catch((err) => log.warn('histórico das contas falhou', err));
     else if (Date.now() - (this.historyAt.get(userId) ?? 0) > 60_000) void this.syncHistory(userId, since).catch((err) => log.warn('histórico das contas falhou', err));
-    const bets = this.store.bets(userId, since, 10_000).filter((b) => b.status === 'placed');
+    const bets = this.store.bets(userId, since, 10_000).filter((b) => b.status === 'placed' && (!body.open || b.result == null || b.result === 'open'));
     const models = this.store.models([...new Set(bets.map((b) => b.listingId))]);
     const logins = new Map(this.store.accounts(userId).map((a) => [a.id, a.login]));
     const rows = bets.map((b) => {

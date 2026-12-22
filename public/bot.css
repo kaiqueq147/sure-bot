@@ -451,3 +451,10 @@
   .bot-tab .res-day header { padding: 10px; }
   .bot-tab .cal-day b { font-size: 13px; }
 }
+
+/* Abas da direita: cinco no computador; no celular quebram em duas linhas */
+@media (max-width: 560px) {
+  .bot-tab .side-switch { flex-wrap: wrap; }
+  .bot-tab .side-switch button { flex: 1 1 30%; }
+}
+@media (min-width: 1180px) { .bot-tab .bot-side .live-scroll { max-height: max(280px, calc(100dvh - 250px)); overflow-y: auto; padding-right: 6px; } }

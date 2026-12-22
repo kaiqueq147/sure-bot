@@ -73,10 +73,11 @@
   </div>
   <aside class="bot-side">
     <div class="seg side-switch" role="tablist" aria-label="Painel da direita">
-      <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas do bot</button>
+      <button type="button" role="tab" data-view="bets" aria-selected="true" aria-controls="bot-bets-box">Apostas</button>
+      <button type="button" role="tab" data-view="live" aria-selected="false" aria-controls="bot-live-box">Ao vivo <span class="n" id="bot-n-live">0</span></button>
       <button type="button" role="tab" data-view="results" aria-selected="false" aria-controls="bot-results-box">Resultados</button>
       <button type="button" role="tab" data-view="rank" aria-selected="false" aria-controls="bot-rank-box">Ranking</button>
-      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas abertas <span class="n" id="bot-n-open">0</span></button>
+      <button type="button" role="tab" data-view="open" aria-selected="false" aria-controls="bot-open-box">Aumentadas <span class="n" id="bot-n-open">0</span></button>
     </div>
     <section class="box" id="bot-open-box" hidden>
       <div class="box-head">
@@ -90,6 +91,9 @@
       <div class="reasons" id="bot-open-sites" role="group" aria-label="Filtrar por casa"></div>
       <ul class="bets" id="bot-open"></ul>
       <p class="hint">"Apostar" faz o bot apostar essa aumentada em todas as suas contas ativas do site, mesmo no modo manual e fora da odd alvo. Valor = chance × odd aumentada − 1. A chance junta a odd normal sem a margem da casa, as outras casas (quando há) e os jogos recentes. Boa = passa do valor mínimo que você escolheu; sem histórico ou com margem estimada, o mínimo sobe 3 pontos.</p>
+    </section>
+    <section class="box" id="bot-live-box" hidden>
+      <div id="bot-live-body"></div>
     </section>
     <section class="box" id="bot-results-box" hidden>
       <div class="res-controls">
@@ -148,10 +152,13 @@
   const openCfg = new Set();
   /** Filtro de motivo na lista de não pegas */
   let reasonFilter = null;
-  /** Casa escolhida em "Aumentadas abertas" (null = todas) */
+  /** Casa escolhida em "Aumentadas" (null = todas) */
   let openSite = null;
   /** Painel "Resultados": linhas do servidor, período ('today', '7', '30', 'all') e casa escolhida */
   let results = null;
+  /** Painel "Ao vivo": apostas que a casa ainda não fechou, de qualquer data */
+  let liveRows = null;
+  let liveSeq = 0;
   let resPeriod = '30';
   /** Calendário das encerradas: mês aberto ("2026-12") e dia ("2026-12-21") escolhidos; null = o mais recente */
   let calMonth = null;
@@ -253,7 +260,7 @@
     $('tab-bot').classList.toggle('manual', s.mode === 'manual');
     $('bot-mode-hint').textContent =
       s.mode === 'manual'
-        ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Aumentadas abertas", sozinho e no máximo da promoção.'
+        ? 'Manual: o bot só aposta nas aumentadas que você escolher em "Aumentadas", sozinho e no máximo da promoção.'
         : 'Automático: o bot aposta nas aumentadas com uma das odds alvo. Você também pode escolher outras à mão.';
     $('bot-filter-row').hidden = s.mode === 'manual' || !state.model;
     $('bot-model-filter').checked = s.modelFilter;
@@ -395,6 +402,7 @@
     $('bot-n-closed').textContent = groups.closed.length;
     $('bot-show-closed').checked = showClosed;
     $('bot-n-placed').textContent = groups.placed.length;
+    if (!liveRows) $('bot-n-live').textContent = new Set(groups.placed.map((b) => b.listingId)).size;
     $('bot-n-missed').textContent = groups.missed.length;
     // Filtro por casa (dentro de Pegas/Não pegas/Todas)
     $('bot-bet-sites').innerHTML = siteChips(groups[filter], betSite);
@@ -532,7 +540,9 @@
     for (const b of document.querySelectorAll('#tab-bot [data-view]')) b.setAttribute('aria-selected', String(b.dataset.view === v));
     $('bot-open-box').hidden = v !== 'open';
     $('bot-bets-box').hidden = v !== 'bets';
+    $('bot-live-box').hidden = v !== 'live';
     $('bot-results-box').hidden = v !== 'results';
+    if (v === 'live') loadLive();
     $('bot-rank-box').hidden = v !== 'rank';
     if (v === 'rank') loadRank();
     if (v === 'results') loadResults(!results);
@@ -551,6 +561,7 @@
     try {
       state = await api('bot');
       if (state) render();
+      if (state && view === 'live') loadLive();
       if (state && view === 'results') loadResults(false);
       if (state && view === 'rank') loadRank();
     } catch (err) {
@@ -604,6 +615,38 @@
     }
     if (check) resChecking = false;
     if (seq === resSeq) renderResults();
+  }
+
+  /** Apostas em andamento. Na primeira vez mostra o que já sabe e depois confere na casa (mais lento). */
+  async function loadLive() {
+    const first = !liveRows;
+    const seq = ++liveSeq;
+    if (first) renderLive();
+    try {
+      for (const check of first ? [false, true] : [false]) {
+        const r = await api('bot-results', { since: 0, open: true, check });
+        if (seq !== liveSeq || !r) return;
+        liveRows = r.rows;
+        renderLive();
+      }
+    } catch (err) {
+      if (seq !== liveSeq) return;
+      showMsg(err.message);
+      if (!liveRows) $('bot-live-body').innerHTML = '<p class="bot-empty">Não deu para carregar as apostas em andamento. Tenta de novo em 30 segundos.</p>';
+    }
+  }
+
+  function renderLive() {
+    const body = $('bot-live-body');
+    if (!liveRows) {
+      body.innerHTML = '<p class="bot-empty">Carregando…</p>';
+      return;
+    }
+    const open = groupBets(liveRows).filter((g) => g.result === 'open');
+    $('bot-n-live').textContent = open.length;
+    const scroll = body.querySelector('.live-scroll')?.scrollTop ?? 0;
+    body.innerHTML = `<div class="live-scroll">${openHtml(open) || '<p class="bot-empty">Nenhuma aposta em andamento agora. As que já terminaram ficam em Resultados.</p>'}</div>`;
+    body.querySelector('.live-scroll').scrollTop = scroll;
   }
 
   /** A mesma aposta em várias contas vira uma linha só, com os valores somados. */
@@ -660,8 +703,8 @@
   let liveTick;
   let endTimer;
 
-  /** A aba Resultados está na tela: o servidor manda o ao vivo (preferência do websocket). */
-  const liveWanted = () => mounted && !$('tab-bot').hidden && view === 'results' && !document.hidden;
+  /** A aba Ao vivo está na tela: o servidor manda o ao vivo (preferência do websocket). */
+  const liveWanted = () => mounted && !$('tab-bot').hidden && view === 'live' && !document.hidden;
 
   /** Segundos do cronômetro agora (corre a partir de quando o ao vivo chegou). */
   function timerSecs(t, recv) {
@@ -805,7 +848,7 @@
       if (!liveNow.has(it.listingId)) fresh = true;
       liveNow.set(it.listingId, { live: it.live, recv: now });
       const g = openGroups.get(it.listingId);
-      const li = g && document.querySelector(`#bot-res-body li.ri[data-lid="${CSS.escape(it.listingId)}"]`);
+      const li = g && document.querySelector(`#bot-live-body li.ri[data-lid="${CSS.escape(it.listingId)}"]`);
       if (!g || !li) continue;
       g.live = it.live;
       g.liveRecv = now;
@@ -855,9 +898,9 @@
       if (/Encerrado/.test(l.clock ?? '') && !/Encerrado/.test(prev.clock ?? '')) ended = true;
     }
     // Primeira vez com ao vivo: redesenha para o selo "ao vivo" e a ordem.
-    if (fresh && msg.full !== true && results) renderResults();
+    if (fresh && msg.full !== true && liveRows) renderLive();
     // Jogo acabou: o servidor confere na casa sozinho e avisa (bot-settled); aqui só recarrega por garantia.
-    if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadResults(false)), 90_000);
+    if (ended && !endTimer) endTimer = setTimeout(() => ((endTimer = undefined), loadLive()), 90_000);
   }
 
   /** Quanto cada time subiu no placar ("98:95" -> "100:95" = [2, 0]). */
@@ -933,7 +976,7 @@
           body: `${g.selection} @ ${odd(g.odds)} · ${vsName(g.eventName)}${g.n > 1 ? ` · ${g.n} contas` : ''}${g.provisional && good ? ' · a casa ainda vai pagar' : ''}`,
           badge: g.provisional ? (good ? 'Green' : 'Red') : (RES[g.result] ?? g.result),
         });
-      const li = mounted && document.querySelector(`#bot-res-body li.ri[data-lid="${CSS.escape(g.listingId)}"]`);
+      const li = mounted && document.querySelector(`#bot-live-body li.ri[data-lid="${CSS.escape(g.listingId)}"]`);
       if (li && !confirmed) pulse(li, good ? 'flash-good' : 'flash-bad');
     }
     if (!state) return;
@@ -952,9 +995,8 @@
         if (b.provisional) sb.live = { ...(sb.live ?? {}), state: b.result === 'green' ? 'won' : 'lost' };
         else sb.result = b.result;
       }
-      const row = results?.find((r) => r.id === b.id);
       const sc = liveNow.get(b.listingId)?.live?.score;
-      if (row) Object.assign(row, { result: b.result, payout: b.payout, profit: b.profit, provisional: !!b.provisional }, sc ? { score: sc } : {});
+      for (const row of [results?.find((r) => r.id === b.id), liveRows?.find((r) => r.id === b.id)]) if (row) Object.assign(row, { result: b.result, payout: b.payout, profit: b.profit, provisional: !!b.provisional }, sc ? { score: sc } : {});
       liveNow.delete(b.listingId);
     }
     if (!mounted) return;
@@ -963,16 +1005,17 @@
     renderBets();
     for (const el of document.querySelectorAll('#tab-bot [data-bal]')) countTo(el, before[el.dataset.bal], after[el.dataset.bal]);
     // Dá tempo de ver o cartão piscar antes de ele ir para as encerradas.
-    if (results) {
-      clearTimeout(settled.t);
-      settled.t = setTimeout(renderResults, 900);
-    }
+    clearTimeout(settled.t);
+    settled.t = setTimeout(() => {
+      if (liveRows) renderLive();
+      if (results) renderResults();
+    }, 900);
   }
 
   /** Cronômetros correndo: atualiza o texto a cada segundo enquanto a aba está na tela. */
   function tickTimers() {
     if (!liveWanted()) return;
-    for (const el of document.querySelectorAll('#bot-res-body .ri-timer.run')) {
+    for (const el of document.querySelectorAll('#bot-live-body .ri-timer.run')) {
       const secs = timerSecs({ mode: el.dataset.mode, secs: Number(el.dataset.secs), running: true }, Number(el.dataset.recv));
       el.textContent = mmss(secs);
     }
@@ -1086,8 +1129,9 @@ ${dayHtml(sel, days.get(sel))}`;
       return;
     }
     // Casas do período no seletor (só remonta quando a lista muda, para não fechar o seletor aberto).
+    const closed = results.filter((r) => r.result !== 'open');
     const counts = new Map();
-    for (const r of results) counts.set(r.site, (counts.get(r.site) ?? 0) + 1);
+    for (const r of closed) counts.set(r.site, (counts.get(r.site) ?? 0) + 1);
     if (resSite && !counts.has(resSite)) counts.set(resSite, 0);
     const opts = [...counts].sort((x, y) => siteRank(x[0]) - siteRank(y[0]));
     const key = JSON.stringify([resSite, opts]);
@@ -1096,18 +1140,16 @@ ${dayHtml(sel, days.get(sel))}`;
       sel.innerHTML = `<option value="">Todas as casas</option>${opts.map(([id, n]) => `<option value="${esc(id)}"${id === resSite ? ' selected' : ''}>${esc(siteName(id))} (${n})</option>`).join('')}`;
     }
     sel.closest('.res-site').hidden = opts.length < 2 && !resSite;
-    const rows = resSite ? results.filter((r) => r.site === resSite) : results;
+    const rows = resSite ? closed.filter((r) => r.site === resSite) : closed;
     if (!rows.length) {
-      body.innerHTML = `<p class="bot-empty">${resSite ? `Nenhuma aposta pega na ${esc(siteName(resSite))} neste período.` : resPeriod === 'all' ? 'O bot ainda não pegou nenhuma aposta.' : 'Nenhuma aposta pega neste período.'}</p>`;
+      body.innerHTML = `<p class="bot-empty">${resSite ? `Nenhuma aposta encerrada na ${esc(siteName(resSite))} neste período.` : resPeriod === 'all' ? 'Nenhuma aposta encerrada ainda.' : `Nenhuma aposta encerrada ${resPeriod === 'today' ? 'hoje' : 'neste período'}.`}</p>`;
       return;
     }
-    const groups = groupBets(rows);
-    const open = groups.filter((g) => g.result === 'open');
-    const done = groups.filter((g) => g.result !== 'open');
+    const done = groupBets(rows);
     const scroll = body.querySelector('.res-scroll')?.scrollTop ?? 0;
     const focus = body.contains(document.activeElement) ? document.activeElement.dataset : {};
-    body.innerHTML = `${summaryHtml(done)}<div class="res-scroll">${openHtml(open)}${doneHtml(done)}</div>
-<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. O andamento ao vivo chega em tempo real enquanto esta aba está aberta.</span></div>`;
+    body.innerHTML = `${summaryHtml(done)}<div class="res-scroll">${doneHtml(done)}</div>
+<div class="res-foot"><button type="button" class="link-btn" data-res-act="export">Baixar planilha</button><span>Resultado lido na própria casa. A planilha inclui as apostas em andamento.</span></div>`;
     body.querySelector('.res-scroll').scrollTop = scroll;
     // Redesenhou com o foco no calendário: devolve para o mesmo dia (ou para o dia aberto, se trocou o mês).
     if (focus.calDay) body.querySelector(`[data-cal-day="${focus.calDay}"]`)?.focus({ preventScroll: true });
@@ -1481,7 +1523,7 @@ ${dayHtml(sel, days.get(sel))}`;
     for (const b of document.querySelectorAll('#tab-bot [data-mode]'))
       b.addEventListener('click', async () => {
         if (b.dataset.mode === state.settings.mode) return;
-        await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas abertas".' : 'Modo automático.');
+        await act(() => api('bot-settings', { mode: b.dataset.mode }), b.dataset.mode === 'manual' ? 'Modo manual: escolha as aumentadas em "Aumentadas".' : 'Modo automático.');
       });
     $('bot-model-filter').addEventListener('change', (e) =>
       act(() => api('bot-settings', { modelFilter: e.target.checked }), e.target.checked ? 'O bot só vai apostar nas aumentadas com valor.' : 'Filtro de valor desligado.'),
