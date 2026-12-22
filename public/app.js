@@ -685,7 +685,6 @@ function fmtValidity(endsAt, now = Date.now()) {
   return `válida até ${fmtDay(endsAt)} · expira em ${fmtLeft(endsAt - now)}`;
 }
 /** Menos de 15 minutos de validade: destaca o aviso. */
-const offerEnding = (endsAt, now = Date.now()) => !!endsAt && endsAt - now < 15 * 60_000;
 
 function groupTable(el, groups, labelOf, valueLabel = 'Lucro médio') {
   const head = document.createElement('tr');
@@ -2320,7 +2319,7 @@ function renderCounts() {
     const nSeg = b.dataset.value === 'new' ? nBoostNew : nBoostAll;
     b.classList.toggle('empty', nSeg === 0);
   }
-  const nPromo = goodPromos().length;
+  const nPromo = countOffers(goodPromos());
   $('#promo-count').textContent = nPromo;
   refreshPromosIfChanged();
   for (const el of document.querySelectorAll('.tab-rail-count')) {
@@ -2637,7 +2636,7 @@ function checkTargets(list, silent = !targetReady) {
       body: `${p.selection} @ ${p.baseOdds ? `${fmtOdds(p.baseOdds)} → ` : ''}${fmtOdds(p.odds)}\nAlvo: ${hits.map(targetLabel).join(' · ')}`,
       badge: p.baseOdds ? `${fmtOdds(p.odds)} · ${(p.odds / p.baseOdds).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x` : fmtOdds(p.odds),
       tag: `target:${key}`,
-      open: () => document.querySelector(`#promo-feed [data-promo="${CSS.escape(p.id)}"]`),
+      open: () => showPromo(p.id),
     });
   }
   targetReady = true;
@@ -2666,18 +2665,77 @@ function refreshPromosIfChanged() {
 /** Oferta de boas-vindas: marcada pela casa ou odd fixa 10,00/20,00 ("Novos jogadores" da Altenar). */
 const isWelcomePromo = (p) => !!p.welcome || isNewUserOdds(p.odds);
 
+/** Nome do programa da casa no fim do mercado: repete em toda oferta e não diz nada da aposta. */
+const PROMO_PROGRAM = / · (?:Odds Turbinadas|Golden Boost)$/i;
+/** Ofertas de cada jogo à vista antes do "Ver mais". */
+const PROMO_VISIBLE = 4;
+state.promoOpen = new Set();
+state.promoSort = localStorage.getItem('promoSort') === 'soon' ? 'soon' : 'boost';
+
+/**
+ * Chaves de agrupamento: `game` = o jogo; `offer` = a mesma aposta dentro dele. As casas da mesma
+ * plataforma repetem a oferta com escrita diferente ("2.5" e "2,5"; "1" e o nome do mandante).
+ */
+const promoKeys = new WeakMap();
+function promoKeyOf(p) {
+  let k = promoKeys.get(p);
+  if (k) return k;
+  const teams = splitEvent(p).name.split(/\s+vs\.?\s+/i).map(norm);
+  const d = p.startTime ? new Date(p.startTime) : null;
+  const game = `${teams.join(' x ')}|${d ? `${d.getMonth()}-${d.getDate()}` : ''}`;
+  let sel = norm(p.selection).replace(/(\d)[.,](\d)/g, '$1.$2');
+  if (teams.length === 2) teams.forEach((t, i) => { if (t) sel = sel.split(t).join(String(i + 1)); });
+  k = { game, offer: `${game}|${p.kind}|${norm(p.market.replace(PROMO_PROGRAM, ''))}|${sel}` };
+  promoKeys.set(p, k);
+  return k;
+}
+const countOffers = (list) => new Set(list.map((p) => promoKeyOf(p).offer)).size;
+
+/** Lista plana → jogos com as ofertas dentro; cada oferta traz as casas que a têm, da melhor odd para a pior. */
+function groupPromos(list) {
+  const games = new Map();
+  for (const p of list) {
+    const k = promoKeyOf(p);
+    let g = games.get(k.game);
+    if (!g) games.set(k.game, (g = { key: k.game, offers: new Map() }));
+    const books = g.offers.get(k.offer);
+    if (books) books.push(p);
+    else g.offers.set(k.offer, [p]);
+  }
+  const boost = (o) => o[0].boostPct ?? -1;
+  const out = [...games.values()].map((g) => {
+    const offers = [...g.offers.values()];
+    for (const o of offers) o.sort((a, b) => b.odds - a.odds || (b.maxStake ?? 0) - (a.maxStake ?? 0));
+    offers.sort((a, b) => targetHits(b[0]).length - targetHits(a[0]).length || boost(b) - boost(a));
+    return { key: g.key, offers, best: Math.max(...offers.map(boost)), start: Math.min(...offers.map((o) => o[0].startTime ?? Infinity)) };
+  });
+  const byBoost = (a, b) => b.best - a.best;
+  return out.sort(state.promoSort === 'soon' ? (a, b) => (a.start === b.start ? byBoost(a, b) : a.start - b.start) : byBoost);
+}
+
+/** Leva até a oferta de um alerta, abrindo o "Ver mais" do jogo se ela estiver lá dentro. */
+function showPromo(id) {
+  const find = () => document.querySelector(`#promo-feed [data-promo="${CSS.escape(id)}"]`)?.closest('.promo-offer');
+  const el = find();
+  if (!el?.hidden) return el;
+  state.promoOpen.add(el.closest('.promo-card').dataset.game);
+  renderPromos();
+  return find();
+}
+
 function renderPromos() {
   const all = goodPromos();
   promoSig = all.map((p) => `${p.id}|${p.odds}`).join(',');
-  const nWelcome = all.filter(isWelcomePromo).length;
+  const welcome = all.filter(isWelcomePromo);
+  const regular = all.filter((p) => !isWelcomePromo(p));
   for (const b of $('#promo-scope').querySelectorAll('button[data-value]')) {
-    const n = b.dataset.value === 'welcome' ? nWelcome : all.length - nWelcome;
+    const n = countOffers(b.dataset.value === 'welcome' ? welcome : regular);
     $('.seg-count', b).textContent = n;
     b.classList.toggle('empty', n === 0);
     b.setAttribute('aria-pressed', String(b.dataset.value === state.promoScope));
   }
   $('#promo-welcome-note').hidden = state.promoScope !== 'welcome';
-  const good = all.filter((p) => (state.promoScope === 'welcome') === isWelcomePromo(p));
+  const good = state.promoScope === 'welcome' ? welcome : regular;
   const q = norm(state.promoSearch);
   // Contador de cada casa: os outros filtros valem, o de casa não.
   const other = good.filter((p) =>
@@ -2686,12 +2744,17 @@ function renderPromos() {
     (!q || norm(`${p.eventName} ${p.league ?? ''} ${p.market} ${p.selection}`).includes(q)));
   const list = other.filter((p) => state.promoBook === 'all' || p.book === state.promoBook);
   const perBook = {};
-  for (const p of other) perBook[p.book] = (perBook[p.book] ?? 0) + 1;
+  for (const p of other) (perBook[p.book] ??= []).push(p);
   for (const b of $('#promo-book').querySelectorAll('button[data-value]')) {
-    const n = b.dataset.value === 'all' ? other.length : perBook[b.dataset.value] ?? 0;
+    const n = countOffers(b.dataset.value === 'all' ? other : perBook[b.dataset.value] ?? []);
     $('.seg-count', b).textContent = n;
+    // Casa sem oferta agora só ocupa espaço; a escolhida fica, para dar para desmarcar.
+    b.hidden = n === 0 && b.dataset.value !== 'all' && b.dataset.value !== state.promoBook;
     b.classList.toggle('empty', n === 0);
   }
+  const active = (state.promoKind !== 'all') + state.promoSureOnly + (state.promoMinBoost !== 10);
+  $('#promo-filters-count').hidden = !active;
+  $('#promo-filters-count').textContent = active;
   $('#promo-empty').hidden = list.length > 0;
   // "Só alvos" ligado e nada bate: a lista volta a mostrar todas, com um aviso no topo.
   const noHits = state.targetOnly && !state.promos.some((p) => !offerExpired(p.endsAt) && targetHits(p).length);
@@ -2699,73 +2762,163 @@ function renderPromos() {
   fallback.hidden = !noHits;
   if (noHits) $('span', fallback).textContent = `Nenhuma promoção bate seus alvos agora (${state.targets.map(targetLabel).join(' · ') || 'nenhum alvo'}): mostrando todas. Você é avisado quando uma bater.`;
   $('p', $('#promo-empty')).textContent = !state.promos.length ? 'Nenhuma promoção no momento' : !good.length && state.promoScope === 'welcome' ? 'Nenhuma oferta de boas-vindas no momento' : 'Nenhuma promoção para os filtros atuais';
-  $('#result-count').textContent = `${list.length} ${list.length === 1 ? 'promoção' : 'promoções'}`;
+  const n = countOffers(list);
+  $('#result-count').textContent = `${n} ${n === 1 ? 'promoção' : 'promoções'}`;
+  const games = groupPromos(list);
+  $('#promo-summary').textContent = n ? `${n} ${n === 1 ? 'oferta' : 'ofertas'} em ${games.length} ${games.length === 1 ? 'jogo' : 'jogos'}.` : '';
+  // Cada card vai para a coluna mais curta: jogos com muitas e com poucas ofertas convivem sem buraco.
   const feed = $('#promo-feed');
-  feed.replaceChildren(...list.map((p) => promoCard(p)));
+  const cols = Array.from({ length: promoColumns() }, () => {
+    const el = document.createElement('div');
+    el.className = 'promo-col';
+    return { el, h: 0 };
+  });
+  const now = Date.now();
+  for (const g of games) {
+    const col = cols.reduce((a, b) => (b.h < a.h ? b : a));
+    col.el.append(promoCard(g, now));
+    col.h += promoHeight(g);
+  }
+  feed.replaceChildren(...cols.map((c) => c.el));
 }
 
-function promoCard(p) {
+const promoColumns = () => Math.max(1, Math.floor(($('#promo-feed').clientWidth + 14) / 364));
+let promoCols = 0;
+window.addEventListener('resize', () => {
+  if (state.tab !== 'promo' || promoColumns() === promoCols) return;
+  promoCols = promoColumns();
+  renderPromos();
+});
+/** Altura aproximada do card (px), só para equilibrar as colunas sem medir a tela. */
+function promoHeight(g) {
+  const shown = state.promoOpen.has(g.key) ? g.offers : g.offers.slice(0, PROMO_VISIBLE);
+  return 120 + shown.reduce((h, o) => h + 90 + 20 * promoLines(o).length + 38 * Math.ceil(o.length / 3), 0);
+}
+
+/** Texto da casa mais enxuto; o original fica no title. */
+const shortPromoText = (s) => s
+  .replace(/\s*\((?:incluindo|incl\.?) Prorrogação(?: e Disputa de Pênaltis)?\)/gi, ' (com prorrogação)')
+  .replace(/ Total \(Mais\/Menos\)/i, ' · total');
+/** Seleção em linhas: combinada ("A + B + C") vira uma linha por aposta. Entre as casas, a escrita mais completa. */
+function promoLines(offer) {
+  const text = offer.reduce((a, p) => (p.selection.length > a.length ? p.selection : a), '');
+  // Algumas casas escrevem 1 e 2 no lugar dos times ("1x2: 2", "1 - Total de Gols").
+  const teams = splitEvent(offer[0]).name.split(/\s+vs\.?\s+/i);
+  return shortPromoText(text).split(/\s+\+\s+/).map((t) => {
+    const s = t.replace(/(\d)\.(\d)/g, '$1,$2');
+    if (teams.length !== 2) return s;
+    return s.replace(/^([12]) - /, (_, n) => `${teams[n - 1]} - `).replace(/((?:Vencedor[^:]*|1x2): )([12])$/i, (_, a, n) => a + teams[n - 1]);
+  });
+}
+
+/** Um card por jogo. */
+function promoCard(g, now) {
   const el = $('#promo-tpl').content.firstElementChild.cloneNode(true);
-  const book = BOOKS[p.book] ?? { label: p.book, color: '#8a96ad' };
-  renderLegLogo($('.leg-logo', el), p.book);
+  const p = g.offers[0][0];
+  el.dataset.game = g.key;
   const game = $('.game', el);
   if (p.game) gameBadge(game, p.game);
   else {
-    game.hidden = !p.sport;
-    $('.glabel', game).textContent = p.sport ?? '';
+    $('.glabel', game).textContent = p.sport ?? (p.league || 'Outros');
     $('.gicon', game).hidden = true;
   }
   el.style.setProperty('--g', p.game ? gameMeta(p.game).color : '#8a96ad');
-  const tags = [];
+  renderEventName(el, p);
+  if (Number.isFinite(g.start)) el.dataset.startsAt = g.start;
+  const open = state.promoOpen.has(g.key);
+  const rows = g.offers.map((o, i) => {
+    const row = promoOffer(o, g.start);
+    row.hidden = !open && i >= PROMO_VISIBLE;
+    return row;
+  });
+  $('.promo-offers', el).replaceChildren(...rows);
+  const extra = g.offers.length - PROMO_VISIBLE;
+  const more = $('.promo-more', el);
+  more.hidden = extra <= 0;
+  more.setAttribute('aria-expanded', String(open));
+  more.textContent = open ? 'Ver menos' : `Ver mais ${extra} ${extra === 1 ? 'oferta' : 'ofertas'}`;
+  renderPromoTimes(el, now);
+  return el;
+}
+
+/** Uma faixa por oferta, com as casas que a têm; tocar na casa abre a oferta nela. */
+function promoOffer(offer, start) {
+  const el = $('#promo-offer-tpl').content.firstElementChild.cloneNode(true);
+  const p = offer[0];
+  const market = $('.po-market', el);
+  market.textContent = shortPromoText(p.market.replace(PROMO_PROGRAM, ''));
+  market.title = p.market;
+  const sel = $('.po-selection', el);
+  sel.replaceChildren(...promoLines(offer).map((t) => {
+    const line = document.createElement('span');
+    line.textContent = t;
+    return line;
+  }));
+  sel.title = p.selection;
+  $('.po-odd', el).textContent = fmtOdds(p.odds);
+  const was = [];
+  if (p.baseOdds) was.push(`era ${p.baseOdds.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  if (p.boostPct != null) was.push(`+${p.boostPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
+  $('.po-was', el).textContent = was.join(' · ');
+
+  const notes = [];
   const hits = targetHits(p);
   if (hits.length) {
     el.classList.add('target-hit');
-    tags.push(['target', `Alvo: ${hits.map(targetLabel).join(' · ')}`]);
+    notes.push(['target', `Alvo: ${hits.map(targetLabel).join(' · ')}`]);
   }
-  el.dataset.promo = p.id;
-  if (p.kind === 'special') tags.push(['special', 'Super Odds']);
-  if (p.welcome) tags.push(['welcome', p.welcomeSince ? `Boas-vindas · contas desde ${fmtWhen(p.welcomeSince)}` : 'Boas-vindas']);
-  if (p.claimed) tags.push(['claimed', 'Já usada']);
-  if (p.kind === 'boost') tags.push(p.coverable ? ['cover', 'Sem sure agora'] : ['nocover', 'Sem cobertura']);
-  $('.promo-tags', el).replaceChildren(...tags.map(([cls, text]) => {
+  if (p.kind === 'special') notes.push(['special', 'Super Odds']);
+  if (p.welcome) notes.push(['welcome', p.welcomeSince ? `Só contas novas, desde ${fmtWhen(p.welcomeSince)}` : 'Só contas novas']);
+  if (p.coverable) notes.push(['cover', 'Dá para cobrir', 'Mercado completo: vira sure (aba Aumentadas) se as odds das outras casas melhorarem']);
+  // Limites podem mudar de casa para casa: com mais de um, diz de qual é.
+  const capped = offer.filter((x) => x.maxStake != null);
+  const sameCap = capped.length === offer.length && capped.every((x) => x.maxStake === p.maxStake && x.currency === p.currency && x.maxPayout === p.maxPayout);
+  for (const x of sameCap ? [p] : capped) {
+    const tenCap = x.maxStake === 1 && [1000, 2000].includes(Math.round(x.odds * 100));
+    notes.push(['cap', `${sameCap ? 'Passa' : `${BOOK_LABEL[x.book] ?? x.book} passa`} até ${promoMoney(x, x.maxStake)}${x.maxPayout ? `, retorno máx. ${promoMoney(x, x.maxPayout)}` : ''}`,
+      tenCap ? 'Aumentadas para 10,00 e 20,00 passam só R$ 1 (a casa mostra o limite apenas no bilhete).' : 'Aposta máxima informada pela própria promoção']);
+  }
+  const left = offer.filter((x) => x.betsLimit && x.betsUsed != null).map((x) => [x, `restam ${Math.max(0, x.betsLimit - x.betsUsed)} de ${x.betsLimit} apostas`]);
+  const sameLeft = left.length === offer.length && left.every(([, t]) => t === left[0][1]);
+  for (const [x, t] of sameLeft ? left.slice(0, 1) : left) {
+    notes.push(['left', sameLeft ? t : `${BOOK_LABEL[x.book] ?? x.book}: ${t}`, 'Limite de apostas da promoção no site inteiro']);
+  }
+  // Quase toda oferta vence quando o jogo começa (o card já diz a hora): só avisa quando é diferente.
+  if (!p.endsAt) notes.push(['', 'Validade não informada']);
+  else if (!Number.isFinite(start) || Math.abs(p.endsAt - start) > 10 * 60_000) notes.push(['until', `Vale até ${fmtDay(p.endsAt)}`]);
+  $('.po-notes', el).replaceChildren(...notes.map(([cls, text, title]) => {
     const t = document.createElement('span');
-    t.className = `promo-tag ${cls}`;
+    t.className = cls;
     t.textContent = text;
-    if (cls === 'cover') t.title = 'Mercado completo: vira sure (aba Aumentadas) se as odds das outras casas melhorarem';
-    if (cls === 'nocover') t.title = 'O bot ainda não lê esse mercado em outras casas (props, totais de time, especiais)';
+    if (title) t.title = title;
     return t;
   }));
-  renderEventName(el, p);
-  $('.promo-market', el).textContent = `${book.label} · ${p.market}`;
-  $('.promo-market', el).title = p.market;
-  $('.promo-selection', el).textContent = p.selection;
-  $('.promo-selection', el).title = p.selection;
-  // Quanto passa: sempre à vista. Sem o limite informado pela casa, diz que não dá para saber.
-  const limit = $('.promo-limit', el);
-  const known = p.maxStake != null;
-  limit.classList.toggle('unknown', !known);
-  limit.textContent = known
-    ? `Passa até ${promoMoney(p, p.maxStake)}${p.maxPayout ? ` · retorno máx. ${promoMoney(p, p.maxPayout)}` : ''}`
-    : 'Passa até: a casa não divulga';
-  // Aumentada para 10,00 ou 20,00 nas casas Altenar: a casa não informa, mas o limite é R$ 1 (servidor preenche).
-  const tenCap = known && p.maxStake === 1 && [1000, 2000].includes(Math.round(p.odds * 100));
-  limit.title = known
-    ? tenCap
-      ? 'Aumentadas para 10,00 e 20,00 passam só R$ 1 (a casa mostra o limite apenas no bilhete).'
-      : 'Aposta máxima informada pela própria promoção'
-    : `A ${book.label} só mostra a aposta máxima no bilhete, com a conta logada. Confira lá antes de apostar ou de cobrir.`;
-  $('.promo-boosted', el).textContent = fmtOdds(p.odds);
-  const was = [];
-  if (p.baseOdds) was.push(`era ${fmtOdds(p.baseOdds)}`);
-  if (p.boostPct != null) was.push(`+${p.boostPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% na odd`);
-  $('.promo-was', el).textContent = was.join(' · ') || 'Odd da oferta';
-  const meta = [];
-  if (p.betsLimit && p.betsUsed != null) meta.push(`restam ${Math.max(0, p.betsLimit - p.betsUsed)} de ${p.betsLimit} apostas`);
-  else if (p.betsUsed != null) meta.push(`${p.betsUsed} apostas feitas`);
-  $('.promo-meta', el).textContent = meta.join(' · ');
-  el.dataset.endsAt = p.endsAt ?? '';
-  renderValidity(el);
-  $('.promo-open', el).href = p.url;
+
+  const odds = offer.some((x) => fmtOdds(x.odds) !== fmtOdds(p.odds));
+  $('.po-books', el).replaceChildren(...offer.map((x) => {
+    const label = BOOKS[x.book]?.label ?? x.book;
+    const a = document.createElement('a');
+    a.className = 'po-book';
+    a.href = x.url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.dataset.promo = x.id;
+    if (x.endsAt) a.dataset.endsAt = x.endsAt;
+    a.classList.toggle('claimed', !!x.claimed);
+    a.title = `Abrir na ${label}${x.claimed ? ' (você já usou esta)' : ''}`;
+    const logo = document.createElement('span');
+    logo.className = 'leg-logo';
+    renderLegLogo(logo, x.book);
+    const name = document.createElement('span');
+    name.textContent = x.claimed ? `${label} · já usada` : label;
+    a.append(logo, name);
+    if (odds) {
+      const o = document.createElement('b');
+      o.textContent = fmtOdds(x.odds);
+      a.append(o);
+    }
+    return a;
+  }));
   return el;
 }
 
@@ -2821,13 +2974,14 @@ function promoMoney(p, v) {
 }
 
 /** Atualiza a validade de um card de promoção; devolve false se a oferta já venceu. */
-function renderValidity(el, now = Date.now()) {
-  const endsAt = Number(el.dataset.endsAt) || undefined;
-  const v = $('.promo-validity', el);
-  v.textContent = fmtValidity(endsAt, now);
-  v.classList.toggle('ending', offerEnding(endsAt, now));
-  v.classList.toggle('unknown', !endsAt);
-  return !offerExpired(endsAt, now);
+/** Contagem até o jogo; devolve true se alguma oferta do card venceu (a lista precisa ser refeita). */
+function renderPromoTimes(el, now = Date.now()) {
+  const start = Number(el.dataset.startsAt) || 0;
+  const v = $('.promo-when', el);
+  v.textContent = !start ? '' : start > now ? `começa em ${fmtLeft(start - now)}` : 'já começou';
+  v.classList.toggle('ending', !!start && start - now < 15 * 60_000);
+  for (const a of el.querySelectorAll('.po-book[data-ends-at]')) if (offerExpired(Number(a.dataset.endsAt), now)) return true;
+  return false;
 }
 
 /** Casas com promoções, na ordem do filtro. */
@@ -2878,6 +3032,32 @@ function bindPromoControls() {
       renderPromos();
     });
   }
+  const sort = $('#promo-sort');
+  sort.value = state.promoSort;
+  sort.addEventListener('change', () => {
+    state.promoSort = sort.value;
+    try { localStorage.setItem('promoSort', sort.value); } catch {}
+    renderPromos();
+  });
+  const filters = $('#promo-filters-btn');
+  filters.addEventListener('click', () => {
+    const panel = $('#promo-filters');
+    panel.hidden = !panel.hidden;
+    filters.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  $('#promo-feed').addEventListener('click', (e) => {
+    const card = e.target.closest('.promo-more')?.closest('.promo-card');
+    if (!card) return;
+    // Abre no lugar: refazer a lista trocaria os cards de coluna debaixo do dedo.
+    const key = card.dataset.game;
+    const open = !state.promoOpen.delete(key);
+    if (open) state.promoOpen.add(key);
+    const rows = [...card.querySelectorAll('.promo-offer')];
+    rows.forEach((row, i) => { row.hidden = !open && i >= PROMO_VISIBLE; });
+    const extra = rows.length - PROMO_VISIBLE;
+    e.target.textContent = open ? 'Ver menos' : `Ver mais ${extra} ${extra === 1 ? 'oferta' : 'ofertas'}`;
+    e.target.setAttribute('aria-expanded', String(open));
+  });
   $('#promo-sure').addEventListener('change', (e) => {
     state.promoSureOnly = e.target.checked;
     renderPromos();
@@ -3721,7 +3901,7 @@ function initControls() {
     // Promoções: contagem regressiva; ao vencer, a oferta sai da lista.
     if (state.tab === 'promo') {
       let expired = false;
-      for (const el of $('#promo-feed').children) expired = !renderValidity(el, now) || expired;
+      for (const el of document.querySelectorAll('#promo-feed .promo-card')) expired = renderPromoTimes(el, now) || expired;
       if (expired) renderPromos();
     }
     // Aumentadas: a que venceu some na hora (o servidor confirma em seguida).

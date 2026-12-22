@@ -1193,21 +1193,6 @@ body[data-tab='promo'] .dashboard { grid-template-columns: minmax(0,1fr); }
 .promo-sure { color: var(--muted); font-size: 13px; }
 .promo-search { flex: 1 1 220px; min-width: 0; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13px; }
 .promo-note { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
-.promo-feed { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: start; }
-.promo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
-.promo-card .game { font-size: 11px; }
-.promo-tags { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.promo-tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid var(--border); color: var(--muted); }
-.promo-tag.sure { color: #0b1d10; background: var(--green); border-color: transparent; }
-.promo-tag.cover { color: var(--green); border-color: rgba(112, 221, 180, .4); }
-.promo-tag.welcome { color: #1d1300; background: var(--amber); border-color: transparent; }
-.promo-tag.special { color: #ffd1e6; border-color: rgba(225, 29, 116, .5); background: rgba(225, 29, 116, .14); }
-.promo-tag.claimed { color: var(--red); border-color: rgba(255, 146, 156, .4); }
-.promo-validity.ending { color: var(--amber); }
-.promo-validity.unknown { color: var(--muted); font-weight: 500; }
-.promo-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; font-size: 12px; color: var(--muted); }
-.promo-open { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--money-border); background: var(--money-bg); color: var(--money-soft); font-weight: 700; text-decoration: none; white-space: nowrap; }
-.promo-open:hover { border-color: var(--money); }
 .promo-min { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .promo-min input { width: 58px; padding: 7px 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13px; text-align: right; }
 /* Aumentadas: eSports e Esportes juntos (as aumentadas são quase todas de esportes) */
@@ -1234,14 +1219,6 @@ body.compact .quote-card footer .warnings:has(> li:only-child) {
 
 /* Abrir nas casas: aba bloqueada como pop-up, falta abrir a próxima */
 .open-both.pending { outline: 2px solid var(--amber); outline-offset: 1px; }
-
-/* Promoções: cards da mesma linha com a mesma altura (textos longos cortados, inteiros no title) */
-.promo-feed { align-items: stretch; grid-auto-rows: auto; }
-.promo-head { flex-wrap: nowrap; min-height: 22px; }
-.promo-tags { flex-wrap: nowrap; min-width: 0; overflow: hidden; justify-content: flex-end; }
-.promo-tag { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.promo-foot { margin-top: auto; }
-.promo-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Arbitragens/aumentadas: todos os cards com a mesma proporção, seja qual for o conteúdo.
    Cada linha da grade tem a altura do maior card dela; título, liga e faixa da aumentada com altura fixa; as caixas
@@ -1696,8 +1673,6 @@ body.compact .feed > .ev-card .value-pick small { display: none; }
 .pt-submit .ui { width: 14px; height: 14px; }
 .pt-submit:hover { filter: brightness(1.08); }
 .pt-only { font-size: 12.5px; }
-.promo-tag.target { color: #062038; background: #8fd7ff; border-color: transparent; font-weight: 800; }
-.promo-card.target-hit { border-color: rgba(143, 215, 255, .65); box-shadow: 0 0 0 1px rgba(143, 215, 255, .35), 0 10px 30px rgba(143, 215, 255, .12); }
 .toast.toast-target { border-color: rgba(143, 215, 255, .7); box-shadow: 0 14px 40px rgba(143, 215, 255, .25); }
 .ntab-note { color: var(--muted); font-size: 11.5px; }
 @media (max-width: 700px) {
@@ -1972,36 +1947,67 @@ body[data-tab]:not(.compact) .feed > .quote-card .card-actions { flex: none; fle
 body[data-tab]:not(.compact) .feed > .quote-card .to-calc { width: 40px; min-height: 40px; }
 body[data-tab]:not(.compact) .feed > .quote-card :is(.open-both, .open-best) { min-height: 40px; margin: 0; padding: 0 13px; border-radius: 10px; font-size: 14px; font-weight: 600; }
 
-/* promoções: a odd aumentada no lugar do lucro */
-.promo-card { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 16px; border-radius: 16px; font-variant-numeric: tabular-nums; }
-.promo-card .promo-head { padding: 0; border: 0; font-size: 13px; }
+/* promoções: um card por jogo, uma faixa de vidro por oferta, as casas como botões dentro dela */
+.promo-bar { margin-bottom: 8px; }
+.promo-sort { flex: 0 0 auto; width: auto; min-width: 158px; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
+.promo-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 8px; }
+.promo-filters[hidden], .promo-books button[hidden] { display: none; }
+.promo-books { margin-bottom: 12px; }
+.promo-books button { flex: 0 1 auto; }
+.promo-note { font-size: 13px; line-height: 1.45; }
+.promo-note strong { color: var(--text); }
+.promo-feed { display: flex; align-items: flex-start; gap: 14px; }
+.promo-col { flex: 1 1 0; min-width: 0; display: grid; gap: 14px; }
+.promo-card { animation: none; display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 16px; border-radius: 16px; font-variant-numeric: tabular-nums; }
+.promo-card .promo-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0; border: 0; font-size: 13px; }
 .promo-card .game { flex: none; text-transform: none; letter-spacing: 0; margin: 0; padding: 0; border: 0; background: none; color: var(--g, #c8d4e6); font-size: 13px; font-weight: 700; }
 .promo-card .game .gicon { width: 16px; height: 16px; background: currentColor; }
+.promo-when { color: var(--muted); white-space: nowrap; }
+.promo-when.ending { color: var(--amber); }
 .promo-card .event { margin: 8px 0 0; font: 600 19px/1.25 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.promo-card .sub { min-height: 1.4em; margin: 2px 0 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.promo-hero { display: flex; align-items: center; gap: 14px; margin: 10px 0 12px; }
-.promo-boosted { flex: none; font: 700 32px/1.1 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.02em; color: #ffd36b; }
-.promo-hero-info { display: grid; gap: 1px; min-width: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
-.promo-was { color: var(--text); font-weight: 600; }
-.promo-limit.unknown { color: var(--amber); }
-.promo-pick { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: center; flex: 1 0 auto; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.055); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
-.promo-pick-text { display: grid; min-width: 0; }
-.promo-selection { font-size: 15px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
-.promo-market { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.promo-validity { margin: 10px 0 0; font-size: 13px; color: var(--green); }
-.promo-validity.ending { color: var(--amber); }
-.promo-validity.unknown { color: var(--muted); }
-.promo-card .promo-foot { margin-top: 8px; font-size: 13px; }
-.promo-card .promo-open {
-  flex: none; min-height: 40px; padding: 0 13px; border-radius: 10px; font-size: 14px; font-weight: 600; color: #f0f8ff;
-  background: linear-gradient(135deg, rgba(85,166,255,.38), rgba(85,166,255,.14)); border-color: rgba(140,195,255,.45); box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+.promo-card .sub { margin: 2px 0 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.promo-offers { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.promo-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.055); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+.promo-offer[hidden] { display: none; }
+.promo-offer.target-hit { background: rgba(143,215,255,.1); box-shadow: inset 0 0 0 1px rgba(143,215,255,.6); }
+.po-text { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.po-market { font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.po-selection { display: grid; gap: 2px; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.po-selection:has(span + span) { font-size: 14px; }
+.po-selection span + span { padding-top: 2px; border-top: 1px solid rgba(255,255,255,.07); }
+.po-price { display: grid; align-content: start; justify-items: end; }
+.po-odd { font: 700 24px/1.15 'Space Grotesk', system-ui, sans-serif; letter-spacing: -.02em; color: #ffd36b; }
+.po-was { font-size: 13px; line-height: 1.4; color: var(--muted); white-space: nowrap; }
+.po-notes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.po-notes:empty { display: none; }
+.po-notes .cap { color: var(--text); }
+.po-notes .cover { color: var(--green); }
+.po-notes :is(.welcome, .until) { color: var(--amber); }
+.po-notes .special { color: #ffb3d4; }
+.po-notes .target { color: #8fd7ff; font-weight: 700; }
+.po-books { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.po-book {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 11px 0 6px; border-radius: 10px; color: #f0f8ff; font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  background: linear-gradient(135deg, rgba(85,166,255,.28), rgba(85,166,255,.1)); border: 1px solid rgba(140,195,255,.32); box-shadow: inset 0 1px 0 rgba(255,255,255,.14); transition: background .15s;
 }
-.promo-card .promo-open:hover { background: linear-gradient(135deg, rgba(85,166,255,.5), rgba(85,166,255,.22)); }
+.po-book:hover { background: linear-gradient(135deg, rgba(85,166,255,.46), rgba(85,166,255,.2)); }
+.po-book:focus-visible, .promo-more:focus-visible { outline: 2px solid #79b8ff; outline-offset: 2px; }
+.po-book.claimed { opacity: .55; }
+.po-book b { color: #ffd36b; }
+.po-book .leg-logo, .po-book .leg-logo img { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; }
+.promo-more { min-height: 40px; margin: 8px 0 -6px; border: 0; background: none; color: #9cc9ff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.promo-more[hidden] { display: none; }
 
 @media (max-width: 480px) {
   body[data-tab]:not(.compact) .feed > .quote-card, .promo-card { padding: 14px; }
   body[data-tab]:not(.compact) .feed > .quote-card .bet-lines > tbody:not([hidden]) { column-gap: 8px; padding: 10px; }
-  body[data-tab]:not(.compact) .feed > .quote-card :is(.open-both, .open-best, .to-calc), .promo-card .promo-open { min-height: 44px; }
+  body[data-tab]:not(.compact) .feed > .quote-card :is(.open-both, .open-best, .to-calc), .po-book { min-height: 44px; }
+  .promo-search { flex-basis: 100%; order: -1; }
+  .promo-bar { gap: 8px; }
+  .promo-sort { flex: 1 1 0; min-width: 132px; min-height: 44px; }
+  .promo-targets-btn { flex: 0 0 auto; padding: 9px 11px; }
+  .promo-scope { flex: 1 1 100%; }
+  .promo-scope button { flex: 1; justify-content: center; }
   body[data-tab]:not(.compact) .feed > .quote-card > footer { gap: 8px 6px; }
   .age-pre { display: none; }
 }

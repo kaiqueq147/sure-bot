@@ -271,7 +271,15 @@
             <button type="button" data-value="all" aria-pressed="true" title="Promoções para qualquer conta (padrão)">Promoções<b class="seg-count">0</b></button>
             <button type="button" data-value="welcome" aria-pressed="false" title="Ofertas de boas-vindas: só para contas novas">Boas-vindas<b class="seg-count">0</b></button>
           </div>
-          <div class="promo-seg promo-books" id="promo-book" role="group" aria-label="Casa"></div>
+          <input type="search" id="promo-search" class="promo-search" placeholder="Buscar jogo, jogador ou mercado" aria-label="Buscar promoção" autocomplete="off" />
+          <select id="promo-sort" class="promo-sort" aria-label="Ordenar por">
+            <option value="boost">Maior aumento</option>
+            <option value="soon">Começa antes</option>
+          </select>
+          <button type="button" class="promo-targets-btn promo-filters-btn" id="promo-filters-btn" aria-expanded="false" aria-controls="promo-filters"><i class="ui" style="--icon: url(/icons/ui/sliders-horizontal.svg)"></i>Filtros<span class="seg-count" id="promo-filters-count" hidden>0</span></button>
+          <button type="button" class="promo-targets-btn" id="promo-targets-btn" aria-expanded="false" aria-controls="promo-targets"><i class="ui" style="--icon: url(/icons/ui/target.svg)"></i>Alvos<span class="seg-count" id="promo-targets-count">0</span></button>
+        </div>
+        <div class="promo-filters" id="promo-filters" hidden>
           <div class="promo-seg" id="promo-kind" role="group" aria-label="Tipo">
             <button type="button" data-value="all" aria-pressed="true">Tudo</button>
             <button type="button" data-value="boost" aria-pressed="false">Odds aumentadas</button>
@@ -279,9 +287,8 @@
           </div>
           <label class="promo-min">Aumento mín. <input type="number" id="promo-min" min="0" step="5" inputmode="decimal" /> %</label>
           <label class="check promo-sure"><input type="checkbox" id="promo-sure" /> Só mercado cobrível</label>
-          <input type="search" id="promo-search" class="promo-search" placeholder="Buscar jogo, jogador ou mercado" autocomplete="off" />
-          <button type="button" class="promo-targets-btn" id="promo-targets-btn" aria-expanded="false" aria-controls="promo-targets"><i class="ui" style="--icon: url(/icons/ui/target.svg)"></i>Alvos<span class="seg-count" id="promo-targets-count">0</span></button>
         </div>
+        <div class="promo-seg promo-books" id="promo-book" role="group" aria-label="Casa"></div>
         <div class="promo-targets" id="promo-targets" hidden>
           <div class="pt-head">
             <span class="pt-ico"><i class="ui" style="--icon: url(/icons/ui/target.svg)"></i></span>
@@ -299,7 +306,7 @@
           </form>
           <label class="check pt-only"><input type="checkbox" id="pt-only" /> Mostrar só as promoções que batem um alvo</label>
         </div>
-        <p class="promo-note">Promoções boas que <strong>não</strong> fecham sure agora. As que fecham ficam na aba <strong>Aumentadas</strong>.</p>
+        <p class="promo-note"><strong id="promo-summary"></strong> <span>As que fecham sure ficam na aba Aumentadas. Sem limite escrito, a casa só mostra a aposta máxima no bilhete.</span></p>
         <p class="boost-new-note promo-welcome-note" id="promo-welcome-note" hidden>
           <i class="ui" style="--icon: url(/icons/ui/triangle-alert.svg)"></i>
           <span><strong>Só para novos usuários:</strong> ofertas de boas-vindas (e as odds fixas de <strong>10,00</strong> e <strong>20,00</strong>) valem apenas para contas novas na casa; a aposta máxima costuma ser baixa.</span>
@@ -387,24 +394,21 @@
       <article class="card promo-card">
         <header class="promo-head">
           <span class="game"><i class="gicon"></i><span class="glabel"></span></span>
-          <span class="promo-tags"></span>
+          <span class="promo-when"></span>
         </header>
         <h2 class="event"></h2>
         <p class="sub"></p>
-        <div class="promo-hero">
-          <strong class="promo-boosted"></strong>
-          <span class="promo-hero-info"><span class="promo-was"></span><span class="promo-limit"></span></span>
-        </div>
-        <div class="promo-pick">
-          <span class="leg-logo"></span>
-          <span class="promo-pick-text"><strong class="promo-selection"></strong><span class="promo-market"></span></span>
-        </div>
-        <p class="promo-validity"></p>
-        <footer class="promo-foot">
-          <span class="promo-meta"></span>
-          <a class="promo-open" target="_blank" rel="noopener"><i class="ui" style="--icon: url(/icons/ui/external-link.svg)"></i>Abrir na casa</a>
-        </footer>
+        <ul class="promo-offers"></ul>
+        <button type="button" class="promo-more" hidden></button>
       </article>
+    </template>
+    <template id="promo-offer-tpl">
+      <li class="promo-offer">
+        <div class="po-text"><small class="po-market"></small><strong class="po-selection"></strong></div>
+        <div class="po-price"><strong class="po-odd"></strong><small class="po-was"></small></div>
+        <p class="po-notes"></p>
+        <div class="po-books"></div>
+      </li>
     </template>
     <template id="card-tpl">
       <article class="card quote-card">
