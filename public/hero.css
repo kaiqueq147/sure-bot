@@ -1728,22 +1728,18 @@ body[data-tab='bot'] .dashboard { grid-template-columns: minmax(0,1fr); }
 .calc-source strong { color: var(--text); }
 .calc-source .ui { margin-top: 2px; color: var(--green); }
 
-/* tabela: colunas fixas; Linha/Comissão/Efetiva aparecem conforme o modo */
+/* tabela: colunas fixas; Linha só aparece em handicap e mais/menos */
 .calc-table {
-  --cols: 92px minmax(90px,1fr) minmax(220px,1.6fr) 44px 44px minmax(110px,1fr);
+  --cols: 84px minmax(78px,1fr) 78px minmax(176px,1.6fr) 36px 36px minmax(92px,1fr);
   display: grid; border-radius: 16px; overflow: hidden;
   background: var(--glass-bg); border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
-.calc-table.with-fee { --cols: 84px minmax(78px,1fr) 86px 62px minmax(176px,1.6fr) 36px 36px minmax(92px,1fr); }
-.calc-table.with-line { --cols: 92px minmax(90px,1fr) 96px minmax(220px,1.6fr) 44px 44px minmax(110px,1fr); }
-.calc-table.with-fee.with-line { --cols: 84px minmax(78px,1fr) 76px 86px 62px minmax(176px,1.6fr) 36px 36px minmax(92px,1fr); }
-.calc-table:not(.with-fee) :is(.c-fee, .c-eff) { display: none; }
+.calc-table.with-line { --cols: 84px minmax(78px,1fr) 76px 78px minmax(176px,1.6fr) 36px 36px minmax(92px,1fr); }
 .calc-table:not(.with-line) .c-line { display: none; }
 .calc-row { display: grid; grid-template-columns: var(--cols); align-items: start; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--glass-line); }
 .calc-th { align-items: center; padding-block: 10px; border-top: 0; background: rgba(255,255,255,.03); color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .calc-th abbr { text-decoration: none; cursor: help; }
-.calc-th .c-fee abbr { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 3px; border-radius: 50%; background: rgba(255,255,255,.12); font-size: 10px; }
 .c-df { display: grid; justify-items: center; }
 .calc-row .c-df { padding-top: 11px; }
 .calc-th .c-df { padding-top: 0; }
@@ -1760,9 +1756,10 @@ body[data-tab='bot'] .dashboard { grid-template-columns: minmax(0,1fr); }
 .calc-leg.lay .calc-lay { color: #ffd17a; border-color: rgba(255,209,122,.5); background: rgba(255,209,122,.1); }
 .calc-leg.lay { background: rgba(255,209,122,.035); }
 .calc-del:hover { color: var(--red); border-color: rgba(255,146,156,.45); }
-.c-odd, .c-stake, .c-line, .c-fee { display: grid; gap: 4px; min-width: 0; }
+.c-odd, .c-stake, .c-line { display: grid; gap: 4px; min-width: 0; }
 .c-odd input { width: 100%; font-family: 'Space Grotesk', sans-serif; font-size: 18px !important; }
-.c-line input, .c-fee .calc-adorn { width: 100%; }
+.c-line input { width: 100%; }
+.c-eff .c-sub { display: block; }
 .c-eff { padding-top: 11px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 .calc-th .c-eff { padding-top: 0; color: var(--muted); }
 .calc-was { min-height: 14px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
@@ -1774,7 +1771,7 @@ body[data-tab='bot'] .dashboard { grid-template-columns: minmax(0,1fr); }
 .calc-stake-row select { width: 100%; min-width: 0; padding: 0 6px !important; }
 .calc-stake-row input { width: 100%; font-size: 16px !important; color: var(--text) !important; }
 /* campos de valor (odd, linha, aposta, total) retos, sem arredondamento */
-.calc :is(.ci-odd, .ci-line, .ci-stake, #calc-total, .ci-cur, #calc-cur, .c-fee .calc-adorn) { border-radius: 0 !important; }
+.calc :is(.ci-odd, .ci-line, .ci-stake, #calc-total, .ci-cur, #calc-cur) { border-radius: 0 !important; }
 .calc-stake-row input.fixed { border-color: rgba(112,221,180,.55); box-shadow: inset 0 0 0 1px rgba(112,221,180,.25); }
 .calc-backer { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 9px; background: rgba(255,209,122,.08); border: 1px solid rgba(255,209,122,.25); }
 .calc-backer b { color: #ffe2a6; font-variant-numeric: tabular-nums; }
@@ -1808,9 +1805,8 @@ body[data-tab='bot'] .dashboard { grid-template-columns: minmax(0,1fr); }
 /* celular: cada resultado vira um bloco */
 @media (max-width: 860px) {
   .calc-th { display: none; }
-  .calc-row .c-fee::before { content: 'Comissão %'; color: var(--muted); font-size: 11px; font-weight: 600; }
   .calc-row .c-line::before { content: 'Linha'; color: var(--muted); font-size: 11px; font-weight: 600; }
-  .calc-row, .calc-table.with-fee .calc-row, .calc-table.with-line .calc-row { grid-template-columns: 1fr 1fr; }
+  .calc-row, .calc-table.with-line .calc-row { grid-template-columns: 1fr 1fr; }
   .calc-row .c-n { grid-column: 1 / -1; }
   .calc-row .c-stake { grid-column: 1 / -1; }
   .calc-row .c-df { display: flex; align-items: center; gap: 6px; justify-items: start; padding-top: 0; }

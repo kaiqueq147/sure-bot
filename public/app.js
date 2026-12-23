@@ -1634,7 +1634,7 @@ function alertEv(bet) {
  * Calculadora de surebet (no modelo da do surebet.com):
  * - 2, 3 ou mais resultados; fórmulas 1-2, 1-X2, 1X-2, handicap asiático e mais/menos (com linhas)
  * - lay (aposta contra): odd equivalente odd/(odd-1); mostra responsabilidade e aposta a favor
- * - comissão: negativa = sobre a aposta (odd × (1 - c)); positiva = sobre o lucro (1 + (odd-1)(1 - c))
+ * - taxa da casa (exchange): não tem campo; vem do card e é descontada na odd efetiva
  * - D: resultados que recebem o lucro (os desmarcados só empatam); F: valor fixo (total ou uma aposta)
  * - moeda por linha (R$/US$), câmbio próprio e arredondamento
  * O botão de calculadora dos cards traz casas, odds e taxas; a odd do card fica como "era".
@@ -1658,12 +1658,16 @@ function calcLeg(o = {}) {
   return { name: '', odd: '', fee: '', lay: false, line: '', cur: null, d: true, stake: '', orig: null, ...o };
 }
 function calcDefault() {
-  return { v: 2, n: 2, type: '12', cur: 'BRL', total: '100', fixed: 'total', showFee: false, ownRate: false, rate: '', round: false, step: '1', roundFx: false, legs: [calcLeg(), calcLeg()], source: null };
+  return { v: 2, n: 2, type: '12', cur: 'BRL', total: '100', fixed: 'total', ownRate: false, rate: '', round: false, step: '1', roundFx: false, legs: [calcLeg(), calcLeg()], source: null };
 }
 const calc = (() => {
   try {
     const s = JSON.parse(localStorage.getItem(CALC_KEY) ?? 'null');
-    if (s?.v === 2 && Array.isArray(s.legs) && s.legs.length >= 2) return s;
+    if (s?.v === 2 && Array.isArray(s.legs) && s.legs.length >= 2) {
+      // comissão digitada quando havia o campo: sem ele, ficaria descontando escondida
+      for (const l of s.legs) if (!l.orig) l.fee = '';
+      return s;
+    }
   } catch {
     /* estado ilegível: começa do zero */
   }
@@ -1683,7 +1687,7 @@ const fmtCur = (v, cur) => `${calcSym(cur)} ${v.toLocaleString('pt-BR', { minimu
 const fmtCurSigned = (v, cur) => `${v >= 0 ? '+' : '−'}${fmtCur(Math.abs(v), cur)}`;
 const fmt2 = (v) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** Odd efetiva (back equivalente, já com a comissão). */
+/** Odd efetiva (back equivalente, já com a taxa da casa, se o card trouxe uma). */
 function calcEff(leg) {
   const o = calcNum(leg.odd);
   if (!(o > 1)) return NaN;
@@ -1748,7 +1752,7 @@ function solveCalc() {
 
 /**
  * Como no surebet.com, as apostas digitadas ficam como estão: a sure só é refeita (`rebalanceCalc`)
- * quando muda uma odd/comissão/D, quando se clica num F ou quando se edita o valor que está no F.
+ * quando muda uma odd/D, quando se clica num F ou quando se edita o valor que está no F.
  */
 function rebalanceCalc() {
   const r = solveCalc();
@@ -1832,9 +1836,9 @@ function renderCalcTab() {
       <div class="calc-pct" id="calc-pct"><small>Lucro da sure</small><strong>—</strong><em></em></div>
     </div>
     ${calc.source ? `<p class="calc-source"><i class="ui" style="--icon: url(/icons/ui/history.svg)"></i><span>Trazido do card: <strong>${calcEsc(calc.source)}</strong>. Troque as odds pelas que as casas mostram agora; a do card fica embaixo ("era").</span></p>` : ''}
-    <div class="calc-table with-fee ${lined ? 'with-line' : ''}" role="table" aria-label="Calculadora">
+    <div class="calc-table ${lined ? 'with-line' : ''}" role="table" aria-label="Calculadora">
       <div class="calc-row calc-th" role="row">
-        <span></span><span>Odd</span><span class="c-line">Linha</span><span class="c-fee">Comissão <abbr title="Negativa: comissão sobre a aposta. Positiva: comissão sobre o lucro (ex.: exchange 6,5).">?</abbr></span><span class="c-eff">Odd efetiva</span><span>Aposta</span>
+        <span></span><span>Odd</span><span class="c-line">Linha</span><span class="c-eff">Odd efetiva</span><span>Aposta</span>
         <span class="c-df"><abbr title="D: resultados que recebem o lucro (os desmarcados só empatam)">D</abbr></span><span class="c-df"><abbr title="F: valor fixo; as outras apostas se ajustam a ele">F</abbr></span><span class="c-profit">Lucro</span>
       </div>
       ${calc.legs
@@ -1853,8 +1857,7 @@ function renderCalcTab() {
           ${l.lay ? '<small class="c-sub">Odd contra (lay)</small>' : ''}
         </span>
         <span class="c-line"><input class="ci-line" inputmode="decimal" value="${calcEsc(l.line)}" placeholder="${calc.type === 'ah' ? (i ? '+0,5' : '-0,5') : '2,5'}" aria-label="Linha ${i + 1}" /></span>
-        <span class="c-fee"><span class="calc-adorn"><input class="ci-fee" inputmode="decimal" value="${calcEsc(l.fee)}" placeholder="0" aria-label="Comissão ${i + 1}" />%</span></span>
-        <span class="c-eff ce-eff">—</span>
+        <span class="c-eff"><span class="ce-eff">—</span>${calcNum(l.fee) ? `<small class="c-sub" title="Taxa da casa sobre o lucro, já descontada">taxa ${calcEsc(String(l.fee).replace('.', ','))}%</small>` : ''}</span>
         <span class="c-stake">
           <span class="calc-stake-row">
             <input class="ci-stake" inputmode="decimal" aria-label="Aposta ${i + 1}" />
@@ -1979,7 +1982,7 @@ function openInCalc(id) {
   if (!entry) return;
   const { opp } = entry;
   const fresh = calcDefault();
-  Object.assign(fresh, { cur: calc.cur, showFee: calc.showFee, ownRate: calc.ownRate, rate: calc.rate, round: calc.round, step: calc.step, roundFx: calc.roundFx });
+  Object.assign(fresh, { cur: calc.cur, ownRate: calc.ownRate, rate: calc.rate, round: calc.round, step: calc.step, roundFx: calc.roundFx });
   fresh.n = opp.legs.length;
   fresh.type = opp.legs.length === 2 ? '12' : opp.legs.length === 3 ? '1x2' : 'n';
   fresh.legs = opp.legs.map((l) => {
@@ -1988,7 +1991,6 @@ function openInCalc(id) {
     // taxa equivalente: o que separa a odd cotada da efetiva (comissão/taxa da exchange)
     const eff = Number(l.effectiveOdds ?? o);
     const fee = o > 1 && eff < o - 1e-9 ? String(Math.round((1 - (eff - 1) / (o - 1)) * 1000) / 10) : '';
-    if (fee) fresh.showFee = true;
     return calcLeg({ name: `${BOOK_LABEL[l.book] ?? l.book}${sel ? ` · ${sel}` : ''}`, odd: String(o).replace('.', ','), fee, cur: BOOK_CURRENCY[String(l.book).replace(/_boost$/, '')] === 'BRL' ? 'BRL' : 'USD', orig: o });
   });
   fresh.total = String(Math.round(calcConv(state.bankroll, 'USD', fresh.cur)));
@@ -2026,7 +2028,6 @@ function initCalc() {
     const t = e.target;
     const l = t.closest('.calc-leg') ? leg(t) : null;
     if (t.classList.contains('ci-odd')) l.odd = t.value;
-    else if (t.classList.contains('ci-fee')) l.fee = t.value;
     else if (t.classList.contains('ci-line')) l.line = t.value;
     else if (t.classList.contains('ci-stake')) {
       // aposta comum: muda só ela (a sure fica desbalanceada); a aposta do F refaz as outras
@@ -2099,7 +2100,6 @@ function initCalc() {
     if (t.classList.contains('calc-lay')) {
       const l = leg(t);
       l.lay = !l.lay;
-      if (l.lay) calc.showFee = true;
       return done({ rerender: true });
     }
     if (t.classList.contains('calc-del')) {
