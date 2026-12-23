@@ -14,7 +14,7 @@
  * modelo passar a aprovar, ela é avisada nessa hora.
  *
  * `DISCORD_ALL_WEBHOOK_URL` (opcional): este canal recebe o de sempre e também as que o modelo barra, de
- * qualquer casa, nas odds de `DISCORD_ALL_ODDS` (1,50 e 1,55), com o que o modelo achou e sem @here.
+ * qualquer casa, nas odds de `DISCORD_ALL_ODDS` (1,50 e 1,55), com o que o modelo achou.
  *
  * Site sem modelo (sem o campo `blocked`): avisa só pela odd e espera até `ANALYSIS_WAIT_MS` pela análise.
  *
@@ -354,7 +354,7 @@ async function main(): Promise<void> {
           silentAll = false;
         } else {
           for (const p of rest) {
-            await post(allWebhook, promoMessage(p, { ...cfg, mentionHere: false }, true)).catch(() => log('falha de conexão no canal de todas'));
+            await post(allWebhook, promoMessage(p, cfg, true)).catch(() => log('falha de conexão no canal de todas'));
             log(`canal de todas: ${p.bookName ?? p.book}: ${p.eventName} · ${p.selection} @ ${fmtOdd(p.odds)}`);
             await sleep(1_000);
           }

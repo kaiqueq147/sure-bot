@@ -97,7 +97,7 @@ test('odd extra por casa: 1,55 avisa só na BR365 e na fut365', () => {
   assert.deepEqual(got.map((p) => p.id), ['1', '2', '4']);
 });
 
-test('canal de todas: só as odds pedidas, de qualquer casa, barrada ou não, sem @here e sem repetir', () => {
+test('canal de todas: só as odds pedidas, de qualquer casa, barrada ou não, com @here e sem repetir', () => {
   const seen = new Seen(path.join(mkdtempSync(path.join(tmpdir(), 'dsc-')), 'a.json'));
   const odds = [1.5, 1.55];
   const barred = promo('1', 1.55, { blocked: 'modelo: valor de 4,5%, abaixo do mínimo de 15%' });
@@ -114,9 +114,9 @@ test('canal de todas: só as odds pedidas, de qualquer casa, barrada ou não, se
   const pending = promo('6', 1.5, { selection: 'E', analyzing: true });
   assert.equal(freshAll([pending], odds, seen, 3000, waiting).length, 0);
   assert.equal(freshAll([pending], odds, seen, 3000 + 5 * 60_000, waiting).length, 1);
-  const m = promoMessage(barred, { ...cfg, mentionHere: false }, true);
-  assert.doesNotMatch(m.content, /@here/);
-  assert.deepEqual(m.allowed_mentions.parse, []);
+  const m = promoMessage(barred, cfg, true);
+  assert.match(m.content, /^@here /);
+  assert.deepEqual(m.allowed_mentions.parse, ['everyone']);
   assert.equal(m.embeds[0].fields.find((f) => f.name === 'Modelo do bot')!.value, '❌ Barrada: valor de 4,5%, abaixo do mínimo de 15%');
   assert.ok(!promoMessage(barred, cfg).embeds[0].fields.some((f) => f.name === 'Modelo do bot'), 'os outros canais não mudam');
 });
