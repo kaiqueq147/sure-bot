@@ -90,7 +90,9 @@ export const ANALYSIS_WAIT_MS = 4 * 60_000;
 const COLOR = 0x8fd7ff;
 const cents = (n: number) => Math.round(n * 100);
 const fmtOdd = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** A mesma casa alterna "mais 1,5" e "mais 1.5" na mesma aposta: na chave é sempre ponto. */
+const dots = (s: string) => s.replace(/(\d),(?=\d)/g, '$1.');
+const norm = (s: string) => dots(s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim());
 
 /** Mesmo sinal = mesma casa, jogo, seleção e odd. */
 export const promoKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.selection), cents(p.odds)].join('|');
@@ -203,7 +205,7 @@ export class Seen {
   constructor(private readonly file: string) {
     let existed = false;
     try {
-      for (const [k, at] of Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>)) this.map.set(k, at);
+      for (const [k, at] of Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>)) this.map.set(dots(k), at); // chaves antigas podem ter vírgula
       existed = true;
     } catch {
       /* primeira vez */

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -119,4 +119,13 @@ test('canal de todas: só as odds pedidas, de qualquer casa, barrada ou não, se
   assert.deepEqual(m.allowed_mentions.parse, []);
   assert.equal(m.embeds[0].fields.find((f) => f.name === 'Modelo do bot')!.value, '❌ Barrada: valor de 4,5%, abaixo do mínimo de 15%');
   assert.ok(!promoMessage(barred, cfg).embeds[0].fields.some((f) => f.name === 'Modelo do bot'), 'os outros canais não mudam');
+});
+
+test('"1,5" e "1.5" são a mesma aposta, também na memória gravada antes', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'dsc-')), 's.json');
+  writeFileSync(file, JSON.stringify({ 'betou|a vs b|joe mais 1,5|150': Date.now() }));
+  const seen = new Seen(file);
+  assert.equal(fresh([promo('1', 1.5, { selection: 'Joe mais 1.5' }), promo('2', 1.5, { selection: 'Joe mais 1,5' })], seen, cfg).length, 0);
+  const all = new Seen(`${file}.all`);
+  assert.equal(freshAll([promo('1', 1.5, { selection: 'Zé mais 9,5' }), promo('2', 1.5, { selection: 'Zé mais 9.5' })], [1.5], all).length, 1);
 });
