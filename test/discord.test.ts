@@ -97,20 +97,23 @@ test('odd extra por casa: 1,55 avisa só na BR365 e na fut365', () => {
   assert.deepEqual(got.map((p) => p.id), ['1', '2', '4']);
 });
 
-test('canal de todas: qualquer odd, barrada ou não, sem @here, sem repetir quando só a odd muda', () => {
+test('canal de todas: só as odds pedidas, de qualquer casa, barrada ou não, sem @here e sem repetir', () => {
   const seen = new Seen(path.join(mkdtempSync(path.join(tmpdir(), 'dsc-')), 'a.json'));
-  const barred = promo('1', 2.4, { blocked: 'modelo: valor de 4,5%, abaixo do mínimo de 15%' });
-  const list = [barred, promo('2', 1.5, { selection: 'B', blocked: null }), promo('3', 9, { selection: 'C' })];
-  // Em lotes: o que passa do limite sai na próxima leitura.
-  assert.deepEqual(freshAll(list, seen, 1000, new Map(), 2).map((p) => p.id), ['1', '2']);
-  assert.deepEqual(freshAll(list, seen, 2000, new Map(), 2).map((p) => p.id), ['3']);
-  assert.equal(freshAll([promo('9', 2.45)], seen, 3000).length, 0);
+  const odds = [1.5, 1.55];
+  const barred = promo('1', 1.55, { blocked: 'modelo: valor de 4,5%, abaixo do mínimo de 15%' });
+  const list = [promo('0', 2.4, { selection: 'Z' }), barred, promo('2', 1.5, { selection: 'B', blocked: null }), promo('3', 1.5, { selection: 'C' }), promo('4', 1.6, { selection: 'Y' })];
+  // Em lotes: o que passa do limite sai na próxima leitura. As outras odds nunca saem.
+  assert.deepEqual(freshAll(list, odds, seen, 1000, new Map(), 2).map((p) => p.id), ['1', '2']);
+  assert.deepEqual(freshAll(list, odds, seen, 2000, new Map(), 2).map((p) => p.id), ['3']);
+  assert.equal(freshAll(list, odds, seen, 3000).length, 0);
+  // Tinha outra odd e chegou à pedida: sai.
+  assert.deepEqual(freshAll([promo('0', 1.5, { selection: 'Z' })], odds, seen, 3000).map((p) => p.id), ['0']);
   // Jogo começado não entra; em análise espera.
-  assert.equal(freshAll([promo('5', 2, { selection: 'D', startTime: 10 })], seen, 3000).length, 0);
+  assert.equal(freshAll([promo('5', 1.5, { selection: 'D', startTime: 10 })], odds, seen, 3000).length, 0);
   const waiting = new Map<string, number>();
-  const pending = promo('6', 2, { selection: 'E', analyzing: true });
-  assert.equal(freshAll([pending], seen, 3000, waiting).length, 0);
-  assert.equal(freshAll([pending], seen, 3000 + 5 * 60_000, waiting).length, 1);
+  const pending = promo('6', 1.5, { selection: 'E', analyzing: true });
+  assert.equal(freshAll([pending], odds, seen, 3000, waiting).length, 0);
+  assert.equal(freshAll([pending], odds, seen, 3000 + 5 * 60_000, waiting).length, 1);
   const m = promoMessage(barred, { ...cfg, mentionHere: false }, true);
   assert.doesNotMatch(m.content, /@here/);
   assert.deepEqual(m.allowed_mentions.parse, []);

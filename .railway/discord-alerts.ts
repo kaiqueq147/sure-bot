@@ -13,8 +13,8 @@
  * (`src/bot/valueModel.ts`). A barrada não entra na memória: se a odd normal ou o histórico mudar e o
  * modelo passar a aprovar, ela é avisada nessa hora.
  *
- * `DISCORD_ALL_WEBHOOK_URL` (opcional): este canal recebe o de sempre e também todas as outras aumentadas,
- * de qualquer odd, com o que o modelo achou e sem @here. Tem memória própria e não repete se só a odd mudar.
+ * `DISCORD_ALL_WEBHOOK_URL` (opcional): este canal recebe o de sempre e também as que o modelo barra, de
+ * qualquer casa, nas odds de `DISCORD_ALL_ODDS` (1,50 e 1,55), com o que o modelo achou e sem @here.
  *
  * Site sem modelo (sem o campo `blocked`): avisa só pela odd e espera até `ANALYSIS_WAIT_MS` pela análise.
  *
@@ -94,8 +94,8 @@ const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 
 /** Mesmo sinal = mesma casa, jogo, seleção e odd. */
 export const promoKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.selection), cents(p.odds)].join('|');
-/** No canal de todas a odd fica fora da chave: ela oscila, e cada centavo viraria outro aviso. */
-export const allKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.market), norm(p.selection)].join('|');
+/** Chave do canal de todas: também separa o mercado. */
+export const allKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.market), norm(p.selection), cents(p.odds)].join('|');
 export const matches = (p: Promo, cfg: Pick<AlertConfig, 'promoOdds' | 'bookOdds'>) =>
   [...cfg.promoOdds, ...(cfg.bookOdds?.[p.book] ?? [])].some((t) => cents(t) === cents(p.odds));
 
@@ -244,11 +244,12 @@ export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOd
 /** Avisos por leitura no canal de todas: o limite do Discord é ~30 por minuto, e os alertas da odd alvo não podem esperar a fila. */
 export const ALL_PER_POLL = 8;
 
-/** Aumentadas ainda não avisadas no canal de todas, até `max`; as que passam disso ficam para a próxima leitura. */
-export function freshAll(list: Promo[], seen: Seen, now = Date.now(), waiting = new Map<string, number>(), max = ALL_PER_POLL, waitMs = ANALYSIS_WAIT_MS): Promo[] {
+/** Aumentadas nas odds pedidas ainda não avisadas no canal de todas, até `max`; as que passam disso ficam para a próxima leitura. */
+export function freshAll(list: Promo[], odds: number[], seen: Seen, now = Date.now(), waiting = new Map<string, number>(), max = ALL_PER_POLL, waitMs = ANALYSIS_WAIT_MS): Promo[] {
   const out: Promo[] = [];
   for (const p of list) {
     if (out.length >= max) break;
+    if (!matches(p, { promoOdds: odds })) continue;
     const key = allKey(p);
     if (seen.map.has(key)) {
       // Continua no ar: renova, para não ser avisada de novo quando a memória vencer.
@@ -303,7 +304,8 @@ async function main(): Promise<void> {
   const seenAll = new Seen(env('SEEN_ALL_PATH', '/data/discord-seen-all.json'));
   let silentAll = !seenAll.existed;
   const waitingAll = new Map<string, number>();
-  if (allWebhook) log('um dos destinos recebe todas as aumentadas');
+  const allOdds = env('DISCORD_ALL_ODDS', '1.5,1.55').split(',').map(Number).filter((n) => n > 1);
+  if (allWebhook) log(`um dos destinos recebe todas as aumentadas de odd ${allOdds.map(fmtOdd).join(' e ')}`);
   const extra = Object.entries(cfg.bookOdds ?? {}).map(([b, o]) => `${b} ${o.map(fmtOdd).join('/')}`).join(', ');
   log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}${extra ? ` (e ${extra})` : ''}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
   let failing = false;
@@ -340,9 +342,9 @@ async function main(): Promise<void> {
         }
       }
       if (allWebhook) {
-        // As que acabaram de sair pela regra de sempre já estão neste canal.
-        for (const p of news) seenAll.map.set(allKey(p), Date.now());
-        const rest = freshAll(promos, seenAll, Date.now(), waitingAll, silentAll ? Infinity : ALL_PER_POLL, silentAll ? 0 : ANALYSIS_WAIT_MS);
+        // As que já saíram pela regra de sempre já estão neste canal.
+        for (const p of promos) if (seen.map.has(promoKey(p))) seenAll.map.set(allKey(p), Date.now());
+        const rest = freshAll(promos, allOdds, seenAll, Date.now(), waitingAll, silentAll ? Infinity : ALL_PER_POLL, silentAll ? 0 : ANALYSIS_WAIT_MS);
         for (const [k, at] of waitingAll) if (Date.now() - at > 3_600_000) waitingAll.delete(k);
         seenAll.save();
         if (silentAll) {
