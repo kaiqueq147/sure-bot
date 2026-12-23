@@ -133,6 +133,8 @@ Vale para fonte (casa), motor, varredura e rota. Os moldes são código que já 
 - **Fonte com espera longa:** o `stop()` precisa acordar a espera entre varreduras (`nap` na
   `Play99BoostSource`). Sem isso, o teste com servidor local fica preso o intervalo inteiro: o
   `play99.test.ts` levava 60 s, e a suíte nunca baixava de 1 min.
+- **Betby (2026-12-23):** o feed v5 é uma corrente com resposta segurada pelo servidor; duas casas dão ~10
+  upserts/s (eram ~21 com a v4) e event loop máx de 14 ms, com o snapshot de 2 MB só a cada 15 min.
 - **Scripts pelo ssh:**
   - No Windows o `npx` passa pelo `cmd.exe`, que corta a linha em ~8 KB ("Linha de comando muito
     longa"). O `no-railway.sh` sobe em pedaços o que passa de ~6 KB de base64.

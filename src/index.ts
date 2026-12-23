@@ -72,6 +72,8 @@ store.setTtl('apexium', config.apexium.staleMs);
 store.setTtl('kalshi', config.kalshi.staleMs);
 store.setTtl('jugabet', config.jugabet.staleMs);
 store.setTtl('pimba', config.pimba.staleMs);
+store.setTtl('duel', config.duel.staleMs);
+store.setTtl('bingoemcasa', config.bingoemcasa.staleMs);
 store.setLiveMaxAge(config.engine.liveMaxAgeMs, ['polymarket']);
 
 /**

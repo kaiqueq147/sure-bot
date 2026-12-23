@@ -72,9 +72,9 @@ caso de recusa (renovando o fingerprint). Se o IP do servidor for barrado por re
 **Duel.** O sportsbook da Duel é o white-label da **Betby** (`sptpub.com`). Ele consome um feed JSON
 público e versionado, que funciona direto do Node, sem navegador e sem Cloudflare:
 
-- `GET .../{live|prematch}/brand/{brand}/en/0` → manifesto com a versão e os blocos do snapshot (regenerado a cada ~30s ao vivo, ~60s pré-jogo);
-- `GET .../{versão do bloco}` → blocos com `sports`, `categories`, `tournaments` e `events`;
-- `GET .../{versão + Date.now()}` → delta com os eventos alterados, buscado a cada 2s, como faz o próprio site. Um `null` indica mercados recolhidos por instantes (eles voltam em deltas só com `markets`). Jogos encerrados saem no snapshot seguinte.
+- `GET .../v5/{live|prematch}/brand/{brand}/en/0` → a `version` do snapshot;
+- `GET .../{version}` → o snapshot (`sports`, `categories`, `tournaments`, `events`) e, dali em diante, um delta por vez. Cada resposta traz a `version` da próxima, e na ponta o servidor segura a resposta até haver novidade. Um `null` indica mercado ou jogo recolhido;
+- `GET .../v4/{live|prematch}/brand/{brand}/event/en/{id}` → todos os mercados de um jogo. O snapshot só traz os principais; ambas marcam, empate anula, 1º tempo, 1º set e kills saem daqui (`DUEL_DETAILS_GAP_MS`, padrão 1 consulta a cada 3 s, por causa do limite por IP) e os deltas os mantêm em dia.
 
 Os links das partidas usam `https://duel.com/sports?bt-path=/{esporte}/{categoria}/{torneio}/{evento}-{id}`; o caminho direto sem `bt-path` dá 404.
 

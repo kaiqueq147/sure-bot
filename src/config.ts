@@ -139,6 +139,11 @@ export const config = {
     lang: env("DUEL_LANG", "en"),
     liveIntervalMs: num("DUEL_LIVE_INTERVAL_MS", 1_000),
     prematchIntervalMs: num("DUEL_PREMATCH_INTERVAL_MS", 3_000),
+    /** Consulta de cada jogo (mercados fora do feed): intervalo mínimo entre duas; 0 desliga */
+    detailsGapMs: num("DUEL_DETAILS_GAP_MS", 3_000),
+    detailsHours: num("DUEL_DETAILS_HOURS", 168),
+    /** Os ciclos renovam as odds a cada 1-3 s; mercado extra sem consulta recente vence nisto */
+    staleMs: num("DUEL_STALE_MS", 60_000),
     commissionPct: num("DUEL_COMMISSION_PCT", 0),
   },
 
@@ -156,6 +161,10 @@ export const config = {
     lang: env("BINGOEMCASA_LANG", "en"),
     liveIntervalMs: num("BINGOEMCASA_LIVE_INTERVAL_MS", 1_000),
     prematchIntervalMs: num("BINGOEMCASA_PREMATCH_INTERVAL_MS", 3_000),
+    /** Mesmo limite por IP da Duel: as duas dividem o ritmo (ver betby.ts) */
+    detailsGapMs: num("BINGOEMCASA_DETAILS_GAP_MS", 3_000),
+    detailsHours: num("BINGOEMCASA_DETAILS_HOURS", 168),
+    staleMs: num("BINGOEMCASA_STALE_MS", 60_000),
     /**
      * Aumentadas: vêm da lista pública de banners (`/api/v2/promo/banners`, view=boosted_odds)
      * resolvida contra o snapshot, sem login.

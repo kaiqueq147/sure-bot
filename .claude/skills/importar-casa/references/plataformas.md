@@ -95,9 +95,20 @@ Odds, `BetbyBoostSource` lê os banners.
     `Origin: https://<site>`. A resposta traz `data.brand_id` e `library_url`.
   - Nas outras: procure `brand_id` no HTML ou no bundle, ou o parâmetro `brand_id` nas
     chamadas do `bt-renderer`.
-- **Feed de odds:** `https://api-a-c7818b61-600.sptpub.com/api/v4/{live|prematch}/brand/<brand>/en/0`.
+- **Feed de odds:** `https://api-a-c7818b61-600.sptpub.com/api/v5/{live|prematch}/brand/<brand>/en/0`.
   O host é o mesmo para todas as marcas vistas até hoje. Se der 404, procure o `api-a-…`
   certo dentro do `library_url`.
+  - É uma corrente: cada resposta traz a `version` da próxima (`0` → snapshot → delta → delta…), e na
+    ponta o servidor segura a resposta. Falhou, repita a mesma `version`; veio vazia, recomece do `0`.
+  - **Armadilha (23/12/2026):** a v4 com `version + Date.now()` ainda dá 200, mas entrega deltas com mais
+    de um minuto de atraso: ~60% das linhas ao vivo erradas contra a consulta do jogo. Status 200 e odds
+    plausíveis não provam nada: compare com a consulta do jogo. O protocolo de verdade está no widget
+    (`https://ui.invisiblesport.com/static/js/App.<hash>.chunk.js`, busque `start polling`).
+- **Todos os mercados de um jogo:** `…/api/v4/{live|prematch}/brand/<brand>/event/en/<id>` (na v5 dá 403). O
+  snapshot só traz de 3 a 6 mercados por jogo; os deltas trazem qualquer mercado que mudou.
+  - Limite por IP de ~150 consultas em ~5 min (503 com cabeçalho `bb-rsn: rl-oth`); o feed não é afetado. A
+    fonte faz uma a cada 3 s, dividida entre as casas do mesmo host, então encher tudo leva ~25 min.
+  - Nomes e seleções dos mercados: `…/api/v3/descriptions/brand/<brand>/markets/en`.
 - **Múltipla do dia:** `https://api-j-c7818b61-624.sptpub.com/api/v1/promo/widget/<brand>/pt-BR`.
   A resposta `{}` significa que a marca não publica nenhuma.
 - **Super Odds:** `…/api/v2/promo/banners/brand/<brand>/pt-BR`, nos itens com `view: "boosted_odds"`.

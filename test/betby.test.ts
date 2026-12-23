@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OddsStore } from '../src/core/OddsStore.js';
-import { BetbySource, mergeEvent, sportMarkets, winnerOdds, type BetbyEvent } from '../src/sources/betby.js';
+import { BetbySource, detailsRefreshMs, lineMarkets, mergeEvent, sportMarkets, winnerOdds, type BetbyEvent } from '../src/sources/betby.js';
 
 const event = (k4: string, k5: string, extra: Partial<BetbyEvent> = {}): BetbyEvent => ({
   desc: {
@@ -38,94 +38,110 @@ test('delta sem desc preserva desc e substitui só os mercados enviados', () => 
   assert.ok(merged.markets?.['330'], 'mercado não enviado no delta continua');
 });
 
-test('fonte aplica snapshot e delta, gera link e trata evento nulo', async () => {
+type Json = Record<string, unknown>;
+/**
+ * Feed v5 de mentira: `/0` -> snapshot -> deltas em corrente (cada resposta diz a próxima versão).
+ * `delta` é consumido uma vez por feed; versão fora da corrente derruba o teste.
+ */
+function fakeFeed(host: string, snapshot: () => Json) {
+  const f = {
+    /** Próximo delta do pré-jogo (some depois de entregue) */
+    delta: {} as Json,
+    fail: 0,
+    restarts: 0,
+    next: 0,
+    bad: [] as string[],
+    details: undefined as undefined | ((id: string) => Json),
+    detailCalls: 0,
+  };
+  const realFetch = globalThis.fetch;
+  const json = (o: unknown) => new Response(JSON.stringify(o));
+  globalThis.fetch = (async (input: string | URL) => {
+    const url = String(input);
+    const game = /\/api\/v4\/prematch\/brand\/b\/event\/en\/(\w+)$/.exec(url);
+    if (game && f.details) {
+      f.detailCalls++;
+      return json({ generated: Date.now(), events: { [game[1]]: f.details(game[1]) } });
+    }
+    const m = new RegExp(`^${host}/api/v5/(live|prematch)/brand/b/en/(\\d+)$`).exec(url);
+    if (!m) {
+      f.bad.push(url);
+      return new Response('x', { status: 404 });
+    }
+    const v = Number(m[2]);
+    if (m[1] === 'live') return json({ version: v + 1, snapshot_complete: v === 1, generated: Date.now(), events: {} });
+    if (f.fail > 0) {
+      f.fail--;
+      return new Response('x', { status: 500 });
+    }
+    if (v === 0) {
+      f.restarts++;
+      f.next = 1000 * f.restarts;
+      return json({ version: f.next, generated: Date.now() });
+    }
+    if (v !== f.next) f.bad.push(`pediu ${v}, a corrente estava em ${f.next}`);
+    const first = v === 1000 * f.restarts;
+    f.next = v + 1;
+    const events = first ? snapshot() : { events: f.delta };
+    if (!first) f.delta = {};
+    return json({ ...events, version: f.next, snapshot_complete: first || undefined, generated: Date.now() });
+  }) as typeof fetch;
+  return Object.assign(f, { restore: () => void (globalThis.fetch = realFetch) });
+}
+const until = async (ok: () => boolean, what: string) => {
+  for (let i = 0; i < 250 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(ok(), what);
+};
+const source = (store: OddsStore, host: string, extra: Json = {}) =>
+  new BetbySource(store, { book: 'duel', apiBase: `${host}/api/v4`, brandId: 'b', siteUrl: 'https://duel.com', lang: 'en', liveIntervalMs: 10, prematchIntervalMs: 10, ...extra });
+
+test('fonte segue a corrente de versões, gera link, trata evento nulo e repete o elo que falhou', async () => {
   const store = new OddsStore();
-  const base = 'https://api.test/api/v4';
-  const responses = new Map<string, unknown>();
-  const manifest = (version: number) => ({ version, top_events_versions: [version], rest_events_versions: [] });
-  responses.set(`${base}/live/brand/b/en/0`, manifest(100));
-  responses.set(`${base}/prematch/brand/b/en/0`, manifest(200));
-  responses.set(`${base}/live/brand/b/en/100`, { version: 100, events: {} });
-  responses.set(`${base}/prematch/brand/b/en/200`, {
-    version: 200,
+  const winner = (a: string, b: string) => ({ e1: { markets: { '186': { '': { '4': { k: a }, '5': { k: b } } } } } });
+  const feed = fakeFeed('https://api.test', () => ({
     sports: { '109': { name: 'Counter-Strike', slug: 'counter-strike' } },
     categories: { c1: { name: 'International', slug: 'international' } },
     tournaments: { t1: { name: 'United21', slug: 'united21' } },
     events: { e1: event('2.88', '1.33'), virtual: event('1.5', '2.5', { desc: { ...event('1', '1').desc!, virtual: true } }) },
-  });
-
-  const winner = (a: string, b: string) => ({ events: { e1: { markets: { '186': { '': { '4': { k: a }, '5': { k: b } } } } } } });
-  let prematchDelta: unknown = winner('3.0', '1.36');
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL) => {
-    const url = String(input);
-    if (responses.has(url)) return new Response(JSON.stringify(responses.get(url)));
-    // delta: version + Date.now()
-    const body = url.includes('/prematch/') ? prematchDelta : { events: {} };
-    return new Response(JSON.stringify(body));
-  }) as typeof fetch;
-
+  }));
+  const src = source(store, 'https://api.test');
   try {
-    const src = new BetbySource(store, {
-      book: 'duel', apiBase: base, brandId: 'b', siteUrl: 'https://duel.com', lang: 'en',
-      liveIntervalMs: 20, prematchIntervalMs: 20,
-    });
     src.start();
-    await new Promise((r) => setTimeout(r, 15));
-    const q = store.get('duel:e1');
-    assert.ok(q, 'evento de eSports publicado');
-    assert.equal(q.oddsA, 3.0);
+    await until(() => store.get('duel:e1')?.oddsA === 2.88, 'snapshot publicado');
+    const q = store.get('duel:e1')!;
     assert.equal(q.game, 'cs2');
     assert.equal(q.url, 'https://duel.com/sports?bt-path=/counter-strike/international/united21/dewa-united-natus-vincere-e1');
     assert.equal(store.get('duel:virtual'), undefined, 'eventos virtuais são ignorados');
 
-    prematchDelta = { events: { e1: null } };
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(store.get('duel:e1'), undefined, 'evento nulo no delta sai do store');
-
-    prematchDelta = winner('2.5', '1.5');
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(store.get('duel:e1')?.oddsA, 2.5, 'delta só com mercados restaura o evento');
-    src.stop();
+    feed.delta = winner('3.0', '1.36');
+    await until(() => store.get('duel:e1')?.oddsA === 3, 'delta aplicado');
+    feed.delta = { e1: null };
+    await until(() => !store.get('duel:e1'), 'evento nulo no delta sai do store');
+    // Uma falha não pula o elo: o delta que vinha nele chega na repetição.
+    feed.fail = 1;
+    feed.delta = winner('2.5', '1.5');
+    await until(() => store.get('duel:e1')?.oddsA === 2.5, 'delta só com mercados restaura o evento');
+    assert.equal(feed.restarts, 1, 'seguiu a mesma corrente, sem recomeçar');
+    assert.deepEqual(feed.bad, []);
   } finally {
-    globalThis.fetch = realFetch;
+    src.stop();
+    feed.restore();
   }
 });
 
 test('ciclo sem mudança renova updatedAt sem alterar changedAt', async () => {
   const store = new OddsStore();
-  const base = 'https://api.test/api/v4';
-  const manifest = (version: number) => ({ version, top_events_versions: [version], rest_events_versions: [] });
-  const responses = new Map<string, unknown>([
-    [`${base}/live/brand/b/en/0`, manifest(100)],
-    [`${base}/prematch/brand/b/en/0`, manifest(200)],
-    [`${base}/live/brand/b/en/100`, { version: 100, events: {} }],
-    [`${base}/prematch/brand/b/en/200`, { version: 200, events: { e1: event('2.88', '1.33') } }],
-  ]);
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL) => {
-    const url = String(input);
-    // Delta sempre vazio: as odds nunca mudam.
-    return new Response(JSON.stringify(responses.get(url) ?? { events: {} }));
-  }) as typeof fetch;
-
+  const feed = fakeFeed('https://api2.test', () => ({ events: { e1: event('2.88', '1.33') } }));
+  const src = source(store, 'https://api2.test');
   try {
-    const src = new BetbySource(store, {
-      book: 'duel', apiBase: base, brandId: 'b', siteUrl: 'https://duel.com', lang: 'en',
-      liveIntervalMs: 20, prematchIntervalMs: 20,
-    });
     src.start();
-    await new Promise((r) => setTimeout(r, 15));
-    const first = store.get('duel:e1');
-    assert.ok(first);
-    const { updatedAt, changedAt } = first;
-    await new Promise((r) => setTimeout(r, 80));
-    src.stop();
-    const later = store.get('duel:e1')!;
-    assert.ok(later.updatedAt > updatedAt, 'feed confirmou as odds: dado renovado');
-    assert.equal(later.changedAt, changedAt, 'preço igual: changedAt não muda');
+    await until(() => !!store.get('duel:e1'), 'publicado');
+    const { updatedAt, changedAt } = store.get('duel:e1')!;
+    await until(() => store.get('duel:e1')!.updatedAt > updatedAt, 'feed confirmou as odds: dado renovado');
+    assert.equal(store.get('duel:e1')!.changedAt, changedAt, 'preço igual: changedAt não muda');
   } finally {
-    globalThis.fetch = realFetch;
+    src.stop();
+    feed.restore();
   }
 });
 
@@ -183,4 +199,86 @@ test('dupla chance (10) vira o lay do 1X2 do jogo inteiro', () => {
   };
   const w = sportMarkets(ev, 'soccer').find((m) => m.spec.type === 'winner' && !m.spec.period);
   assert.deepEqual(w?.lay, { a: 1.55, b: null, draw: 1.3 });
+});
+
+test('mercados da consulta do jogo: 1º tempo, 1º quarto, 1º set, ambas marcam no 1º tempo e kills', () => {
+  const desc = (sport: string) => ({ ...event('1', '1').desc!, sport });
+  const ou = { '12': { k: '1.9' }, '13': { k: '1.9' } };
+  const hcp = { '1714': { k: '1.8' }, '1715': { k: '2.0' } };
+  const x12 = { '1': { k: '2.1' }, '2': { k: '9' }, '3': { k: '2.2' } };
+  const keys = (list: ReturnType<typeof sportMarkets>) => list.map((m) => `${m.spec.type}:${m.spec.line ?? ''}@${m.spec.period ?? ''}`).sort();
+
+  const nfl = sportMarkets(
+    {
+      desc: desc('16'),
+      markets: {
+        '60': { '': x12 },
+        '66': { 'hcp=-3.5': hcp },
+        '68': { 'total=21.5': ou },
+        '235': { 'quarternr=1': x12, 'quarternr=2': x12 },
+        '236': { 'quarternr=1|total=9.5': ou, 'quarternr=2|total=13.5': ou },
+        '303': { 'quarternr=1|hcp=-0.5': hcp, 'quarternr=3|hcp=-1.5': hcp },
+      },
+    },
+    'american_football',
+  );
+  assert.deepEqual(keys(nfl), ['handicap:-0.5@q1', 'handicap:-3.5@h1', 'result3:@h1', 'result3:@q1', 'total:21.5@h1', 'total:9.5@q1'], 'só o 1º quarto entra');
+
+  const tennis = sportMarkets(
+    { desc: desc('5'), markets: { '202': { 'setnr=2': { '4': { k: '1.5' }, '5': { k: '2.4' } } }, '203': { 'setnr=1|hcp=-2.5': hcp }, '204': { 'setnr=1|total=9.5': ou, 'setnr=2|total=8.5': ou } } },
+    'tennis',
+  );
+  assert.deepEqual(keys(tennis), ['handicap:-2.5@set1', 'total:9.5@set1'], 'vencedor do 2º set não vira o do 1º');
+
+  const soccer = sportMarkets({ desc: desc('1'), markets: { '75': { '': { '74': { k: '4.5' }, '76': { k: '1.15' } } } } }, 'soccer');
+  assert.deepEqual(keys(soccer), ['btts:@h1']);
+  assert.deepEqual(keys(sportMarkets({ desc: desc('117'), markets: { '186': { '': { '4': { k: '1.5' }, '5': { k: '2.5' } } } } }, 'mma')), ['winner:@']);
+
+  const kills = lineMarkets({ desc: desc('111'), markets: { '726': { 'mapnr=1|total=48.5': ou, 'mapnr=1|total=49': ou } } });
+  assert.deepEqual(kills.map((m) => m.spec), [{ type: 'map_kills_total', line: 48.5, map: 1 }]);
+});
+
+test('extras: consulta do jogo entra, delta atualiza, recomeço não apaga, suspensão e corrente rompida param', async () => {
+  const store = new OddsStore();
+  const desc = { ...event('1', '1').desc!, sport: '1', scheduled: Math.floor(Date.now() / 1000) + 3600 };
+  const x12 = (b?: number) => ({ '1': { '': { '1': { k: '2.3', ...(b ? { b } : {}) }, '2': { k: '3.4' }, '3': { k: '2.7' } } } });
+  const btts = (y: string, n: string) => ({ '29': { '': { '74': { k: y }, '76': { k: n } } } });
+  const feed = fakeFeed('https://api3.test', () => ({ events: { e1: { desc, markets: x12() } } }));
+  feed.details = () => ({ desc, markets: { ...x12(), ...btts('1.8', '1.95'), '11': { '': { '4': { k: '1.6' }, '5': { k: '2.2' } } }, '26': {} } });
+  const src = source(store, 'https://api3.test', { detailsGapMs: 20 });
+  const q = () => store.get('duel:e1:btts');
+  try {
+    src.start();
+    await until(() => q()?.oddsA === 1.8 && !!store.get('duel:e1:dnb'), 'ambas marcam e empate anula vieram da consulta do jogo');
+    feed.delta = { e1: { markets: btts('1.7', '2.05') } };
+    await until(() => q()?.oddsA === 1.7, 'delta atualiza o extra');
+    const seen = q()!.updatedAt;
+    await until(() => q()!.updatedAt > seen, 'elo ok renova o extra');
+    assert.equal(feed.detailCalls, 1, 'não repete a consulta antes da hora');
+
+    // Recomeço periódico: o snapshot só tem os principais, o extra continua com o preço do delta.
+    (src as unknown as { feeds: Array<{ startedAt: number }> }).feeds[1].startedAt = 1;
+    await until(() => feed.restarts === 2, 'recomeçou');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(q()?.oddsA, 1.7);
+
+    feed.delta = { e1: { markets: x12(1) } };
+    await until(() => q()?.suspended === true, 'vencedor suspenso suspende os extras');
+    feed.delta = { e1: { markets: { ...x12(), '29': null } } };
+    await until(() => q() === undefined && store.get('duel:e1:dnb')?.suspended === false, 'null no delta tira só aquele mercado');
+
+    // Corrente rompida (3 falhas): recomeça e só volta a confiar nos extras com nova consulta do jogo.
+    feed.fail = 3;
+    await until(() => feed.restarts === 3 && feed.detailCalls >= 2 && q()?.oddsA === 1.8, 'depois da corrente rompida consulta de novo');
+    assert.deepEqual(feed.bad, []);
+  } finally {
+    src.stop();
+    feed.restore();
+  }
+});
+
+test('ritmo da consulta do jogo: ao vivo a cada 10 min, jogo distante mais espaçado', () => {
+  const now = 1_800_000_000_000;
+  const h = 3_600_000;
+  assert.deepEqual([detailsRefreshMs(true, now, now), detailsRefreshMs(false, now + h, now), detailsRefreshMs(false, now + 72 * h, now)].map((x) => x / 60_000), [10, 180, 480]);
 });
