@@ -28,7 +28,8 @@ export default defineRailway(() => {
 
   // Alerta de promoções no Discord: serviço à parte (função Bun, sem repositório), para os deploys
   // do site não o reiniciarem. Lê /internal/promos do site e guarda o que já avisou no próprio volume.
-  // Variáveis no painel: DISCORD_WEBHOOK_URL, INTERNAL_TOKEN (o mesmo do hero-sures), DISCORD_PROMO_ODDS.
+  // Variáveis no painel: DISCORD_WEBHOOK_URL, INTERNAL_TOKEN (o mesmo do hero-sures), DISCORD_PROMO_ODDS,
+  // DISCORD_ALL_WEBHOOK_URL (opcional: o canal que recebe todas as aumentadas).
   const alertsData = volume("discord-alerts-data", { region: "europe-west4-drams3a", sizeMB: 500 });
   const discordAlerts = fn("discord-alerts", {
     codeFile: "./discord-alerts.ts",

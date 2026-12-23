@@ -13,6 +13,9 @@
  * (`src/bot/valueModel.ts`). A barrada não entra na memória: se a odd normal ou o histórico mudar e o
  * modelo passar a aprovar, ela é avisada nessa hora.
  *
+ * `DISCORD_ALL_WEBHOOK_URL` (opcional): este canal recebe o de sempre e também todas as outras aumentadas,
+ * de qualquer odd, com o que o modelo achou e sem @here. Tem memória própria e não repete se só a odd mudar.
+ *
  * Site sem modelo (sem o campo `blocked`): avisa só pela odd e espera até `ANALYSIS_WAIT_MS` pela análise.
  *
  * Arquivo único, sem dependências: o `fn()` embute este código no comando de início (Bun).
@@ -91,6 +94,8 @@ const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
 
 /** Mesmo sinal = mesma casa, jogo, seleção e odd. */
 export const promoKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.selection), cents(p.odds)].join('|');
+/** No canal de todas a odd fica fora da chave: ela oscila, e cada centavo viraria outro aviso. */
+export const allKey = (p: Promo) => [p.book, norm(p.eventName), norm(p.market), norm(p.selection)].join('|');
 export const matches = (p: Promo, cfg: Pick<AlertConfig, 'promoOdds' | 'bookOdds'>) =>
   [...cfg.promoOdds, ...(cfg.bookOdds?.[p.book] ?? [])].some((t) => cents(t) === cents(p.odds));
 
@@ -153,7 +158,15 @@ export function analysisFields(a: Analysis | null | undefined) {
   return out;
 }
 
-export function promoMessage(p: Promo, cfg: AlertConfig) {
+/** O que o modelo de valor achou, para o canal que recebe também as que ele barra. */
+function modelField(p: Promo) {
+  if (p.blocked === undefined || p.analyzing) return [];
+  const why = (p.blocked ?? '').replace(/^modelo:? /, '');
+  const value = p.blocked === null ? '✅ Aprovada' : /^não avalia/.test(why) ? `➖ ${why[0]!.toUpperCase()}${why.slice(1)}` : `❌ Barrada: ${why}`;
+  return [{ name: 'Modelo do bot', value: value.slice(0, 1024), inline: false }];
+}
+
+export function promoMessage(p: Promo, cfg: AlertConfig, showModel = false) {
   const name = p.bookName || p.book;
   const icon = `${cfg.publicUrl}/icons/books/${p.book}.png`;
   const money = (v: number) => `${p.currency === 'BRL' ? 'R$' : '$'} ${v.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}`;
@@ -174,7 +187,7 @@ export function promoMessage(p: Promo, cfg: AlertConfig) {
         title: p.eventName.slice(0, 256),
         url: p.url,
         description: [`**${p.selection}**`, p.market, p.league, `\n[Abrir na ${name}](${p.url})`].filter(Boolean).join('\n').slice(0, 4000),
-        fields: [...fields, ...analysisFields(p.analysis)],
+        fields: [...fields, ...(showModel ? modelField(p) : []), ...analysisFields(p.analysis)],
         color: COLOR,
         footer: { text: 'Hero Sures · Promoções' },
         timestamp: new Date().toISOString(),
@@ -228,6 +241,33 @@ export function fresh(list: Promo[], seen: Seen, cfg: Pick<AlertConfig, 'promoOd
   return out;
 }
 
+/** Avisos por leitura no canal de todas: o limite do Discord é ~30 por minuto, e os alertas da odd alvo não podem esperar a fila. */
+export const ALL_PER_POLL = 8;
+
+/** Aumentadas ainda não avisadas no canal de todas, até `max`; as que passam disso ficam para a próxima leitura. */
+export function freshAll(list: Promo[], seen: Seen, now = Date.now(), waiting = new Map<string, number>(), max = ALL_PER_POLL, waitMs = ANALYSIS_WAIT_MS): Promo[] {
+  const out: Promo[] = [];
+  for (const p of list) {
+    if (out.length >= max) break;
+    const key = allKey(p);
+    if (seen.map.has(key)) {
+      // Continua no ar: renova, para não ser avisada de novo quando a memória vencer.
+      seen.map.set(key, now);
+      continue;
+    }
+    if ((p.endsAt && p.endsAt <= now) || (p.startTime && p.startTime <= now)) continue;
+    if (p.analyzing && !p.analysis) {
+      const since = waiting.get(key) ?? now;
+      waiting.set(key, since);
+      if (now - since < waitMs) continue;
+    }
+    waiting.delete(key);
+    seen.map.set(key, now);
+    out.push(p);
+  }
+  return out;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (msg: string) => console.log(`${new Date().toISOString()} [discord] ${msg}`);
 
@@ -247,7 +287,8 @@ async function main(): Promise<void> {
   const env = (k: string, d = '') => process.env[k]?.trim() || d;
   const sureUrl = env('SURE_URL', 'https://herosures.app').replace(/\/+$/, '');
   const token = env('INTERNAL_TOKEN');
-  const webhooks = [...new Set(env('DISCORD_WEBHOOK_URL').split(',').map(url => url.trim()).filter(Boolean))];
+  const allWebhook = env('DISCORD_ALL_WEBHOOK_URL');
+  const webhooks = [...new Set([...env('DISCORD_WEBHOOK_URL').split(',').map(url => url.trim()), allWebhook].filter(Boolean))];
   const pollMs = Number(env('POLL_MS', '20000'));
   const cfg: AlertConfig = {
     promoOdds: env('DISCORD_PROMO_ODDS', '1.5').split(',').map(Number).filter((n) => n > 1),
@@ -259,6 +300,10 @@ async function main(): Promise<void> {
   log(`destinos configurados: ${webhooks.length}`);
   const seen = new Seen(env('SEEN_PATH', '/data/discord-seen.json'));
   let silent = !seen.existed;
+  const seenAll = new Seen(env('SEEN_ALL_PATH', '/data/discord-seen-all.json'));
+  let silentAll = !seenAll.existed;
+  const waitingAll = new Map<string, number>();
+  if (allWebhook) log('um dos destinos recebe todas as aumentadas');
   const extra = Object.entries(cfg.bookOdds ?? {}).map(([b, o]) => `${b} ${o.map(fmtOdd).join('/')}`).join(', ');
   log(`ligado: odds ${cfg.promoOdds.map(fmtOdd).join(', ')}${extra ? ` (e ${extra})` : ''}, lendo ${sureUrl} a cada ${pollMs / 1000}s${silent ? ' (primeira vez: só registra o que já existe)' : ''}`);
   let failing = false;
@@ -292,6 +337,23 @@ async function main(): Promise<void> {
           await Promise.all(webhooks.map((url, i) => post(url, body).catch(() => log(`falha de conexão no destino ${i + 1}`))));
           log(`avisou ${p.bookName ?? p.book}: ${p.eventName} · ${p.selection} @ ${fmtOdd(p.odds)}`);
           await sleep(1_000);
+        }
+      }
+      if (allWebhook) {
+        // As que acabaram de sair pela regra de sempre já estão neste canal.
+        for (const p of news) seenAll.map.set(allKey(p), Date.now());
+        const rest = freshAll(promos, seenAll, Date.now(), waitingAll, silentAll ? Infinity : ALL_PER_POLL, silentAll ? 0 : ANALYSIS_WAIT_MS);
+        for (const [k, at] of waitingAll) if (Date.now() - at > 3_600_000) waitingAll.delete(k);
+        seenAll.save();
+        if (silentAll) {
+          log(`canal de todas: registrou ${rest.length} aumentadas que já existiam, sem avisar`);
+          silentAll = false;
+        } else {
+          for (const p of rest) {
+            await post(allWebhook, promoMessage(p, { ...cfg, mentionHere: false }, true)).catch(() => log('falha de conexão no canal de todas'));
+            log(`canal de todas: ${p.bookName ?? p.book}: ${p.eventName} · ${p.selection} @ ${fmtOdd(p.odds)}`);
+            await sleep(1_000);
+          }
         }
       }
     } catch (err) {
